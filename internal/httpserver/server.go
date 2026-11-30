@@ -342,9 +342,10 @@ func (s *Server) routes() {
 	// the Svelte router take over client-side.
 	for _, route := range []string{
 		"GET /{$}", "GET /login",
-		"GET /issues", "GET /issues/{id}",
+		"GET /issues", "GET /issues/{id}", "GET /triage",
 		"GET /projects", "GET /projects/new", "GET /projects/{id}",
-		"GET /projects/{id}/releases", "GET /projects/{id}/releases/{release}", "GET /projects/{id}/traces/{traceId}",
+		"GET /projects/{id}/releases", "GET /projects/{id}/releases/{release}",
+		"GET /projects/{id}/logs", "GET /projects/{id}/traces", "GET /projects/{id}/traces/{traceId}",
 		"GET /settings", "GET /security", "GET /preferences", "GET /assistants", "GET /invite/{token}",
 		"GET /projects/{id}/crons",
 	} {
