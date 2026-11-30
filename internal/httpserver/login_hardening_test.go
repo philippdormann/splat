@@ -21,8 +21,16 @@ func loginFromIP(t *testing.T, s *Server, ip, username, password string) *httpte
 	return rec
 }
 
+// freezeLoginLimits removes token refill so these tests do not depend on
+// how long bcrypt takes (the race detector slows it by an order of magnitude).
+func freezeLoginLimits(s *Server) {
+	s.loginIPLimiter = newIPRateLimiter(0, 5)
+	s.loginIDLimiter = newIPRateLimiter(0, 5)
+}
+
 func TestLoginRateLimitPerAccountAcrossIPs(t *testing.T) {
 	s, _, _, _ := fullTestServer(t)
+	freezeLoginLimits(s)
 	// The identifier bucket is normalized, so mixed case shares a bucket.
 	for i := 0; i < 5; i++ {
 		rec := loginFromIP(t, s, fmt.Sprintf("203.0.113.%d", i+1), "Alice@Example.com", "wrong-password")
@@ -43,6 +51,7 @@ func TestLoginRateLimitPerAccountAcrossIPs(t *testing.T) {
 
 func TestLoginRateLimitStillPerIP(t *testing.T) {
 	s, _, _, _ := fullTestServer(t)
+	freezeLoginLimits(s)
 	for i := 0; i < 5; i++ {
 		rec := loginFromIP(t, s, "198.51.100.7", fmt.Sprintf("user%d@example.com", i), "wrong-password")
 		if rec.Code != http.StatusUnauthorized {

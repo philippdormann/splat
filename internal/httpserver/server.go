@@ -74,8 +74,10 @@ type Server struct {
 	Version       string
 	StartedAt     time.Time
 
-	mux    *http.ServeMux
-	ingest *ingestion.Handler
+	mux            *http.ServeMux
+	ingest         *ingestion.Handler
+	loginIPLimiter *ipRateLimiter
+	loginIDLimiter *ipRateLimiter
 }
 
 func New(s *Server) (*Server, error) {
@@ -110,10 +112,10 @@ func (s *Server) routes() {
 		PublicURL:     s.PublicURL,
 	}
 	s.ingest = ingest
-	limiter := newIPRateLimiter(50, 100)            // 50 req/s sustained, burst 100 - generous for a handful of app processes
-	loginLimiter := newIPRateLimiter(0.5, 5)        // 1 attempt/2s per IP, burst 5 - throttles distributed spraying
-	loginAccountLimiter := newIPRateLimiter(0.1, 5) // 1 attempt/10s per email, burst 5 - stops one account being brute-forced from many IPs
-	twofaLimiter := newIPRateLimiter(2, 10)         // separate bucket so enrollment flows don't starve login, still brute-force resistant
+	limiter := newIPRateLimiter(50, 100)        // 50 req/s sustained, burst 100 - generous for a handful of app processes
+	s.loginIPLimiter = newIPRateLimiter(0.5, 5) // 1 attempt/2s per IP, burst 5 - throttles distributed spraying
+	s.loginIDLimiter = newIPRateLimiter(0.1, 5) // 1 attempt/10s per email, burst 5 - stops one account being brute-forced from many IPs
+	twofaLimiter := newIPRateLimiter(2, 10)     // separate bucket so enrollment flows don't starve login, still brute-force resistant
 
 	// Sentry-compatible ingestion (unchanged wire protocol).
 	s.mux.Handle("POST /api/{project}/envelope/", rateLimit(limiter, http.HandlerFunc(ingest.Envelope)))
@@ -165,8 +167,8 @@ func (s *Server) routes() {
 
 	// JSON API for the Svelte SPA. Session cookie or Bearer API key;
 	// read vs write API-key scopes enforced per endpoint.
-	s.mux.Handle("POST /api/v1/login", loginRateLimit(loginLimiter, loginAccountLimiter, http.HandlerFunc(s.apiLogin)))
-	s.mux.Handle("POST /api/v1/login/2fa", rateLimit(loginLimiter, http.HandlerFunc(s.apiLogin2FA)))
+	s.mux.Handle("POST /api/v1/login", s.loginRateLimit(http.HandlerFunc(s.apiLogin)))
+	s.mux.Handle("POST /api/v1/login/2fa", rateLimit(s.loginIPLimiter, http.HandlerFunc(s.apiLogin2FA)))
 	s.mux.HandleFunc("GET /api/v1/me", s.apiMe)
 	s.mux.HandleFunc("PATCH /api/v1/me", s.apiMeUpdate)
 	s.mux.HandleFunc("POST /api/v1/logout", s.apiLogout)

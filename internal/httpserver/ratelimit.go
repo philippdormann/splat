@@ -75,13 +75,13 @@ func rateLimit(l *ipRateLimiter, next http.Handler) http.Handler {
 // The IP bucket alone lets an attacker distribute guesses over many
 // addresses; the identifier bucket (an email/username) alone lets one
 // address spray many accounts. Both must allow the attempt.
-func loginRateLimit(ipLimiter, identifierLimiter *ipRateLimiter, next http.Handler) http.Handler {
+func (s *Server) loginRateLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !ipLimiter.allow(clientIP(r)) {
+		if !s.loginIPLimiter.allow(clientIP(r)) {
 			tooManyRequests(w)
 			return
 		}
-		if key := loginIdentifier(r); key != "" && !identifierLimiter.allow(key) {
+		if key := loginIdentifier(r); key != "" && !s.loginIDLimiter.allow(key) {
 			tooManyRequests(w)
 			return
 		}
