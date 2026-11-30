@@ -37,6 +37,10 @@ type Config struct {
 	Scopes       string
 	RedirectURL  string
 	HTTPClient   *http.Client
+	// AdditionalAudiences are extra aud values accepted in ID tokens.
+	// Providers such as Zitadel/Keycloak may add audiences that are not
+	// the client ID; listing them here keeps those tokens valid.
+	AdditionalAudiences []string
 }
 
 // Enabled reports whether SSO is configured.
@@ -69,6 +73,7 @@ type Claims struct {
 // Provider caches discovery + signing keys for one issuer.
 type Provider struct {
 	cfg    Config
+	aud    []string // accepted aud values: client ID + additional audiences
 	hmacOK bool
 	macKey []byte
 
@@ -94,6 +99,7 @@ type flowEntry struct {
 // disables state issuance - flows fail closed).
 func NewProvider(cfg Config, sessionSecret string) *Provider {
 	p := &Provider{cfg: cfg, flows: map[string]flowEntry{}}
+	p.aud = append([]string{cfg.ClientID}, cfg.AdditionalAudiences...)
 	if sessionSecret != "" {
 		sum := sha256.Sum256([]byte("splat-sso-state|" + sessionSecret))
 		p.macKey = sum[:]
@@ -479,7 +485,7 @@ func (p *Provider) VerifyIDToken(ctx context.Context, raw, nonce string) (Claims
 	if c.Subject == "" {
 		return Claims{}, errors.New("oidc: missing subject")
 	}
-	if !audOK(c.Audience, p.cfg.ClientID) {
+	if !audOK(c.Audience, p.aud) {
 		return Claims{}, errors.New("oidc: audience mismatch")
 	}
 	now := time.Now().Unix()
@@ -506,13 +512,21 @@ func (p *Provider) VerifyIDToken(ctx context.Context, raw, nonce string) (Claims
 	return out, nil
 }
 
-func audOK(aud any, clientID string) bool {
+func audOK(aud any, accepted []string) bool {
+	var values []string
 	switch v := aud.(type) {
 	case string:
-		return subtle.ConstantTimeCompare([]byte(v), []byte(clientID)) == 1
+		values = []string{v}
 	case []any:
 		for _, a := range v {
-			if s, ok := a.(string); ok && subtle.ConstantTimeCompare([]byte(s), []byte(clientID)) == 1 {
+			if s, ok := a.(string); ok {
+				values = append(values, s)
+			}
+		}
+	}
+	for _, v := range values {
+		for _, want := range accepted {
+			if subtle.ConstantTimeCompare([]byte(v), []byte(want)) == 1 {
 				return true
 			}
 		}

@@ -26,6 +26,9 @@ type Config struct {
 	OIDCClientSecret string
 	OIDCName         string
 	OIDCScopes       string
+	// OIDCAdditionalTrustedAudiences are extra aud values accepted in ID
+	// tokens (comma-separated in the environment).
+	OIDCAdditionalTrustedAudiences []string
 	// CookieSecure marks the session cookie Secure. True by default;
 	// set SPLAT_COOKIE_SECURE=false for plaintext local http dev only.
 	CookieSecure bool
@@ -38,24 +41,25 @@ type Config struct {
 
 func Load() (Config, error) {
 	c := Config{
-		Addr:             getenv("SPLAT_ADDR", ":8080"),
-		DatabasePath:     getenv("SPLAT_DB_PATH", "data/splat.db"),
-		DatabaseURL:      getenv("SPLAT_DATABASE_URL", ""),
-		DBDriver:         getenv("SPLAT_DB_DRIVER", "sqlite"),
-		PublicURL:        getenv("SPLAT_PUBLIC_URL", "http://localhost:8080"),
-		AdminUsername:    getenv("SPLAT_ADMIN_USERNAME", ""),
-		AdminPassword:    getenv("SPLAT_ADMIN_PASSWORD", ""),
-		SessionSecret:    getenv("SPLAT_SESSION_SECRET", ""),
-		RetentionSweep:   getenvDuration("SPLAT_RETENTION_SWEEP", time.Hour),
-		OIDCIssuer:       getenv("SPLAT_OIDC_ISSUER", ""),
-		OIDCClientID:     getenv("SPLAT_OIDC_CLIENT_ID", ""),
-		OIDCClientSecret: getenv("SPLAT_OIDC_CLIENT_SECRET", ""),
-		OIDCName:         getenv("SPLAT_OIDC_NAME", "SSO"),
-		OIDCScopes:       getenv("SPLAT_OIDC_SCOPES", "openid email profile"),
-		ShutdownTimeout:  getenvDuration("SPLAT_SHUTDOWN_TIMEOUT", 10*time.Second),
-		MetricsEnabled:   getenvBool("SPLAT_METRICS", false),
-		LogLevel:         getenv("SPLAT_LOG_LEVEL", "info"),
-		CookieSecure:     getenvBool("SPLAT_COOKIE_SECURE", true),
+		Addr:                           getenv("SPLAT_ADDR", ":8080"),
+		DatabasePath:                   getenv("SPLAT_DB_PATH", "data/splat.db"),
+		DatabaseURL:                    getenv("SPLAT_DATABASE_URL", ""),
+		DBDriver:                       getenv("SPLAT_DB_DRIVER", "sqlite"),
+		PublicURL:                      getenv("SPLAT_PUBLIC_URL", "http://localhost:8080"),
+		AdminUsername:                  getenv("SPLAT_ADMIN_USERNAME", ""),
+		AdminPassword:                  getenv("SPLAT_ADMIN_PASSWORD", ""),
+		SessionSecret:                  getenv("SPLAT_SESSION_SECRET", ""),
+		RetentionSweep:                 getenvDuration("SPLAT_RETENTION_SWEEP", time.Hour),
+		OIDCIssuer:                     getenv("SPLAT_OIDC_ISSUER", ""),
+		OIDCClientID:                   getenv("SPLAT_OIDC_CLIENT_ID", ""),
+		OIDCClientSecret:               getenv("SPLAT_OIDC_CLIENT_SECRET", ""),
+		OIDCName:                       getenv("SPLAT_OIDC_NAME", "SSO"),
+		OIDCScopes:                     getenv("SPLAT_OIDC_SCOPES", "openid email profile"),
+		OIDCAdditionalTrustedAudiences: splitCSV(oidcAdditionalAudiencesEnv()),
+		ShutdownTimeout:                getenvDuration("SPLAT_SHUTDOWN_TIMEOUT", 10*time.Second),
+		MetricsEnabled:                 getenvBool("SPLAT_METRICS", false),
+		LogLevel:                       getenv("SPLAT_LOG_LEVEL", "info"),
+		CookieSecure:                   getenvBool("SPLAT_COOKIE_SECURE", true),
 	}
 	if c.SessionSecret == "" {
 		return c, fmt.Errorf("SPLAT_SESSION_SECRET must be set (random 32+ byte string)")
@@ -83,6 +87,27 @@ func getenv(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// oidcAdditionalAudiencesEnv reads the extra trusted audiences. The bare
+// OIDC_ADDITIONAL_TRUSTED_AUDIENCES name is accepted as an alias for the
+// SPLAT_-prefixed one.
+func oidcAdditionalAudiencesEnv() string {
+	if v := getenv("SPLAT_OIDC_ADDITIONAL_TRUSTED_AUDIENCES", ""); v != "" {
+		return v
+	}
+	return os.Getenv("OIDC_ADDITIONAL_TRUSTED_AUDIENCES")
+}
+
+// splitCSV trims comma-separated entries and drops empty ones.
+func splitCSV(v string) []string {
+	var out []string
+	for _, p := range strings.Split(v, ",") {
+		if s := strings.TrimSpace(p); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func getenvDuration(key string, fallback time.Duration) time.Duration {

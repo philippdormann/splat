@@ -104,11 +104,12 @@ func (f *fakeIdP) idToken(over map[string]any) string {
 	return header + "." + pb + "." + base64.RawURLEncoding.EncodeToString(sig)
 }
 
-func testProvider(t *testing.T, f *fakeIdP) *Provider {
+func testProvider(t *testing.T, f *fakeIdP, additional ...string) *Provider {
 	t.Helper()
 	return NewProvider(Config{
 		Issuer: f.issuer, ClientID: "test-client", ClientSecret: "s3cret",
 		Name: "Test", Scopes: "openid email profile", RedirectURL: "http://localhost/cb",
+		AdditionalAudiences: additional,
 	}, "server-secret")
 }
 
@@ -201,6 +202,31 @@ func TestVerifyRejects(t *testing.T) {
 	c, err := p.VerifyIDToken(ctx, tok, "test-nonce")
 	if err != nil || !c.EmailVerified {
 		t.Fatalf("missing flag: %+v %v", c, err)
+	}
+}
+
+func TestAdditionalTrustedAudiences(t *testing.T) {
+	f := newFakeIdP(t)
+	ctx := context.Background()
+
+	cases := []struct {
+		name string
+		aud  any
+		p    *Provider
+		want bool
+	}{
+		{"client id", "test-client", testProvider(t, f), true},
+		{"additional string", "extra-aud", testProvider(t, f, "extra-aud"), true},
+		{"additional among many", []any{"other", "extra-b"}, testProvider(t, f, "extra-b"), true},
+		{"unlisted audience", "unknown", testProvider(t, f, "extra-aud"), false},
+		{"array without a trusted audience", []any{"other"}, testProvider(t, f, "extra-aud"), false},
+	}
+	for _, tc := range cases {
+		tok := f.idToken(map[string]any{"aud": tc.aud})
+		_, err := tc.p.VerifyIDToken(ctx, tok, "test-nonce")
+		if accepted := err == nil; accepted != tc.want {
+			t.Fatalf("%s: accepted=%v, err=%v", tc.name, accepted, err)
+		}
 	}
 }
 

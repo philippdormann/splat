@@ -214,6 +214,7 @@ All configuration is environment variables (see `internal/config/config.go`):
 | `SPLAT_OIDC_ISSUER` / `SPLAT_OIDC_CLIENT_ID` / `SPLAT_OIDC_CLIENT_SECRET` | - | generic OIDC SSO (Keycloak, Authentik, Google, …); empty issuer disables SSO |
 | `SPLAT_OIDC_NAME` | `SSO` | label shown on the sign-in button |
 | `SPLAT_OIDC_SCOPES` | `openid email profile` | scopes requested from the provider |
+| `SPLAT_OIDC_ADDITIONAL_TRUSTED_AUDIENCES` | - | comma-separated extra `aud` values accepted in ID tokens (alias: `OIDC_ADDITIONAL_TRUSTED_AUDIENCES`); for Zitadel/Keycloak tokens that carry additional audiences |
 
 ## Sentry protocol compatibility
 
@@ -423,8 +424,9 @@ are separate automation credentials and are unaffected by 2FA.
 
 **Single sign-on** (generic OIDC: Keycloak, Authentik, Google, …):
 set `SPLAT_OIDC_ISSUER`, `SPLAT_OIDC_CLIENT_ID`, and
-`SPLAT_OIDC_CLIENT_SECRET` (optionally `SPLAT_OIDC_NAME` and
-`SPLAT_OIDC_SCOPES`), register
+`SPLAT_OIDC_CLIENT_SECRET` (optionally `SPLAT_OIDC_NAME`,
+`SPLAT_OIDC_SCOPES`, and `SPLAT_OIDC_ADDITIONAL_TRUSTED_AUDIENCES` for
+tokens whose `aud` carries extra audiences), register
 `{SPLAT_PUBLIC_URL}/api/v1/sso/callback` at the provider, and restart.
 First login auto-provisions a member; a matching verified email links
 a pre-created account (admins can set the email at user creation).

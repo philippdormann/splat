@@ -146,12 +146,13 @@ func main() {
 			os.Exit(1)
 		}
 		ssoProvider = sso.NewProvider(sso.Config{
-			Issuer:       cfg.OIDCIssuer,
-			ClientID:     cfg.OIDCClientID,
-			ClientSecret: cfg.OIDCClientSecret,
-			Name:         cfg.OIDCName,
-			Scopes:       cfg.OIDCScopes,
-			RedirectURL:  strings.TrimSuffix(cfg.PublicURL, "/") + "/api/v1/sso/callback",
+			Issuer:              cfg.OIDCIssuer,
+			ClientID:            cfg.OIDCClientID,
+			ClientSecret:        cfg.OIDCClientSecret,
+			Name:                cfg.OIDCName,
+			Scopes:              cfg.OIDCScopes,
+			RedirectURL:         strings.TrimSuffix(cfg.PublicURL, "/") + "/api/v1/sso/callback",
+			AdditionalAudiences: cfg.OIDCAdditionalTrustedAudiences,
 		}, cfg.SessionSecret)
 		logger.Info("sso enabled", "issuer", cfg.OIDCIssuer)
 	}
