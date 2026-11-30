@@ -108,6 +108,17 @@ func performancePeriod(r *http.Request) (string, time.Time) {
 	return period, time.Now().Add(-time.Duration(days) * 24 * time.Hour)
 }
 
+// listPage reads the shared pagination query parameters. Non-numeric or
+// negative values fall back to the store's defaults.
+func listPage(r *http.Request) (limit, offset int) {
+	limit, _ = strconv.Atoi(r.URL.Query().Get("limit"))
+	offset, _ = strconv.Atoi(r.URL.Query().Get("offset"))
+	if offset < 0 {
+		offset = 0
+	}
+	return limit, offset
+}
+
 func (s *Server) apiProjectTraces(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
@@ -127,8 +138,8 @@ func (s *Server) apiProjectTraces(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, since := performancePeriod(r)
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	txns, err := s.Traces.Recent(id, limit, since)
+	limit, offset := listPage(r)
+	txns, count, err := s.Traces.ListTransactions(id, limit, offset, since)
 	if err != nil {
 		s.Logger.Error("project traces", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal error")
@@ -138,12 +149,16 @@ func (s *Server) apiProjectTraces(w http.ResponseWriter, r *http.Request) {
 	for _, t := range txns {
 		out = append(out, traceTxnJSON(t))
 	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items": out, "total_count": count.Total, "total_capped": count.Capped,
+	})
 }
 
 // apiProjectSpans lists spans in the trailing performance window. A
 // trace_id filter reads that trace in full, regardless of age, so opening
 // an old trace from a list or a link still shows its whole waterfall.
+// total_count stops at traces.ListCountCap and total_capped marks it as a
+// lower bound; clients page until a short page arrives.
 func (s *Server) apiProjectSpans(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
@@ -163,8 +178,9 @@ func (s *Server) apiProjectSpans(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, since := performancePeriod(r)
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	spans, err := s.Traces.Spans(id, strings.TrimSpace(r.URL.Query().Get("trace_id")), since, limit)
+	limit, offset := listPage(r)
+	spans, count, err := s.Traces.ListSpans(id,
+		strings.TrimSpace(r.URL.Query().Get("trace_id")), since, limit, offset)
 	if err != nil {
 		s.Logger.Error("project spans", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal error")
@@ -174,7 +190,9 @@ func (s *Server) apiProjectSpans(w http.ResponseWriter, r *http.Request) {
 	for _, sp := range spans {
 		out = append(out, traceSpanJSON(sp))
 	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items": out, "total_count": count.Total, "total_capped": count.Capped,
+	})
 }
 
 // apiProjectTransaction serves one transaction by id with no age limit.

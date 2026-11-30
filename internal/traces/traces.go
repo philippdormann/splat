@@ -10,6 +10,7 @@ package traces
 import (
 	"database/sql"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -79,6 +80,40 @@ const (
 	// Keep the previous truncation bound for oversized descriptions.
 	maxDescriptionLen = 500
 )
+
+// ListCountCap is how many matches a list endpoint counts. Counting every
+// match on a large transactions or spans table is too slow, so lists report
+// Total = ListCountCap and Capped = true past that point. Clients that need
+// every row keep paging until a page comes back short.
+const ListCountCap = 1000
+
+// Count is a list total whose exact value is only known up to ListCountCap.
+type Count struct {
+	Total  int64
+	Capped bool
+}
+
+// cappedCount counts at most ListCountCap+1 rows matching q (a
+// "SELECT 1 FROM ..." query without ORDER BY). The extra row tells us there
+// are more matches without scanning the whole table.
+func (s *Store) cappedCount(q string, args ...any) (Count, error) {
+	limit := strconv.Itoa(ListCountCap + 1)
+	var n int64
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM (`+q+` LIMIT `+limit+`)`, args...).Scan(&n); err != nil {
+		return Count{}, err
+	}
+	if n > ListCountCap {
+		return Count{Total: ListCountCap, Capped: true}, nil
+	}
+	return Count{Total: n}, nil
+}
+
+func listLimit(limit int) int {
+	if limit <= 0 || limit > 200 {
+		return 50
+	}
+	return limit
+}
 
 // Insert persists one parsed transaction and its spans. Retried deliveries
 // (same event_id) are deduplicated: the second insert is a no-op.
@@ -327,26 +362,36 @@ func (s *Store) Append(projectID int64, eventID string, end time.Time, spans []s
 // back than since. The time bound keeps list queries fast on large tables;
 // detail lookups (ByID, Trace) deliberately have no such bound.
 func (s *Store) Recent(projectID int64, limit int, since time.Time) ([]Transaction, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 50
-	}
-	rows, err := s.db.Query(`SELECT `+transactionColumns+`
-		FROM transactions WHERE project_id = ? AND timestamp >= ?
-		ORDER BY timestamp DESC, id DESC LIMIT ?`,
-		projectID, since.UTC().Format(time.RFC3339Nano), limit)
+	txns, _, err := s.ListTransactions(projectID, limit, 0, since)
+	return txns, err
+}
+
+// ListTransactions lists one page of a project's newest transactions. The
+// match count stops at ListCountCap so a large table never needs a full
+// COUNT(*); Capped tells the caller Total is a lower bound.
+func (s *Store) ListTransactions(projectID int64, limit, offset int, since time.Time) ([]Transaction, Count, error) {
+	where := "WHERE project_id = ? AND timestamp >= ?"
+	args := []any{projectID, since.UTC().Format(time.RFC3339Nano)}
+	count, err := s.cappedCount(`SELECT 1 FROM transactions `+where, args...)
 	if err != nil {
-		return nil, err
+		return nil, Count{}, err
+	}
+	rows, err := s.db.Query(`SELECT `+transactionColumns+` FROM transactions `+where+`
+		ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?`,
+		append(args, listLimit(limit), offset)...)
+	if err != nil {
+		return nil, Count{}, err
 	}
 	defer rows.Close()
 	out := []Transaction{}
 	for rows.Next() {
 		t, err := scanTransaction(rows)
 		if err != nil {
-			return nil, err
+			return nil, Count{}, err
 		}
 		out = append(out, t)
 	}
-	return out, rows.Err()
+	return out, count, rows.Err()
 }
 
 // ByID fetches one transaction regardless of age. A direct link to a
@@ -360,29 +405,37 @@ func (s *Store) ByID(projectID, id int64) (Transaction, error) {
 // Recent. A trace_id filter overrides the window: a trace is read whole,
 // even when it is older than the list period.
 func (s *Store) Spans(projectID int64, traceID string, since time.Time, limit int) ([]Span, error) {
-	if limit <= 0 || limit > 500 {
-		limit = 100
+	spans, _, err := s.ListSpans(projectID, traceID, since, limit, 0)
+	return spans, err
+}
+
+// ListSpans lists one page of spans with a count capped at ListCountCap. As
+// in Spans, a trace_id filter reads that trace in full regardless of age,
+// so a link to an old trace still shows its whole waterfall.
+func (s *Store) ListSpans(projectID int64, traceID string, since time.Time, limit, offset int) ([]Span, Count, error) {
+	where := "WHERE project_id = ?"
+	args := []any{projectID}
+	if traceID != "" {
+		where += " AND trace_id = ?"
+		args = append(args, traceID)
+	} else {
+		where += " AND timestamp >= ?"
+		args = append(args, since.UTC().Format(time.RFC3339Nano))
+	}
+	count, err := s.cappedCount(`SELECT 1 FROM spans `+where, args...)
+	if err != nil {
+		return nil, Count{}, err
 	}
 	query := `SELECT id, transaction_id, trace_id, span_id, parent_span_id,
 		op, description, status, start_timestamp, timestamp, duration_ms
-		FROM spans WHERE project_id = ?`
-	args := []any{projectID}
-	if traceID != "" {
-		// Whole trace: no time bound and no list cap.
-		query += ` AND trace_id = ?`
-		args = append(args, traceID)
-	} else {
-		query += ` AND timestamp >= ?`
-		args = append(args, since.UTC().Format(time.RFC3339Nano))
-	}
-	query += ` ORDER BY start_timestamp, id`
+		FROM spans ` + where + ` ORDER BY start_timestamp, id`
 	if traceID == "" {
-		query += ` LIMIT ?`
-		args = append(args, limit)
+		query += ` LIMIT ? OFFSET ?`
+		args = append(args, listLimit(limit), offset)
 	}
 	rows, err := s.db.Query(query, args...)
 	if err != nil {
-		return nil, err
+		return nil, Count{}, err
 	}
 	defer rows.Close()
 	out := []Span{}
@@ -392,13 +445,13 @@ func (s *Store) Spans(projectID int64, traceID string, since time.Time, limit in
 		if err := rows.Scan(&sp.ID, &sp.TransactionID, &sp.TraceID, &sp.SpanID,
 			&sp.ParentSpanID, &sp.Op, &sp.Description, &sp.Status,
 			&start, &end, &sp.DurationMS); err != nil {
-			return nil, err
+			return nil, Count{}, err
 		}
 		sp.Start, _ = time.Parse(time.RFC3339Nano, start)
 		sp.End, _ = time.Parse(time.RFC3339Nano, end)
 		out = append(out, sp)
 	}
-	return out, rows.Err()
+	return out, count, rows.Err()
 }
 
 // Trace returns every stored transaction and span for one trace id within

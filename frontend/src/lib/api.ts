@@ -249,12 +249,23 @@ export const api = {
     return req<LogEntry[]>(`/api/v1/projects/${id}/logs${suffix}`);
   },
 
-  projectTraces: (id: number | string, limit?: number, period?: string) => {
+  projectTraces: (id: number | string, params?: { limit?: number; offset?: number; period?: string }) => {
     const qs = new URLSearchParams();
-    if (limit) qs.set("limit", String(limit));
-    if (period) qs.set("period", period);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    if (params?.offset) qs.set("offset", String(params.offset));
+    if (params?.period) qs.set("period", params.period);
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
-    return req<TraceTransaction[]>(`/api/v1/projects/${id}/traces${suffix}`);
+    return req<CappedList<TraceTransaction>>(`/api/v1/projects/${id}/traces${suffix}`);
+  },
+
+  projectSpans: (id: number | string, params?: { traceId?: string; limit?: number; offset?: number; period?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.traceId) qs.set("trace_id", params.traceId);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    if (params?.offset) qs.set("offset", String(params.offset));
+    if (params?.period) qs.set("period", params.period);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return req<CappedList<TraceSpan>>(`/api/v1/projects/${id}/spans${suffix}`);
   },
 
   projectTrace: (id: number | string, traceId: string) =>
@@ -1153,6 +1164,15 @@ export interface TraceDetail {
   transactions: TraceTransaction[];
   spans: TraceSpan[];
   logs: LogEntry[];
+}
+
+// A paged trace list. total_count stops at 1000; when total_capped is true
+// it is a lower bound, so callers must page until a short page arrives
+// instead of treating it as an exact total.
+export interface CappedList<T> {
+  items: T[];
+  total_count: number;
+  total_capped: boolean;
 }
 
 export interface LatencySummary {

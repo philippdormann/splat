@@ -1155,6 +1155,24 @@
             "type": "string"
           }
         }
+      },
+      "CappedList": {
+        "type": "object",
+        "description": "A page of rows. total_count is capped at 1000; when total_capped is true it is a lower bound and clients should keep paging until a page comes back short.",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "total_count": {
+            "type": "integer"
+          },
+          "total_capped": {
+            "type": "boolean"
+          }
+        }
       }
     }
   },
@@ -3174,11 +3192,26 @@
               ],
               "default": "90d"
             }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 0
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Newest-first transactions within the period."
+            "description": "Page of items. total_count stops at 1000; total_capped is true when it is only a lower bound. Page until a short page arrives.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CappedList"
+                }
+              }
+            }
           }
         }
       }
@@ -3251,11 +3284,26 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 0
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Spans in start order."
+            "description": "Page of items. total_count stops at 1000; total_capped is true when it is only a lower bound. Page until a short page arrives.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CappedList"
+                }
+              }
+            }
           }
         }
       }

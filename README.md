@@ -412,6 +412,17 @@ cookie auth, `401` JSON when missing), documented by the embedded OpenAPI
 command palette (navigation, actions, project search); `Shift+I/P/S` jump
 to Issues/Projects/Settings.
 
+**Capped list totals.** The transaction and span list endpoints
+(`GET /api/v1/projects/{id}/traces` and
+`GET /api/v1/projects/{id}/spans`, the latter filterable by
+`?trace_id=`) take `limit`/`offset` and return `items`, `total_count`,
+and `total_capped`. Counting every match on a large span or transaction
+table is too slow, so `total_count` stops at **1000**: past that it is
+`1000` and `total_capped` is `true`, meaning the total is a lower bound,
+not an exact count. Clients must keep requesting pages until one comes
+back short rather than deriving a last page from `total_count`. Issue and
+project list totals are unchanged.
+
 **API keys** (`Authorization: Bearer egt_…`, managed in Settings, admin
 session only) cover automation without a browser session: `ingest` posts
 events to the Sentry endpoints without a DSN key, `read`/`write` use the

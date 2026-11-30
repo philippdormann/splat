@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, type TraceTransaction } from "$lib/api";
+  import { api, type CappedList, type TraceTransaction } from "$lib/api";
   import * as Card from "$lib/components/ui/card/index.js";
   import * as Alert from "$lib/components/ui/alert/index.js";
   import * as Empty from "$lib/components/ui/empty/index.js";
   import * as Tabs from "$lib/components/ui/tabs/index.js";
   import { Root as Skeleton } from "$lib/components/ui/skeleton/index.js";
+  import TablePagination from "$lib/components/TablePagination.svelte";
   import DateTime from "$lib/components/DateTime.svelte";
   import { TriangleAlert, Activity } from "lucide-svelte";
   import { loadPersisted, savePersisted } from "$lib/persisted";
@@ -29,20 +30,39 @@
   $: savePersisted("splat.projectTraces.period", period);
   $: replaceQuery({ period });
 
-  let txns: TraceTransaction[] | null = null;
+  const perPage = 25;
+  let page = 1;
+  let data: CappedList<TraceTransaction> | null = null;
   let error = "";
+  let loadedPeriod = period;
 
-  async function load() {
+  async function load(next: number) {
     error = "";
     try {
-      txns = await api.projectTraces(projectId, 50, period);
+      data = await api.projectTraces(projectId, {
+        limit: perPage,
+        offset: (next - 1) * perPage,
+        period,
+      });
+      page = next;
     } catch (e) {
       error = e instanceof Error ? e.message : "Failed to load traces.";
     }
   }
 
-  onMount(load);
-  $: if (period) load();
+  onMount(() => { void load(1); });
+  $: if (period !== loadedPeriod) {
+    loadedPeriod = period;
+    void load(1);
+  }
+
+  // A capped total is a lower bound, not a page count. Offer one more page
+  // while full pages keep arriving; stop when a page comes back short.
+  $: totalPages = data
+    ? data.total_capped
+      ? page + (data.items.length === perPage ? 1 : 0)
+      : Math.max(1, Math.ceil(data.total_count / perPage))
+    : 1;
 
   function fmtDuration(ms: number): string {
     if (ms < 1) return `${ms.toFixed(2)} ms`;
@@ -74,12 +94,12 @@
         <Alert.Title>Couldn't load traces</Alert.Title>
         <Alert.Description>{error}</Alert.Description>
       </Alert.Root>
-    {:else if txns === null}
+    {:else if data === null}
       <div class="space-y-2" aria-label="Loading traces">
         <Skeleton class="h-12 w-full" />
         <Skeleton class="h-12 w-full" />
       </div>
-    {:else if txns.length === 0}
+    {:else if data.items.length === 0}
       <Empty.Root class="border-0">
         <Empty.Header>
           <span class="bg-muted flex size-12 items-center justify-center rounded-xl">
@@ -91,7 +111,7 @@
       </Empty.Root>
     {:else}
       <div class="divide-y divide-border rounded-md border border-border text-sm">
-        {#each txns as t}
+        {#each data.items as t}
           <button class="flex w-full flex-wrap items-center gap-x-3 gap-y-1 p-2 text-left hover:bg-muted" on:click={() => navigate(`/projects/${projectId}/traces/${encodeURIComponent(t.traceId)}`)}>
             <span class="min-w-0 flex-1 truncate font-medium">{t.name || "(unlabeled transaction)"}</span>
             <span class="font-mono text-xs text-muted-foreground tabular-nums">{t.spanCount} spans · {fmtDuration(t.durationMs)}</span>
@@ -100,6 +120,16 @@
           </button>
         {/each}
       </div>
+      <TablePagination
+        currentPage={page}
+        {totalPages}
+        totalCount={data.total_count}
+        totalCapped={data.total_capped}
+        perPage={perPage}
+        noun="trace"
+        pluralNoun="traces"
+        onPageChange={(p) => void load(p)}
+      />
     {/if}
   </Card.Content>
 </Card.Root>
