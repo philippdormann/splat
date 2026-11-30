@@ -376,6 +376,17 @@ Settings shows live disk usage (database size + per-table row counts) with
 one-click **retention sweep now** and **vacuum** (`GET /api/v1/storage`,
 `POST /api/v1/storage/sweep`, `POST /api/v1/storage/vacuum`).
 
+SQLite databases created by this release use `PRAGMA auto_vacuum =
+INCREMENTAL`, so each cleanup returns freed pages to the filesystem via
+`PRAGMA incremental_vacuum` and a WAL checkpoint — no full-file rewrite.
+Databases from older releases keep their original mode: the Storage page
+offers a one-time **Compact database** action, which first checks that the
+volume has roughly the database's size in free space (a full `VACUUM` writes
+a copy), then rewrites the file into incremental mode. Once compacted, the
+action disappears and subsequent cleanups reclaim space incrementally.
+Postgres continues to rely on its own autovacuum (`VACUUM (ANALYZE)`) and
+needs no compaction.
+
 ## Source maps
 
 Upload a `.map` file per project + release + bundle URL (project page, or

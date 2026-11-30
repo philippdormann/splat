@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, type SettingsData, type StorageUsage, type AlertRule, type AlertRuleInput, type APIKey, type Integration, type IntegrationInput, type RoutingOverride, type User, type Team, type SecurityPolicy, type AuditLogEntry, type QuotaDefaults, type SSOSettings, type Invitation, type RetentionSettings, type RetentionResponse, type StorageSummary, type ProjectStorage, type StorageAge, type CleanupStatus } from "$lib/api";
+  import { api, type SettingsData, type StorageUsage, type AlertRule, type AlertRuleInput, type APIKey, type Integration, type IntegrationInput, type RoutingOverride, type User, type Team, type SecurityPolicy, type AuditLogEntry, type QuotaDefaults, type SSOSettings, type Invitation, type RetentionSettings, type RetentionResponse, type StorageSummary, type ProjectStorage, type StorageAge, type CleanupStatus, type CompactionInfo } from "$lib/api";
   import * as CardUI from "$lib/components/ui/card/index.js";
   import * as Alert from "$lib/components/ui/alert/index.js";
   import { Root as Skeleton } from "$lib/components/ui/skeleton/index.js";
@@ -56,6 +56,7 @@
   let storageAge: StorageAge | null = null;
   let retention: RetentionResponse | null = null;
   let cleanup: CleanupStatus | null = null;
+  let compaction: CompactionInfo | null = null;
   let storageQuery = "";
   let showRetention = false;
   let showDeleteData = false;
@@ -195,17 +196,19 @@
     }
   }
 
-  async function runVacuum() {
+  function runCompact() {
     confirmBox = {
-      title: "Vacuum the database?",
-      description: "Vacuum rewrites the database file and may take a while on large databases.",
-      label: "Vacuum",
+      title: "Compact database?",
+      description: `Rewrites the database once to enable incremental auto-vacuum. Needs about ${formatBytes(compaction?.sizeBytes ?? 0)} free disk space. Future cleanups then return freed pages without a rewrite.`,
+      label: "Compact database",
       run: async () => {
-        storageBusy = "vacuum";
+        storageBusy = "compact";
         try {
-          await api.storageVacuum();
-          toast.success("Vacuum finished.");
-          await loadStorage();
+          cleanup = await api.compact();
+          toast.success("Compaction started in the background.");
+          pollCleanup();
+        } catch (e) {
+          toast.error(e instanceof Error ? e.message : "Could not start compaction.");
         } finally {
           storageBusy = "";
         }
@@ -586,10 +589,10 @@
 
   async function loadStorageFigures() {
     try {
-      const [sum, projs, age, ret, status] = await Promise.all([
-        api.storageSummary(), api.storageProjects(), api.storageAge(), api.storageRetention(), api.cleanupStatus(),
+      const [sum, projs, age, ret, status, comp] = await Promise.all([
+        api.storageSummary(), api.storageProjects(), api.storageAge(), api.storageRetention(), api.cleanupStatus(), api.compaction(),
       ]);
-      storageSummary = sum; storageProjects = projs; storageAge = age; retention = ret; cleanup = status;
+      storageSummary = sum; storageProjects = projs; storageAge = age; retention = ret; cleanup = status; compaction = comp;
     } catch (e) {
       toast.error(`Could not load storage: ${e instanceof Error ? e.message : e}`);
     }
@@ -1475,10 +1478,19 @@
         </div>
       </section>
 
-      <CardUI.Root><CardUI.Header><CardUI.Title>Legacy maintenance</CardUI.Title><CardUI.Description>Direct sweep + vacuum (blocking). Prefer retention cleanup above.</CardUI.Description></CardUI.Header>
-        <CardUI.Content><div class="flex gap-2">
-          <Button size="sm" variant="outline" disabled={storageBusy !== ""} on:click={runSweep}>{storageBusy === "sweep" ? "Sweeping…" : "Run retention sweep now"}</Button>
-          <Button size="sm" variant="outline" disabled={storageBusy !== ""} on:click={runVacuum}>{storageBusy === "vacuum" ? "Vacuuming…" : "Vacuum database"}</Button>
+      <CardUI.Root><CardUI.Header><CardUI.Title>Database maintenance</CardUI.Title><CardUI.Description>Cleanups return freed pages to disk on databases with incremental auto-vacuum. Legacy files need a one-time compaction.</CardUI.Description></CardUI.Header>
+        <CardUI.Content><div class="space-y-3">
+          <div class="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" disabled={storageBusy !== "" || cleanup?.state === "running"} on:click={runSweep}>{storageBusy === "sweep" ? "Sweeping…" : "Run retention sweep now"}</Button>
+            {#if compaction?.needed}
+              <Button size="sm" disabled={storageBusy !== "" || cleanup?.state === "running"} on:click={runCompact}>{storageBusy === "compact" ? "Compacting…" : "Compact database"}</Button>
+            {/if}
+          </div>
+          {#if compaction?.needed}
+            <p class="text-xs text-muted-foreground">One-time: rewrites the database to enable incremental auto-vacuum. Needs about {formatBytes(compaction.sizeBytes ?? 0)} free disk space{compaction.freeBytes !== undefined ? ` (${formatBytes(compaction.freeBytes)} free now)` : ""}. Current auto-vacuum mode: {compaction.autoVacuum ?? 0} (2 = incremental).</p>
+          {:else if compaction}
+            <p class="text-xs text-muted-foreground">{compaction.reason ?? "Database already releases freed pages on cleanup."}</p>
+          {/if}
         </div></CardUI.Content>
       </CardUI.Root>
 

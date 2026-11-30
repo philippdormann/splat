@@ -100,6 +100,21 @@ func (d *DB) QueryRowContext(ctx context.Context, query string, args ...any) *sq
 	return d.DB.QueryRowContext(ctx, d.rebind(query), args...)
 }
 
+// ReleaseFreedPages returns free SQLite pages to the filesystem. It is a
+// no-op on Postgres and on legacy SQLite files without incremental
+// auto-vacuum. In WAL mode the truncation only reaches the main file after a
+// checkpoint, so one is attempted (best effort: a busy reader can defer it).
+func (d *DB) ReleaseFreedPages(ctx context.Context) error {
+	if d.IsPostgres() {
+		return nil
+	}
+	if _, err := d.DB.ExecContext(ctx, `PRAGMA incremental_vacuum`); err != nil {
+		return err
+	}
+	_, _ = d.DB.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	return nil
+}
+
 // Conn returns a driver-aware dedicated connection.
 func (d *DB) Conn(ctx context.Context) (*Conn, error) {
 	c, err := d.DB.Conn(ctx)
@@ -223,8 +238,40 @@ func OpenWithDriver(driver, pathOrURL string) (*DB, error) {
 	}
 }
 
+// configureNewSQLite enables incremental auto-vacuum on databases created by
+// this release, so deletes can give pages back to disk without a full VACUUM.
+// The pragma only takes effect before the first table exists, and a WAL-mode
+// file keeps its original mode until VACUUM, so this runs on a short-lived
+// plain connection before the normal WAL-enabled pool is opened. Existing
+// databases are left alone: the Storage page offers a one-time compact.
+func configureNewSQLite(path string) error {
+	raw, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		return err
+	}
+	defer raw.Close()
+	ctx := context.Background()
+	conn, err := raw.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	var tables int
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`).Scan(&tables); err != nil {
+		return err
+	}
+	if tables > 0 {
+		return nil
+	}
+	_, err = conn.ExecContext(ctx, `PRAGMA auto_vacuum = INCREMENTAL`)
+	return err
+}
+
 // OpenSQLite opens the SQLite backend.
 func OpenSQLite(path string) (*DB, error) {
+	if err := configureNewSQLite(path); err != nil {
+		return nil, fmt.Errorf("configure sqlite: %w", err)
+	}
 	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=synchronous(NORMAL)", path)
 	raw, err := sql.Open("sqlite", dsn)
 	if err != nil {

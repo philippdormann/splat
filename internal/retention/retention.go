@@ -127,5 +127,10 @@ func (s *Sweeper) SweepNow(ctx context.Context) (deleted int64, byProject map[in
 			s.logger.Error("retention: delete unused span descriptions", "error", err, "project_id", p.id)
 		}
 	}
+	// Only legacy databases (no auto-vacuum) are unaffected; on new ones
+	// this returns the pages deleted above to disk without a full rewrite.
+	if err := s.db.ReleaseFreedPages(ctx); err != nil {
+		s.logger.Warn("retention: release freed pages", "error", err)
+	}
 	return deleted, byProject, firstErr
 }

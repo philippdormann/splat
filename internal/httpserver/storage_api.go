@@ -1,6 +1,8 @@
 package httpserver
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -123,12 +125,23 @@ func (s *Server) apiStorageCompact(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusConflict, "a cleanup is already running")
 		return
 	}
+	// A full VACUUM writes a copy of the whole file: refuse up front instead
+	// of failing halfway through because the volume filled up.
+	if err := s.Storage.CheckFreeSpace(r.Context()); err != nil {
+		var insufficient *storage.InsufficientDiskError
+		if errors.As(err, &insufficient) {
+			writeAPIError(w, http.StatusInsufficientStorage, err.Error())
+			return
+		}
+		s.Logger.Error("compact precheck", "error", err)
+		writeAPIError(w, http.StatusInternalServerError, "cannot check free disk space: "+err.Error())
+		return
+	}
+	started := time.Now().UTC().Format(time.RFC3339Nano)
+	s.Cleanup.SetRunning("compaction", &started)
 	go func() {
-		started := time.Now().UTC().Format(time.RFC3339Nano)
-		s.Cleanup.SetRunning("compaction", &started)
-		err := s.Storage.Vacuum(r.Context())
-		finished := time.Now().UTC().Format(time.RFC3339Nano)
-		_ = finished
+		// The request context is cancelled when the handler returns.
+		err := s.Storage.Compact(context.Background())
 		if err != nil {
 			msg := err.Error()
 			s.Cleanup.SetDone("error", &started, nil, &msg)

@@ -987,6 +987,7 @@ export interface CleanupStatus {
 
 export interface CompactionInfo {
   needed: boolean;
+  autoVacuum?: number;
   freeBytes?: number;
   sizeBytes?: number;
   reason?: string;

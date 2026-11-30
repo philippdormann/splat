@@ -564,8 +564,14 @@ func (s *Store) StartRetention(db *database.DB, job *CleanupJob, rs RetentionSet
 	_, _ = db.Exec(`INSERT INTO scheduler_state (key, settings_json, last_started_at, last_status) VALUES ('storage_cleanup', '{}', ?, 'running')
 		ON CONFLICT(key) DO UPDATE SET last_started_at = excluded.last_started_at, last_status = 'running', last_finished_at = NULL, last_error = NULL`, now)
 	go func() {
+		ctx := context.Background()
 		removed := map[string]int64{"events": 0, "transactions": 0, "logs": 0}
-		err := s.enforceRetention(context.Background(), rs, projectID, removed, job)
+		err := s.enforceRetention(ctx, rs, projectID, removed, job)
+		// Give pages deleted by this cleanup back to disk even if the
+		// sweep stopped early; a failed release must not hide a delete error.
+		if vacErr := s.Vacuum(ctx); vacErr != nil && err == nil {
+			err = vacErr
+		}
 		finished := time.Now().UTC().Format(time.RFC3339Nano)
 		if err != nil {
 			msg := err.Error()
@@ -662,21 +668,36 @@ func (s *Store) deleteBatches(ctx context.Context, query string, args ...any) (i
 	return total, nil
 }
 
-// Compaction reports whether the SQLite file benefits from VACUUM.
+// Compaction reports whether a one-time full VACUUM is still needed. New
+// SQLite files use incremental auto-vacuum (2); FULL (1) already truncates
+// on commit; only legacy NONE (0) files need compacting once.
 func (s *Store) Compaction(ctx context.Context) map[string]any {
 	if s.db.IsPostgres() {
 		return map[string]any{"needed": false, "reason": "postgres reclaims space automatically (autovacuum)"}
 	}
+	var mode int
+	if err := s.db.QueryRowContext(ctx, `PRAGMA auto_vacuum`).Scan(&mode); err != nil {
+		return map[string]any{"needed": false, "reason": "could not read auto_vacuum setting"}
+	}
+	out := map[string]any{"needed": mode == 0, "autoVacuum": mode}
+	switch mode {
+	case 0:
+		out["reason"] = "legacy database: compact once to enable incremental auto-vacuum"
+	case 1:
+		out["reason"] = "database uses full auto-vacuum; freed pages are already returned"
+	case 2:
+		out["reason"] = "database uses incremental auto-vacuum; cleanups return freed pages"
+	}
 	u, err := s.Usage(ctx)
 	if err != nil {
-		return map[string]any{"needed": false}
+		return out
 	}
-	var freelist int64
+	var freelist, pageSize int64
 	_ = s.db.QueryRowContext(ctx, `PRAGMA freelist_count`).Scan(&freelist)
-	var pageSize int64
 	_ = s.db.QueryRowContext(ctx, `PRAGMA page_size`).Scan(&pageSize)
-	free := freelist * pageSize
-	return map[string]any{"needed": free > 10*1024*1024, "freeBytes": free, "sizeBytes": u.SizeBytes}
+	out["freeBytes"] = freelist * pageSize
+	out["sizeBytes"] = u.SizeBytes
+	return out
 }
 
 func (s *Store) RetentionResponse() RetentionResponse {

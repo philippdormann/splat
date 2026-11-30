@@ -1,12 +1,17 @@
 // Package storage reports how much disk the instance is using and offers
 // manual cleanup. On a self-hosted box nobody else notices the disk filling
 // up, so the settings page shows the database size plus per-table row
-// counts, with one-click retention sweep and vacuum.
+// counts, with one-click cleanup. New SQLite files use incremental
+// auto-vacuum, so each cleanup gives freed pages back to disk; legacy files
+// need a one-time compact before that works.
 package storage
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"path/filepath"
+	"syscall"
 
 	"github.com/philippdormann/splat/internal/database"
 )
@@ -87,15 +92,81 @@ func (s *Store) dbSize(ctx context.Context) (int64, error) {
 	return total, nil
 }
 
-// Vacuum reclaims free pages. On SQLite this is VACUUM (rewrites the file,
-// can take a while on large databases - the API runs it synchronously and
-// the UI warns accordingly). On Postgres it is VACUUM (ANALYZE), which
-// never rewrites the whole database.
+// Vacuum gives freed pages back to disk. On SQLite this is an incremental
+// vacuum (cheap, no full rewrite) plus a checkpoint so the file actually
+// shrinks in WAL mode. On legacy SQLite files it is a no-op until Compact
+// has run once. On Postgres it is VACUUM (ANALYZE), which never rewrites the
+// whole database.
 func (s *Store) Vacuum(ctx context.Context) error {
 	if s.db.IsPostgres() {
 		_, err := s.db.ExecContext(ctx, `VACUUM (ANALYZE)`)
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `VACUUM`)
-	return err
+	return s.db.ReleaseFreedPages(ctx)
+}
+
+// InsufficientDiskError reports that a full vacuum cannot fit on the volume.
+type InsufficientDiskError struct {
+	Need uint64
+	Have uint64
+}
+
+func (e *InsufficientDiskError) Error() string {
+	return fmt.Sprintf("not enough free disk space to compact: need about %d bytes, have %d bytes free", e.Need, e.Have)
+}
+
+// FreeDiskBytes reports free bytes on the filesystem containing path.
+func FreeDiskBytes(path string) (uint64, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(filepath.Dir(path), &st); err != nil {
+		return 0, err
+	}
+	return uint64(st.Bavail) * uint64(st.Bsize), nil
+}
+
+// CheckFreeSpace preflights a full vacuum, which writes a copy of the whole
+// database. Callers should surface the error before starting a compaction.
+func (s *Store) CheckFreeSpace(ctx context.Context) error {
+	if s.db.IsPostgres() {
+		return nil
+	}
+	size, err := s.dbSize(ctx)
+	if err != nil {
+		return err
+	}
+	free, err := FreeDiskBytes(s.dbPath)
+	if err != nil {
+		return err
+	}
+	need := uint64(size) + uint64(size)/10 // small headroom for WAL/sort files
+	if !hasRoomForCompact(need, free) {
+		return &InsufficientDiskError{Need: need, Have: free}
+	}
+	return nil
+}
+
+func hasRoomForCompact(need, free uint64) bool { return free >= need }
+
+// Compact rewrites a legacy SQLite file once so it uses incremental
+// auto-vacuum; afterwards every cleanup releases freed pages without a full
+// rewrite. CheckFreeSpace must pass first. Postgres reclaims space itself.
+func (s *Store) Compact(ctx context.Context) error {
+	if s.db.IsPostgres() {
+		return nil
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	// The pragma alone cannot convert a file with tables; VACUUM applies it.
+	// Both statements must share one connection.
+	if _, err := conn.ExecContext(ctx, `PRAGMA auto_vacuum = INCREMENTAL`); err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, `VACUUM`); err != nil {
+		return err
+	}
+	_, _ = conn.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	return nil
 }
