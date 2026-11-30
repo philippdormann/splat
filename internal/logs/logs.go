@@ -59,6 +59,13 @@ func (s *Store) InsertBatch(projectID int64, defaultEnv string, batch *sentrypro
 	}
 	defer stmt.Close()
 	for _, rec := range items {
+		ts, ok := sentryprotocol.ParseFlexibleTimestamp(rec.Timestamp)
+		if ok && !ts.After(time.Unix(0, 0).UTC()) {
+			continue // one stale line must not drop the rest of the batch
+		}
+		if !ok {
+			ts = time.Now().UTC() // keep the old fallback for a missing timestamp
+		}
 		attrs := strings.TrimSpace(string(rec.Attributes))
 		if attrs == "" || attrs == "null" {
 			attrs = "{}"
@@ -67,14 +74,13 @@ func (s *Store) InsertBatch(projectID int64, defaultEnv string, batch *sentrypro
 		if env == "" {
 			env = defaultEnv
 		}
-		msg := rec.Text()
-		if len(msg) > 4000 {
-			msg = msg[:4000] + "…"
-		}
+		s := sentryprotocol.Clamp
+		msg := s(rec.Text(), sentryprotocol.MaxLogMessage)
 		if _, err := stmt.Exec(projectID,
-			rec.ParsedTimestamp().UTC().Format(time.RFC3339Nano),
-			rec.NormalizedLevel(), msg,
-			rec.TraceID, rec.SpanID, release, env, attrs); err != nil {
+			ts.UTC().Format(time.RFC3339Nano),
+			s(rec.NormalizedLevel(), sentryprotocol.MaxLevel), msg,
+			s(rec.TraceID, sentryprotocol.MaxTraceID), s(rec.SpanID, sentryprotocol.MaxSpanID),
+			s(release, sentryprotocol.MaxRelease), s(env, sentryprotocol.MaxEnvironment), attrs); err != nil {
 			tx.Rollback()
 			return err
 		}

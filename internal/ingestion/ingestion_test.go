@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/philippdormann/splat/internal/database"
 	"github.com/philippdormann/splat/internal/events"
@@ -455,9 +456,116 @@ func TestEnvelopeIngestsLogsAndTransactions(t *testing.T) {
 	}
 }
 
-// TestEnvelopeAssemblesStreamedSpans posts the payload shape @sentry/browser
-// 11.x produces with traceLifecycle:"stream": no transaction item at all,
-// just v2 span containers whose segment root has to become the transaction.
+func TestIssueTitleTruncatesOnRuneBoundary(t *testing.T) {
+	got := issueTitle("", "", strings.Repeat("ä", 300))
+	if !utf8.ValidString(got) || utf8.RuneCountInString(got) != 201 {
+		t.Fatalf("title = %q (valid=%v, runes=%d)", got, utf8.ValidString(got), utf8.RuneCountInString(got))
+	}
+}
+
+func postEnvelopeBody(t *testing.T, srvURL string, p *projects.Project, body []byte) *http.Response {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodPost, srvURL+"/api/"+strconv.FormatInt(p.ID, 10)+"/envelope/", strings.NewReader(string(body)))
+	req.Header.Set("X-Sentry-Auth", "Sentry sentry_version=7, sentry_key="+p.PublicKey)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("post envelope: %v", err)
+	}
+	return resp
+}
+
+func TestEnvelopeSanitizesAndClampsRealSDKPayload(t *testing.T) {
+	h, p := newTestHandler(t)
+	srv := httptest.NewServer(mux(h))
+	defer srv.Close()
+
+	eventID := "sanitized-event-000000000000000"
+	event := map[string]any{
+		"event_id": eventID, "timestamp": float64(time.Now().Unix()), "level": "nonsense",
+		"message": "a\x00b", "release": strings.Repeat("r", 250),
+		"transaction": strings.Repeat("t", 250),
+		"exception": map[string]any{"values": []map[string]any{{
+			"type": "Boom", "value": "boom\x00!",
+		}}},
+		"breadcrumbs": map[string]any{"values": []map[string]any{
+			{"timestamp": float64(time.Now().Unix()), "message": "keep\x00me"},
+			{"timestamp": -5, "message": "from before 1970"},
+			{"message": 42},
+		}},
+	}
+	payload, _ := json.Marshal(event)
+	header, _ := json.Marshal(map[string]any{"event_id": eventID})
+	item, _ := json.Marshal(map[string]any{"type": "event", "length": len(payload)})
+	body := strings.Join([]string{string(header), string(item), string(payload), ""}, "\n")
+
+	resp := postEnvelopeBody(t, srv.URL, p, []byte(body))
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+
+	ev, err := h.Events.Get(eventID)
+	if err != nil {
+		t.Fatalf("event not stored: %v", err)
+	}
+	if ev.Message != "ab" || ev.ExceptionValue != "boom!" {
+		t.Fatalf("NULs survived: message=%q exception=%q", ev.Message, ev.ExceptionValue)
+	}
+	if len(ev.Release) != 200 || len(ev.TransactionName) != 200 {
+		t.Fatalf("fields not clamped: release=%d transaction=%d", len(ev.Release), len(ev.TransactionName))
+	}
+	if !strings.Contains(ev.BreadcrumbsJSON, "keepme") || strings.Contains(ev.BreadcrumbsJSON, "before 1970") {
+		t.Fatalf("breadcrumbs not sanitized: %s", ev.BreadcrumbsJSON)
+	}
+	list, _, err := h.Issues.List(issues.ListFilter{ProjectID: p.ID})
+	if err != nil || len(list) != 1 || list[0].Level != "error" {
+		t.Fatalf("issue level = %+v, %v", list, err)
+	}
+}
+
+func TestEnvelopeDropsStaleEventAndTransaction(t *testing.T) {
+	h, p := newTestHandler(t)
+	srv := httptest.NewServer(mux(h))
+	defer srv.Close()
+
+	eventID := "stale-event-0000000000000000"
+	header, _ := json.Marshal(map[string]any{"event_id": eventID})
+	eventItem, _ := json.Marshal(map[string]any{"type": "event"})
+	event, _ := json.Marshal(map[string]any{"event_id": eventID, "timestamp": -5, "message": "old"})
+	txnItem, _ := json.Marshal(map[string]any{"type": "transaction"})
+	txn := `{"event_id":"stale-txn","transaction":"old","start_timestamp":-5,"timestamp":-4}`
+	body := strings.Join([]string{string(header), string(eventItem), string(event), string(txnItem), txn, ""}, "\n")
+
+	resp := postEnvelopeBody(t, srv.URL, p, []byte(body))
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if _, err := h.Events.Get(eventID); err == nil {
+		t.Fatal("pre-1970 event was stored")
+	}
+	if txns, err := h.Traces.Recent(p.ID, 10, time.Time{}); err != nil || len(txns) != 0 {
+		t.Fatalf("pre-1970 transaction was stored: %+v, %v", txns, err)
+	}
+}
+
+func TestEnvelopeRejectsOversizedItemWith413(t *testing.T) {
+	h, p := newTestHandler(t)
+	srv := httptest.NewServer(mux(h))
+	defer srv.Close()
+
+	header, _ := json.Marshal(map[string]any{"event_id": "oversized-0000000000000000"})
+	payload := strings.Repeat("x", 100*1024+1)
+	item, _ := json.Marshal(map[string]any{"type": "check_in", "length": len(payload)})
+	body := strings.Join([]string{string(header), string(item), payload, ""}, "\n")
+
+	resp := postEnvelopeBody(t, srv.URL, p, []byte(body))
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want 413", resp.StatusCode)
+	}
+}
+
 func TestEnvelopeAssemblesStreamedSpans(t *testing.T) {
 	h, p := newTestHandler(t)
 	srv := httptest.NewServer(mux(h))

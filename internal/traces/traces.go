@@ -83,6 +83,9 @@ const (
 // Insert persists one parsed transaction and its spans. Retried deliveries
 // (same event_id) are deduplicated: the second insert is a no-op.
 func (s *Store) Insert(projectID int64, defaultEnv string, txn *sentryprotocol.Transaction) error {
+	if txn.Stale() {
+		return nil // Relay drops a transaction dated before 1970
+	}
 	env := txn.Environment
 	if env == "" {
 		env = defaultEnv
@@ -105,8 +108,20 @@ func (s *Store) Insert(projectID int64, defaultEnv string, txn *sentryprotocol.T
 	if eventID == "" {
 		eventID = newEventID()
 	}
+	s1 := sentryprotocol.Clamp
+	env, name = s1(env, sentryprotocol.MaxEnvironment), s1(name, sentryprotocol.MaxName)
+	eventID = s1(eventID, sentryprotocol.MaxEventID)
+	tc.TraceID, tc.SpanID = s1(tc.TraceID, sentryprotocol.MaxTraceID), s1(tc.SpanID, sentryprotocol.MaxSpanID)
+	tc.Status = s1(tc.Status, sentryprotocol.MaxStatus)
+	release := s1(txn.Release, sentryprotocol.MaxRelease)
 
-	spans := txn.Spans
+	spans := make([]sentryprotocol.Span, 0, len(txn.Spans))
+	for _, sp := range txn.Spans {
+		if sentryprotocol.IsStale(sp.StartTimestamp) || sentryprotocol.IsStale(sp.Timestamp) {
+			continue
+		}
+		spans = append(spans, sp)
+	}
 	if len(spans) > MaxSpans {
 		spans = spans[:MaxSpans]
 	}
@@ -120,7 +135,7 @@ func (s *Store) Insert(projectID int64, defaultEnv string, txn *sentryprotocol.T
 			ON CONFLICT (event_id) DO NOTHING
 			RETURNING id`,
 			eventID, projectID, name, tc.TraceID, tc.SpanID, tc.Status, txn.Platform,
-			txn.Release, env,
+			release, env,
 			start.UTC().Format(time.RFC3339Nano), end.UTC().Format(time.RFC3339Nano),
 			durationMS, len(spans)).Scan(&id)
 		if err != nil {
@@ -138,7 +153,7 @@ func (s *Store) Insert(projectID int64, defaultEnv string, txn *sentryprotocol.T
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (event_id) DO NOTHING`,
 		eventID, projectID, name, tc.TraceID, tc.SpanID, tc.Status, txn.Platform,
-		txn.Release, env,
+		release, env,
 		start.UTC().Format(time.RFC3339Nano), end.UTC().Format(time.RFC3339Nano),
 		durationMS, len(spans))
 	if err != nil {
@@ -184,7 +199,8 @@ func (s *Store) insertSpans(txnID, projectID int64, traceID string, spans []sent
 	refs := map[string]*descRef{}
 	for _, sp := range spans {
 		start, end := sp.StartEnd()
-		desc := sp.Description
+		clamp := sentryprotocol.Clamp
+		desc := clamp(sp.Description, sentryprotocol.MaxSpanDescription)
 		if len(desc) > maxDescriptionLen {
 			desc = desc[:maxDescriptionLen] + "…"
 		}
@@ -204,8 +220,9 @@ func (s *Store) insertSpans(txnID, projectID int64, traceID string, spans []sent
 			descID = ref.id
 			desc = ""
 		}
-		if _, err := stmt.Exec(txnID, projectID, firstNonEmpty(sp.TraceID, traceID),
-			sp.SpanID, sp.ParentSpanID, sp.Op, desc, descID, sp.Status,
+		if _, err := stmt.Exec(txnID, projectID, clamp(firstNonEmpty(sp.TraceID, traceID), sentryprotocol.MaxTraceID),
+			clamp(sp.SpanID, sentryprotocol.MaxSpanID), clamp(sp.ParentSpanID, sentryprotocol.MaxSpanID),
+			clamp(sp.Op, sentryprotocol.MaxSpanOp), desc, descID, clamp(sp.Status, sentryprotocol.MaxStatus),
 			start.UTC().Format(time.RFC3339Nano), end.UTC().Format(time.RFC3339Nano),
 			sp.DurationMS()); err != nil {
 			tx.Rollback()

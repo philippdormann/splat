@@ -1,8 +1,11 @@
 package logs
 
 import (
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/philippdormann/splat/internal/database"
 	"github.com/philippdormann/splat/internal/sentryprotocol"
@@ -61,6 +64,75 @@ func TestInsertAndList(t *testing.T) {
 	mine, _ := s.List(2, Filter{})
 	if len(mine) != 0 {
 		t.Fatalf("project isolation broken: %v", mine)
+	}
+}
+
+func TestInsertBatchSkipsStaleAndClampsFields(t *testing.T) {
+	db, err := database.Open(filepath.Join(t.TempDir(), "logs-sanitize.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO projects (name, slug, public_key) VALUES ('t', 't', 'k')`); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(db)
+
+	body := strings.Repeat("m", 5000)
+	raw := fmt.Sprintf(`{"items":[
+		{"timestamp":1719398400,"body":%q,"trace_id":%q,"span_id":%q,"level":"strange-level"},
+		{"timestamp":-5,"body":"from before 1970"},
+		{"timestamp":1719398401,"severity_number":"bad","body":"malformed"}
+	]}`, body, strings.Repeat("t", 100), strings.Repeat("s", 100))
+	batch, err := sentryprotocol.ParseLogBatch([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertBatch(1, "production", batch); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	entries, err := s.List(1, Filter{})
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("entries = %v, %v", entries, err)
+	}
+	got := entries[0]
+	if len(got.Message) != sentryprotocol.MaxLogMessage || len(got.TraceID) != sentryprotocol.MaxTraceID ||
+		len(got.SpanID) != sentryprotocol.MaxSpanID {
+		t.Fatalf("fields not clamped: msg=%d trace=%d span=%d", len(got.Message), len(got.TraceID), len(got.SpanID))
+	}
+	if got.Level != "info" || got.Environment != "production" {
+		t.Fatalf("unknown level/env = %q/%q", got.Level, got.Environment)
+	}
+}
+
+func TestInsertBatchAcceptsRFC3339Timestamps(t *testing.T) {
+	db, err := database.Open(filepath.Join(t.TempDir(), "logs-rfc3339.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO projects (name, slug, public_key) VALUES ('t', 't', 'k')`); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(db)
+	batch, err := sentryprotocol.ParseLogBatch([]byte(`{"items":[
+		{"timestamp":"2024-06-26T12:00:01Z","body":"with offset"},
+		{"timestamp":"2024-06-26T14:00:02+02:00","body":"with +02:00"}
+	]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertBatch(1, "production", batch); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	entries, err := s.List(1, Filter{})
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("entries = %v, %v", entries, err)
+	}
+	// 14:00:02+02:00 is 12:00:02Z and sorts newest first.
+	if got := entries[0].Timestamp.Format(time.RFC3339); got != "2024-06-26T12:00:02Z" {
+		t.Fatalf("offset timestamp = %v", entries[0].Timestamp)
 	}
 }
 

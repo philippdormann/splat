@@ -91,3 +91,57 @@ func TestParseTransactionWithSpans(t *testing.T) {
 		t.Fatalf("trace ctx = %+v", tc)
 	}
 }
+
+func TestParseLogBatchSkipsMalformedEntries(t *testing.T) {
+	raw := `{"items": [
+		{"timestamp": 1719398400, "body": "keep", "level": "bogus"},
+		{"timestamp": 1719398401, "body": "skip", "severity_number": "high"},
+		{"timestamp": 1719398402, "body": {"not": "a string"}},
+		{"timestamp": "2024-06-26T12:00:03Z", "body": "also keep"}
+	]}`
+	batch, err := ParseLogBatch([]byte(raw))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(batch.Items) != 2 {
+		t.Fatalf("items = %d: %+v", len(batch.Items), batch.Items)
+	}
+	if batch.Items[0].Text() != "keep" || batch.Items[0].NormalizedLevel() != "info" {
+		t.Fatalf("first = %+v", batch.Items[0])
+	}
+	want := time.Date(2024, 6, 26, 12, 0, 3, 0, time.UTC)
+	if !batch.Items[1].ParsedTimestamp().Equal(want) {
+		t.Fatalf("RFC 3339 log timestamp = %v", batch.Items[1].ParsedTimestamp())
+	}
+	// sentry-go can omit the offset; read it as UTC, not as ingest time.
+	offsetless, err := ParseLogBatch([]byte(`{"items":[{"timestamp":"2024-06-26T12:00:03","body":"x"}]}`))
+	if err != nil || len(offsetless.Items) != 1 {
+		t.Fatalf("offsetless parse: %v, %+v", err, offsetless)
+	}
+	if !offsetless.Items[0].ParsedTimestamp().Equal(want) {
+		t.Fatalf("offsetless timestamp = %v", offsetless.Items[0].ParsedTimestamp())
+	}
+}
+
+func TestParseTransactionSkipsBadAndStaleSpans(t *testing.T) {
+	raw := `{"transaction":"job","timestamp":1719398401,
+		"spans":[
+			{"span_id":"keep","start_timestamp":1719398400,"timestamp":1719398400.1},
+			{"span_id":"old","start_timestamp":-5,"timestamp":-4},
+			{"span_id":"bad","op":123,"start_timestamp":1719398400,"timestamp":1719398400.1}
+		]}`
+	txn, err := ParseTransaction([]byte(raw))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(txn.Spans) != 1 || txn.Spans[0].SpanID != "keep" {
+		t.Fatalf("spans = %+v", txn.Spans)
+	}
+	if txn.Stale() {
+		t.Fatal("a current transaction must not be stale")
+	}
+	stale, err := ParseTransaction([]byte(`{"timestamp":-5}`))
+	if err != nil || !stale.Stale() {
+		t.Fatalf("pre-1970 transaction: %v, %v", stale, err)
+	}
+}

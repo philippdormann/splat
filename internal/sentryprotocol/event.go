@@ -3,7 +3,9 @@ package sentryprotocol
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -124,6 +126,36 @@ type BreadcrumbValues struct {
 	Values []Breadcrumb `json:"values"`
 }
 
+// UnmarshalJSON accepts both Sentry's {"values": [...]} shape and a bare
+// array. One malformed or pre-1970 breadcrumb is skipped rather than dropping
+// the whole event it belongs to.
+func (b *BreadcrumbValues) UnmarshalJSON(raw []byte) error {
+	b.Values = nil
+	var list []json.RawMessage
+	if err := json.Unmarshal(raw, &list); err == nil {
+		b.appendValid(list)
+		return nil
+	}
+	var obj struct {
+		Values []json.RawMessage `json:"values"`
+	}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return fmt.Errorf("breadcrumbs: unsupported shape: %w", err)
+	}
+	b.appendValid(obj.Values)
+	return nil
+}
+
+func (b *BreadcrumbValues) appendValid(list []json.RawMessage) {
+	for _, raw := range list {
+		var crumb Breadcrumb
+		if err := json.Unmarshal(raw, &crumb); err != nil || IsStale(crumb.Timestamp) {
+			continue
+		}
+		b.Values = append(b.Values, crumb)
+	}
+}
+
 type Breadcrumb struct {
 	Timestamp json.RawMessage `json:"timestamp"`
 	Type      string          `json:"type"`
@@ -137,25 +169,43 @@ type Breadcrumb struct {
 // epoch float or an ISO8601 string - shared by both Event and Breadcrumb,
 // which use the identical wire format for this field.
 func parseFlexibleTimestamp(raw json.RawMessage) (time.Time, bool) {
-	s := string(raw)
+	s := strings.TrimSpace(string(raw))
 	if s == "" || s == "null" {
 		return time.Time{}, false
 	}
-	if f, err := strconv.ParseFloat(s, 64); err == nil {
+	if f, err := strconv.ParseFloat(s, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
 		sec := int64(f)
 		nsec := int64((f - float64(sec)) * 1e9)
-		return time.Unix(sec, nsec).UTC(), true
+		t := time.Unix(sec, nsec).UTC()
+		// Years outside 1..9999 format to a timestamp a strict backend
+		// cannot store, so treat them as missing instead.
+		if t.Year() < 1 || t.Year() > 9999 {
+			return time.Time{}, false
+		}
+		return t, true
 	}
 	var str string
 	if err := json.Unmarshal(raw, &str); err == nil {
-		if t, err := time.Parse(time.RFC3339Nano, str); err == nil {
-			return t.UTC(), true
+		for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+			if t, err := time.Parse(layout, str); err == nil {
+				return validYear(t.UTC())
+			}
 		}
-		if t, err := time.Parse(time.RFC3339, str); err == nil {
-			return t.UTC(), true
+		// sentry-go can marshal a time without an offset; Relay reads that
+		// as UTC rather than discarding it.
+		const noOffset = "2006-01-02T15:04:05.999999999"
+		if t, err := time.ParseInLocation(noOffset, str, time.UTC); err == nil {
+			return validYear(t.UTC())
 		}
 	}
 	return time.Time{}, false
+}
+
+func validYear(t time.Time) (time.Time, bool) {
+	if t.Year() < 1 || t.Year() > 9999 {
+		return time.Time{}, false
+	}
+	return t, true
 }
 
 // ParsedTimestamp converts the event's timestamp field, falling back to now
@@ -186,7 +236,7 @@ func (b *Breadcrumb) ParsedTimestamp() (time.Time, bool) {
 // an envelope "event" item or posted directly to the legacy /store/ endpoint.
 func ParseEventPayload(b []byte) (*Event, error) {
 	var e Event
-	if err := json.Unmarshal(b, &e); err != nil {
+	if err := json.Unmarshal(SanitizePayload(b), &e); err != nil {
 		return nil, fmt.Errorf("decode event: %w", err)
 	}
 	return &e, nil

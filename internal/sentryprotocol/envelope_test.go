@@ -1,6 +1,11 @@
 package sentryprotocol
 
-import "testing"
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+)
 
 func TestParseEnvelopeWithLength(t *testing.T) {
 	// The length-prefixed payload below embeds a raw newline, which plain
@@ -98,5 +103,77 @@ func TestParsedTimestampISO(t *testing.T) {
 	ts := e.ParsedTimestamp()
 	if ts.Year() != 2023 || ts.Month() != 11 || ts.Day() != 14 {
 		t.Fatalf("got %v", ts)
+	}
+}
+
+// buildSizedEnvelope makes one length-prefixed item of exactly size bytes.
+func buildSizedEnvelope(headers string, size int) []byte {
+	all := fmt.Sprintf(`{"type":%s,"length":%d}`, headers, size)
+	return []byte("{}\n" + all + "\n" + strings.Repeat("x", size) + "\n")
+}
+
+func acceptedItem(t *testing.T, headers string, size int) bool {
+	t.Helper()
+	_, err := ParseEnvelope(buildSizedEnvelope(headers, size))
+	var tooLarge *PayloadTooLargeError
+	if errors.As(err, &tooLarge) {
+		return false
+	}
+	if err != nil {
+		t.Fatalf("unexpected parse error for %s: %v", headers, err)
+	}
+	return true
+}
+
+func TestEnvelopeRelayItemSizeLimits(t *testing.T) {
+	for _, tc := range []struct {
+		headers string
+		size    int
+		want    bool
+	}{
+		{`"check_in"`, 100 * 1024, true},
+		{`"check_in"`, 100*1024 + 1, false},
+		{`"client_report"`, 100*1024 + 1, false},
+		{`"transaction"`, 1024 * 1024, true},
+		{`"transaction"`, 1024*1024 + 1, false},
+		{`"session"`, 2 * 1024 * 1024, true}, // under Relay's 10 MiB, over the old 1 MiB
+		{`"log"`, 2 * 1024 * 1024, true},
+		{`"log"`, 2*1024*1024 + 1, false},
+		// Relay forward-unknown item types without a size check.
+		{`"from_the_future"`, 2*1024*1024 + 1, true},
+	} {
+		if got := acceptedItem(t, tc.headers, tc.size); got != tc.want {
+			t.Errorf("%s with %d bytes accepted = %v, want %v", tc.headers, tc.size, got, tc.want)
+		}
+	}
+}
+
+func TestEnvelopeContainerSizeCheckedByAverage(t *testing.T) {
+	logs := `"log","content_type":"application/vnd.sentry.items.log+json","item_count":%d`
+	if !acceptedItem(t, fmt.Sprintf(logs, 2), 4*1024*1024) {
+		t.Fatal("2 MiB per log on average should be accepted")
+	}
+	if acceptedItem(t, fmt.Sprintf(logs, 2), 4*1024*1024+1) {
+		t.Fatal("more than 2 MiB per log on average should be rejected")
+	}
+	if acceptedItem(t, fmt.Sprintf(logs, 1), 2*1024*1024+1) {
+		t.Fatal("one log over 2 MiB should be rejected")
+	}
+	if acceptedItem(t, fmt.Sprintf(logs, 1), 12*1024*1024+1) {
+		t.Fatal("a container over 12 MiB should be rejected")
+	}
+}
+
+func TestParseEnvelopeSanitizesItemPayloadAfterSplitting(t *testing.T) {
+	// Declared lengths refer to the original bytes; sanitizing the whole
+	// body first would make them invalid.
+	payload := []byte(`{"message":"a\u0000b"}`)
+	body := fmt.Sprintf("{}\n{\"type\":\"event\",\"length\":%d}\n%s\n", len(payload), payload)
+	env, err := ParseEnvelope([]byte(body))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if got := string(env.Items[0].Payload); got != `{"message":"ab"}` {
+		t.Fatalf("item payload = %q", got)
 	}
 }

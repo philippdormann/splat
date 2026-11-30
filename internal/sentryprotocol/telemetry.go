@@ -61,7 +61,7 @@ func severityText(n int) string {
 }
 
 // NormalizedLevel normalizes the record's level to a lowercase Sentry level,
-// defaulting to info.
+// defaulting to info for an unknown one.
 func (l *LogRecord) NormalizedLevel() string {
 	for _, cand := range []string{l.SeverityText, l.Level} {
 		if lvl := normalizeLogLevel(cand); lvl != "" {
@@ -80,7 +80,7 @@ func normalizeLogLevel(s string) string {
 		return "trace"
 	case "debug":
 		return "debug"
-	case "info", "information":
+	case "info", "information", "log":
 		return "info"
 	case "warn", "warning":
 		return "warn"
@@ -101,10 +101,30 @@ func (l *LogRecord) Text() string {
 	return l.Message
 }
 
+// UnmarshalJSON skips a single malformed log entry instead of failing the
+// whole batch; SDKs have been known to send one bad field in a large flush.
+func (b *LogBatch) UnmarshalJSON(raw []byte) error {
+	var obj struct {
+		Items []json.RawMessage `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return fmt.Errorf("decode log batch: %w", err)
+	}
+	b.Items = nil
+	for _, rawItem := range obj.Items {
+		var rec LogRecord
+		if err := json.Unmarshal(rawItem, &rec); err != nil {
+			continue
+		}
+		b.Items = append(b.Items, rec)
+	}
+	return nil
+}
+
 // ParseLogBatch decodes a single log-item payload.
 func ParseLogBatch(b []byte) (*LogBatch, error) {
 	var batch LogBatch
-	if err := json.Unmarshal(b, &batch); err != nil {
+	if err := json.Unmarshal(SanitizePayload(b), &batch); err != nil {
 		return nil, fmt.Errorf("decode log batch: %w", err)
 	}
 	return &batch, nil
@@ -124,7 +144,7 @@ type Transaction struct {
 	StartTimestamp json.RawMessage `json:"start_timestamp"`
 	Timestamp      json.RawMessage `json:"timestamp"` // end timestamp
 	Contexts       json.RawMessage `json:"contexts"`
-	Spans          []Span          `json:"spans"`
+	Spans          Spans           `json:"spans"`
 }
 
 // TraceContext is the decoded contexts.trace object.
@@ -147,6 +167,30 @@ func (t *Transaction) Trace() TraceContext {
 		return TraceContext{}
 	}
 	return wrapper.Trace
+}
+
+// Spans is a transaction's span list. A malformed or pre-1970 entry is
+// skipped on its own rather than discarding the whole transaction.
+type Spans []Span
+
+func (s *Spans) UnmarshalJSON(raw []byte) error {
+	var list []json.RawMessage
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return fmt.Errorf("spans: %w", err)
+	}
+	out := make(Spans, 0, len(list))
+	for _, rawSpan := range list {
+		var sp Span
+		if err := json.Unmarshal(rawSpan, &sp); err != nil {
+			continue
+		}
+		if IsStale(sp.StartTimestamp) || IsStale(sp.Timestamp) {
+			continue
+		}
+		out = append(out, sp)
+	}
+	*s = out
+	return nil
 }
 
 // Span is one entry of a transaction's spans array.
@@ -183,10 +227,16 @@ func (s *Span) DurationMS() float64 {
 	return 0
 }
 
+// Stale reports a transaction dated before 1970 (either end), which Relay
+// drops along with such spans and breadcrumbs.
+func (t *Transaction) Stale() bool {
+	return IsStale(t.StartTimestamp) || IsStale(t.Timestamp)
+}
+
 // ParseTransaction decodes a single transaction-item payload.
 func ParseTransaction(b []byte) (*Transaction, error) {
 	var t Transaction
-	if err := json.Unmarshal(b, &t); err != nil {
+	if err := json.Unmarshal(SanitizePayload(b), &t); err != nil {
 		return nil, fmt.Errorf("decode transaction: %w", err)
 	}
 	return &t, nil

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -73,6 +74,146 @@ func TestInsertRecentAndTrace(t *testing.T) {
 	}
 	if txns, spans, err := s.Trace(1, "nope"); err != nil || len(txns) != 0 || len(spans) != 0 {
 		t.Fatalf("unknown trace = %d/%d, %v", len(txns), len(spans), err)
+	}
+}
+
+func TestInsertSkipsStaleSpansAndClampsFields(t *testing.T) {
+	db, err := database.Open(filepath.Join(t.TempDir(), "traces-sanitize.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO projects (name, slug, public_key) VALUES ('t', 't', 'k')`); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(db)
+
+	traceID := strings.Repeat("a", 100)
+	raw := fmt.Sprintf(`{"event_id":"clamped-txn","transaction":%q,"release":%q,
+		"start_timestamp":1719398400,"timestamp":1719398401,
+		"contexts":{"trace":{"trace_id":%q,"span_id":%q,"status":%q}},
+		"spans":[
+			{"span_id":"keep","op":%q,"description":%q,"start_timestamp":1719398400,"timestamp":1719398400.1},
+			{"span_id":"old","start_timestamp":-5,"timestamp":-4},
+			{"span_id":"bad","op":123,"start_timestamp":1719398400,"timestamp":1719398400.1}
+		]}`,
+		strings.Repeat("n", 300), strings.Repeat("r", 300), traceID,
+		strings.Repeat("s", 100), strings.Repeat("x", 100),
+		strings.Repeat("o", 300), strings.Repeat("d", 700))
+	txn, err := sentryprotocol.ParseTransaction([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Insert(1, "production", txn); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	recent, err := s.Recent(1, 10, time.Time{})
+	if err != nil || len(recent) != 1 {
+		t.Fatalf("recent = %v, %v", recent, err)
+	}
+	if len(recent[0].Name) != sentryprotocol.MaxName || len(recent[0].Release) != sentryprotocol.MaxRelease ||
+		len(recent[0].TraceID) != sentryprotocol.MaxTraceID || len(recent[0].SpanID) != sentryprotocol.MaxSpanID ||
+		len(recent[0].Status) != sentryprotocol.MaxStatus || recent[0].SpanCount != 1 {
+		t.Fatalf("clamped txn = %+v", recent[0])
+	}
+	_, spans, err := s.Trace(1, recent[0].TraceID)
+	if err != nil || len(spans) != 1 {
+		t.Fatalf("spans = %v, %v", spans, err)
+	}
+	if spans[0].SpanID != "keep" || len(spans[0].Op) != sentryprotocol.MaxSpanOp ||
+		len(spans[0].Description) != sentryprotocol.MaxSpanDescription {
+		t.Fatalf("clamped span = %+v", spans[0])
+	}
+}
+
+func TestLatencyPercentiles(t *testing.T) {
+	db, err := database.Open(filepath.Join(t.TempDir(), "latency.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO projects (name, slug, public_key) VALUES ('t', 't', 'k')`); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(db)
+
+	// Empty project reads zero without error.
+	empty, err := s.Latency(1, time.Now().Add(-24*time.Hour))
+	if err != nil || empty.Count != 0 {
+		t.Fatalf("empty latency = %+v, %v", empty, err)
+	}
+
+	// 100 transactions, durations 10ms..1000ms in 10ms steps.
+	since := time.Now().Add(-time.Hour)
+	for i := 1; i <= 100; i++ {
+		ts := since.Add(time.Duration(i) * time.Second).UTC().Format(time.RFC3339Nano)
+		name := "GET /api/users"
+		if i > 70 {
+			name = "POST /api/orders"
+		}
+		if _, err := db.Exec(`INSERT INTO transactions
+			(event_id, project_id, name, trace_id, span_id, release, environment,
+			 start_timestamp, timestamp, duration_ms, span_count)
+			VALUES (?, 1, ?, 't', 's', 'r', 'prod', ?, ?, ?, 0)`,
+			fmt.Sprintf("e%d", i), name, ts, ts, float64(i*10)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got, err := s.Latency(1, since.Add(-time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Count != 100 {
+		t.Fatalf("count = %d", got.Count)
+	}
+	// Nearest-rank on 10..1000: p50=500, p75=750, p95=950, p99=990.
+	if got.P50 != 500 || got.P75 != 750 || got.P95 != 950 || got.P99 != 990 {
+		t.Fatalf("overall = p50:%v p75:%v p95:%v p99:%v", got.P50, got.P75, got.P95, got.P99)
+	}
+	if got.Sampled {
+		t.Fatalf("sampled = true for 100 rows")
+	}
+	if len(got.ByName) != 2 {
+		t.Fatalf("byName = %+v", got.ByName)
+	}
+	if got.ByName[0].Name != "GET /api/users" || got.ByName[0].Count != 70 {
+		t.Fatalf("byName[0] = %+v", got.ByName[0])
+	}
+	if got.ByName[0].P50 != 350 || got.ByName[0].P95 != 670 {
+		t.Fatalf("users = %+v", got.ByName[0])
+	}
+	if got.ByName[1].Name != "POST /api/orders" || got.ByName[1].Count != 30 {
+		t.Fatalf("byName[1] = %+v", got.ByName[1])
+	}
+
+	// Narrow window excludes everything.
+	narrow, err := s.Latency(1, time.Now().Add(time.Hour))
+	if err != nil || narrow.Count != 0 {
+		t.Fatalf("narrow = %+v, %v", narrow, err)
+	}
+
+	// Other project reads empty.
+	other, err := s.Latency(2, since.Add(-time.Minute))
+	if err != nil || other.Count != 0 {
+		t.Fatalf("other project = %+v, %v", other, err)
+	}
+}
+
+func TestPercentileNearestRank(t *testing.T) {
+	if got := percentileNearestRank(nil, 0.5); got != 0 {
+		t.Fatalf("empty = %v", got)
+	}
+	vals := []float64{10, 20, 30, 40}
+	if got := percentileNearestRank(vals, 0); got != 10 {
+		t.Fatalf("q0 = %v", got)
+	}
+	if got := percentileNearestRank(vals, 1); got != 40 {
+		t.Fatalf("q1 = %v", got)
+	}
+	if got := percentileNearestRank(vals, 0.5); got != 20 {
+		t.Fatalf("p50 = %v", got)
 	}
 }
 
@@ -177,80 +318,6 @@ func TestSpanDescriptionDedupe(t *testing.T) {
 	}
 }
 
-func TestLatencyPercentiles(t *testing.T) {
-	db, err := database.Open(filepath.Join(t.TempDir(), "latency.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.Exec(`INSERT INTO projects (name, slug, public_key) VALUES ('t', 't', 'k')`); err != nil {
-		t.Fatal(err)
-	}
-	s := NewStore(db)
-
-	// Empty project reads zero without error.
-	empty, err := s.Latency(1, time.Now().Add(-24*time.Hour))
-	if err != nil || empty.Count != 0 {
-		t.Fatalf("empty latency = %+v, %v", empty, err)
-	}
-
-	// 100 transactions, durations 10ms..1000ms in 10ms steps.
-	since := time.Now().Add(-time.Hour)
-	for i := 1; i <= 100; i++ {
-		ts := since.Add(time.Duration(i) * time.Second).UTC().Format(time.RFC3339Nano)
-		name := "GET /api/users"
-		if i > 70 {
-			name = "POST /api/orders"
-		}
-		if _, err := db.Exec(`INSERT INTO transactions
-			(event_id, project_id, name, trace_id, span_id, release, environment,
-			 start_timestamp, timestamp, duration_ms, span_count)
-			VALUES (?, 1, ?, 't', 's', 'r', 'prod', ?, ?, ?, 0)`,
-			fmt.Sprintf("e%d", i), name, ts, ts, float64(i*10)); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	got, err := s.Latency(1, since.Add(-time.Minute))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Count != 100 {
-		t.Fatalf("count = %d", got.Count)
-	}
-	// Nearest-rank on 10..1000: p50=500, p75=750, p95=950, p99=990.
-	if got.P50 != 500 || got.P75 != 750 || got.P95 != 950 || got.P99 != 990 {
-		t.Fatalf("overall = p50:%v p75:%v p95:%v p99:%v", got.P50, got.P75, got.P95, got.P99)
-	}
-	if got.Sampled {
-		t.Fatalf("sampled = true for 100 rows")
-	}
-	if len(got.ByName) != 2 {
-		t.Fatalf("byName = %+v", got.ByName)
-	}
-	if got.ByName[0].Name != "GET /api/users" || got.ByName[0].Count != 70 {
-		t.Fatalf("byName[0] = %+v", got.ByName[0])
-	}
-	if got.ByName[0].P50 != 350 || got.ByName[0].P95 != 670 {
-		t.Fatalf("users = %+v", got.ByName[0])
-	}
-	if got.ByName[1].Name != "POST /api/orders" || got.ByName[1].Count != 30 {
-		t.Fatalf("byName[1] = %+v", got.ByName[1])
-	}
-
-	// Narrow window excludes everything.
-	narrow, err := s.Latency(1, time.Now().Add(time.Hour))
-	if err != nil || narrow.Count != 0 {
-		t.Fatalf("narrow = %+v, %v", narrow, err)
-	}
-
-	// Other project reads empty.
-	other, err := s.Latency(2, since.Add(-time.Minute))
-	if err != nil || other.Count != 0 {
-		t.Fatalf("other project = %+v, %v", other, err)
-	}
-}
-
 func TestListWindowAndDetailLookups(t *testing.T) {
 	db, err := database.Open(filepath.Join(t.TempDir(), "window.db"))
 	if err != nil {
@@ -335,21 +402,5 @@ func TestListWindowAndDetailLookups(t *testing.T) {
 	spans, err = s.Spans(1, "", window, 10)
 	if err != nil || len(spans) != 1 || spans[0].SpanID != "recent-span" {
 		t.Fatalf("windowed spans = %+v, %v", spans, err)
-	}
-}
-
-func TestPercentileNearestRank(t *testing.T) {
-	if got := percentileNearestRank(nil, 0.5); got != 0 {
-		t.Fatalf("empty = %v", got)
-	}
-	vals := []float64{10, 20, 30, 40}
-	if got := percentileNearestRank(vals, 0); got != 10 {
-		t.Fatalf("q0 = %v", got)
-	}
-	if got := percentileNearestRank(vals, 1); got != 40 {
-		t.Fatalf("q1 = %v", got)
-	}
-	if got := percentileNearestRank(vals, 0.5); got != 20 {
-		t.Fatalf("p50 = %v", got)
 	}
 }

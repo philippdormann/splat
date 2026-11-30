@@ -115,6 +115,11 @@ func (h *Handler) Envelope(w http.ResponseWriter, r *http.Request) {
 	}
 	env, err := sentryprotocol.ParseEnvelope(body)
 	if err != nil {
+		var tooLarge *sentryprotocol.PayloadTooLargeError
+		if errors.As(err, &tooLarge) {
+			h.reject(w, "payload_too_large", http.StatusRequestEntityTooLarge, `{"error":"payload too large"}`)
+			return
+		}
 		h.Logger.Warn("envelope parse failed", "error", err)
 		h.reject(w, "malformed_body", http.StatusBadRequest, `{"error":"malformed envelope"}`)
 		return
@@ -166,7 +171,7 @@ func (h *Handler) Envelope(w http.ResponseWriter, r *http.Request) {
 				txn, err := sentryprotocol.ParseTransaction(item.Payload)
 				if err != nil {
 					h.Logger.Warn("transaction parse failed", "project", project.Slug, "error", err)
-				} else {
+				} else if !txn.Stale() {
 					if txn.EventID == "" {
 						txn.EventID = eventID
 					}
@@ -373,21 +378,27 @@ func newEventID() string {
 // client: the SDK fires-and-forgets, and a 5xx just trains it to retry the
 // exact payload, which doesn't help either side.
 func (h *Handler) ingestEvent(ctx context.Context, project *projects.Project, ev *sentryprotocol.Event) *issues.UpsertResult {
+	// Relay drops an event from before 1970; storing one would make the
+	// issue timeline start decades before the project existed.
+	if sentryprotocol.IsStale(ev.Timestamp) {
+		h.Logger.Warn("event timestamp before 1970, dropping", "project", project.Slug)
+		return nil
+	}
 	ts := ev.ParsedTimestamp()
 	environment := ev.Environment
 	if environment == "" {
 		environment = project.DefaultEnvironment
 	}
-	level := ev.Level
-	if level == "" {
-		level = "error"
-	}
+	environment = sentryprotocol.Clamp(environment, sentryprotocol.MaxEnvironment)
+	level := sentryprotocol.NormalizeLevel(ev.Level, "error")
+	level = sentryprotocol.Clamp(level, sentryprotocol.MaxLevel)
+	release := sentryprotocol.Clamp(ev.Release, sentryprotocol.MaxRelease)
 
 	excType, excValue, culprit := summarize(ev)
 	title := issueTitle(excType, excValue, ev.Message.Text)
 	fingerprint := issues.Fingerprint(ev)
 
-	result, err := h.Issues.Upsert(ctx, project.ID, fingerprint, title, excType, excValue, culprit, level, environment, ev.Release, ts)
+	result, err := h.Issues.Upsert(ctx, project.ID, fingerprint, title, excType, excValue, culprit, level, environment, release, ts)
 	if err != nil {
 		h.Logger.Error("issue upsert failed", "error", err, "project", project.Slug)
 		return nil
@@ -396,17 +407,17 @@ func (h *Handler) ingestEvent(ctx context.Context, project *projects.Project, ev
 	tagsJSON, _ := json.Marshal(ev.Tags)
 	breadcrumbsJSON, _ := json.Marshal(ev.Breadcrumbs)
 	record := &events.Event{
-		EventID:         ev.EventID,
+		EventID:         sentryprotocol.Clamp(ev.EventID, sentryprotocol.MaxEventID),
 		IssueID:         result.Issue.ID,
 		ProjectID:       project.ID,
 		Environment:     environment,
-		Release:         ev.Release,
+		Release:         release,
 		Timestamp:       ts,
-		Message:         firstNonEmpty(ev.Message.Text, excValue),
-		ExceptionType:   excType,
-		ExceptionValue:  excValue,
-		Culprit:         culprit,
-		TransactionName: ev.Transaction,
+		Message:         sentryprotocol.Clamp(firstNonEmpty(ev.Message.Text, excValue), sentryprotocol.MaxEventMessage),
+		ExceptionType:   sentryprotocol.Clamp(excType, sentryprotocol.MaxName),
+		ExceptionValue:  sentryprotocol.Clamp(excValue, sentryprotocol.MaxExceptionValue),
+		Culprit:         sentryprotocol.Clamp(culprit, sentryprotocol.MaxName),
+		TransactionName: sentryprotocol.Clamp(ev.Transaction, sentryprotocol.MaxName),
 		StacktraceJSON:  orEmptyObject(marshalOrNil(ev.Exception)),
 		TagsJSON:        orEmptyObject(tagsJSON),
 		ExtraJSON:       orEmptyObject(ev.Extra),
@@ -502,10 +513,11 @@ func issueTitle(excType, excValue, message string) string {
 }
 
 func truncate(s string, n int) string {
-	if len(s) <= n {
+	cut := sentryprotocol.Clamp(s, n)
+	if cut == s {
 		return s
 	}
-	return s[:n] + "…"
+	return cut + "…"
 }
 
 func firstNonEmpty(vals ...string) string {

@@ -56,3 +56,28 @@ func TestBreadcrumbParsedTimestampHandlesBothShapesAndMissing(t *testing.T) {
 		t.Fatal("expected ok=false for a missing timestamp - must not fabricate one")
 	}
 }
+
+func TestParseEventPayloadSkipsBadAndStaleBreadcrumbs(t *testing.T) {
+	raw := `{"message":"oops","breadcrumbs":{"values":[
+		{"timestamp":1719398400,"message":"keep"},
+		{"timestamp":-5,"message":"from before 1970"},
+		{"message":123,"category":"wrong type"}
+	]}}`
+	ev, err := ParseEventPayload([]byte(raw))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if ev.Breadcrumbs == nil || len(ev.Breadcrumbs.Values) != 1 || ev.Breadcrumbs.Values[0].Message != "keep" {
+		t.Fatalf("breadcrumbs = %+v", ev.Breadcrumbs)
+	}
+
+	// The bare-array form is accepted by older SDKs too.
+	bare := `{"breadcrumbs":[{"timestamp":1719398400,"message":"keep"},{"timestamp":-5}]}`
+	ev, err = ParseEventPayload([]byte(bare))
+	if err != nil {
+		t.Fatalf("parse bare: %v", err)
+	}
+	if len(ev.Breadcrumbs.Values) != 1 {
+		t.Fatalf("bare breadcrumbs = %+v", ev.Breadcrumbs)
+	}
+}
