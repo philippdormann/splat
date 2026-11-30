@@ -24,6 +24,7 @@ import (
 	"github.com/philippdormann/splat/internal/invites"
 	"github.com/philippdormann/splat/internal/issues"
 	"github.com/philippdormann/splat/internal/logs"
+	"github.com/philippdormann/splat/internal/mcp"
 	"github.com/philippdormann/splat/internal/metrics"
 	"github.com/philippdormann/splat/internal/notifications"
 	"github.com/philippdormann/splat/internal/projects"
@@ -206,6 +207,7 @@ func main() {
 		Traces:        traces.NewStore(db),
 		RepoLinks:     repoLinks,
 		Metrics:       reg,
+		MCP:           mcp.NewStore(db),
 		DB:            db,
 		Logger:        logger,
 		PublicURL:     cfg.PublicURL,

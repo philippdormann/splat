@@ -1,0 +1,235 @@
+package httpserver
+
+import (
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/philippdormann/splat/internal/auth"
+	"github.com/philippdormann/splat/internal/mcp"
+)
+
+// mcpRPC sends a JSON-RPC message to /mcp with an optional Bearer token.
+func mcpRPC(t *testing.T, s *Server, token, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	return rec
+}
+
+func mcpTestServer(t *testing.T) *Server {
+	t.Helper()
+	s, _, _, _ := fullTestServer(t)
+	s.MCP = mcp.NewStore(s.DB)
+	return s
+}
+
+func TestMCPDisabledByDefault(t *testing.T) {
+	s, a, _, _ := fullTestServer(t)
+	s.MCP = mcp.NewStore(s.DB)
+	admin, err := a.CreateUser("admin", "password123", auth.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := sessionCookie(t, a, admin.ID)
+
+	if rec := mcpRPC(t, s, "", `{"jsonrpc":"2.0","id":1,"method":"initialize"}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("disabled /mcp = %d, want 404", rec.Code)
+	}
+	rec := get(t, s, "/api/v1/settings/mcp", cookie)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"enabled":false`) {
+		t.Fatalf("settings = %d %s, want enabled:false", rec.Code, rec.Body.String())
+	}
+	if rec := postJSON(t, s, http.MethodPut, "/api/v1/settings/mcp", cookie, `{"enabled":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("enable = %d %s", rec.Code, rec.Body.String())
+	}
+	// Enabled, but still requires a Bearer credential.
+	if rec := mcpRPC(t, s, "", `{"jsonrpc":"2.0","id":1,"method":"initialize"}`); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated /mcp = %d, want 401", rec.Code)
+	}
+	if rec := postJSON(t, s, http.MethodPut, "/api/v1/settings/mcp", cookie, `{"enabled":false}`); rec.Code != http.StatusOK {
+		t.Fatalf("disable = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := mcpRPC(t, s, "", `{"jsonrpc":"2.0","id":1,"method":"initialize"}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("re-disabled /mcp = %d, want 404", rec.Code)
+	}
+}
+
+func TestMCPBrowserApprovalAndScope(t *testing.T) {
+	s := mcpTestServer(t)
+	a := s.Auth
+	admin, err := a.CreateUser("admin", "password123", auth.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := sessionCookie(t, a, admin.ID)
+	if rec := postJSON(t, s, http.MethodPut, "/api/v1/settings/mcp", cookie, `{"enabled":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("enable = %d", rec.Code)
+	}
+
+	rec := postJSON(t, s, http.MethodPost, "/api/v1/mcp/connections", cookie, `{"name":"Claude","scopes":["read"]}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("approve = %d %s", rec.Code, rec.Body.String())
+	}
+	var connection struct {
+		ID     int64    `json:"id"`
+		Token  string   `json:"token"`
+		Scopes []string `json:"scopes"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &connection); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(connection.Token, "mcp_") {
+		t.Fatalf("token = %q, want mcp_ prefix", connection.Token)
+	}
+	if len(connection.Scopes) != 1 || connection.Scopes[0] != "read" {
+		t.Fatalf("scopes = %v", connection.Scopes)
+	}
+
+	// Even the admin's assistant token cannot touch instance settings.
+	settingsReq := httptest.NewRequest(http.MethodGet, "/api/v1/settings/mcp", nil)
+	settingsReq.Header.Set("Authorization", "Bearer "+connection.Token)
+	settingsRec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(settingsRec, settingsReq)
+	if settingsRec.Code != http.StatusForbidden {
+		t.Fatalf("assistant token on settings = %d, want 403", settingsRec.Code)
+	}
+
+	// Listing shows metadata but never the secret.
+	list := get(t, s, "/api/v1/mcp/connections", cookie)
+	if list.Code != http.StatusOK || strings.Contains(list.Body.String(), connection.Token) {
+		t.Fatalf("list = %d %s (must not leak token)", list.Code, list.Body.String())
+	}
+
+	initBody := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`
+	initRec := mcpRPC(t, s, connection.Token, initBody)
+	if initRec.Code != http.StatusOK || !strings.Contains(initRec.Body.String(), `"protocolVersion":"2025-06-18"`) {
+		t.Fatalf("initialize = %d %s", initRec.Code, initRec.Body.String())
+	}
+	if !strings.Contains(initRec.Body.String(), `"serverInfo"`) || !strings.Contains(initRec.Body.String(), `"name":"splat"`) {
+		t.Fatalf("initialize missing serverInfo: %s", initRec.Body.String())
+	}
+
+	toolsRec := mcpRPC(t, s, connection.Token, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	if toolsRec.Code != http.StatusOK || !strings.Contains(toolsRec.Body.String(), `"list_projects"`) {
+		t.Fatalf("tools/list = %d %s", toolsRec.Code, toolsRec.Body.String())
+	}
+
+	// Read scope passes scope checks and reaches the real API handler.
+	readRec := mcpRPC(t, s, connection.Token,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_projects","arguments":{}}}`)
+	if readRec.Code != http.StatusOK {
+		t.Fatalf("read tool = %d %s", readRec.Code, readRec.Body.String())
+	}
+
+	// Write tool with a read-only token is refused before touching data.
+	writeRec := mcpRPC(t, s, connection.Token,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"set_issue_status","arguments":{"id":1,"status":"resolved"}}}`)
+	if writeRec.Code != http.StatusOK || !strings.Contains(writeRec.Body.String(), `"isError":true`) || !strings.Contains(writeRec.Body.String(), "lacks the scope") {
+		t.Fatalf("write with read token = %d %s", writeRec.Code, writeRec.Body.String())
+	}
+
+	// A write-scoped connection passes scope checks: the response now
+	// comes from the issue handler (404 for a missing issue), not a
+	// permission error.
+	writeConn := postJSON(t, s, http.MethodPost, "/api/v1/mcp/connections", cookie, `{"name":"Writer","scopes":["read","write"]}`)
+	var wc struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(writeConn.Body.Bytes(), &wc); err != nil {
+		t.Fatal(err)
+	}
+	allowedRec := mcpRPC(t, s, wc.Token,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"set_issue_status","arguments":{"id":999999,"status":"resolved"}}}`)
+	if allowedRec.Code != http.StatusOK || !strings.Contains(allowedRec.Body.String(), "not found") || strings.Contains(allowedRec.Body.String(), "lacks the scope") {
+		t.Fatalf("write with write token = %d %s", allowedRec.Code, allowedRec.Body.String())
+	}
+
+	// Disconnect revokes the token immediately.
+	delRec := postJSON(t, s, http.MethodDelete, "/api/v1/mcp/connections/"+itoa(connection.ID), cookie, "")
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("disconnect = %d %s", delRec.Code, delRec.Body.String())
+	}
+	if rec := mcpRPC(t, s, connection.Token, initBody); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("revoked token = %d, want 401", rec.Code)
+	}
+}
+
+func TestMCPToolsUseCallerPermissions(t *testing.T) {
+	s := mcpTestServer(t)
+	admin, err := s.Auth.CreateUser("admin", "password123", auth.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := s.Auth.CreateUser("member", "password123", auth.RoleMember)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminCookie := sessionCookie(t, s.Auth, admin.ID)
+	memberCookie := sessionCookie(t, s.Auth, member.ID)
+	if rec := postJSON(t, s, http.MethodPut, "/api/v1/settings/mcp", adminCookie, `{"enabled":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("enable = %d", rec.Code)
+	}
+
+	visible, err := s.Projects.Create("Visible", "visible", "production", "", 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden, err := s.Projects.Create("Hidden", "hidden", "production", "", 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Teams.AddProjectMember(visible.ID, member.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// The member approves their own assistant from a signed-in browser.
+	rec := postJSON(t, s, http.MethodPost, "/api/v1/mcp/connections", memberCookie, `{"name":"Member assistant"}`)
+	var created struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+
+	list := mcpRPC(t, s, created.Token,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_projects","arguments":{}}}`)
+	if list.Code != http.StatusOK || !strings.Contains(list.Body.String(), "Visible") || strings.Contains(list.Body.String(), "Hidden") {
+		t.Fatalf("list_projects = %d %s", list.Code, list.Body.String())
+	}
+	blocked := mcpRPC(t, s, created.Token,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_project","arguments":{"id":`+itoa(hidden.ID)+`}}}`)
+	if blocked.Code != http.StatusOK || !strings.Contains(blocked.Body.String(), "not found") {
+		t.Fatalf("ungranted project = %d %s", blocked.Code, blocked.Body.String())
+	}
+}
+
+func TestMCPAcceptsExistingAPIKeys(t *testing.T) {
+	s := mcpTestServer(t)
+	a := s.Auth
+	admin, err := a.CreateUser("admin", "password123", auth.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := sessionCookie(t, a, admin.ID)
+	if rec := postJSON(t, s, http.MethodPut, "/api/v1/settings/mcp", cookie, `{"enabled":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("enable = %d", rec.Code)
+	}
+	key, err := s.APIKeys.Create("assistant", sql.NullInt64{}, []string{"read"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := mcpRPC(t, s, key.Secret,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"set_issue_status","arguments":{"id":1,"status":"resolved"}}}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "lacks the scope") {
+		t.Fatalf("read-only API key via MCP = %d %s", rec.Code, rec.Body.String())
+	}
+}

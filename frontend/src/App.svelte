@@ -14,7 +14,9 @@
     Plus,
     Download,
     Search,
-    Clock,  } from "lucide-svelte";
+    Clock,
+    Bot,
+  } from "lucide-svelte";
   import { api, onUnauthorized, type MeResponse } from "$lib/api";
   import { clock24h } from "$lib/time";
   import logoUrl from "$lib/assets/splat-long.png";
@@ -35,6 +37,7 @@
   import PreferencesPage from "$lib/pages/Preferences.svelte";
   import InvitePage from "$lib/pages/Invite.svelte";
   import SecurityPage from "$lib/pages/Security.svelte";
+  import AssistantsPage from "$lib/pages/Assistants.svelte";
   import CommandPalette from "$lib/components/CommandPalette.svelte";
   import ShortcutsHelp from "$lib/components/ShortcutsHelp.svelte";
 
@@ -306,6 +309,7 @@
         {/if}
         <a href="/security" class={navClass(path === "/security")} on:click|preventDefault={() => navigate("/security")}><ShieldCheck class="h-4 w-4" /> Security</a>
         <a href="/preferences" class={navClass(path === "/preferences")} on:click|preventDefault={() => navigate("/preferences")}><Clock class="h-4 w-4" /> Preferences</a>
+        <a href="/assistants" class={navClass(path === "/assistants")} on:click|preventDefault={() => navigate("/assistants")}><Bot class="h-4 w-4" /> Assistants</a>
       </nav>
       <div class="mt-auto shrink-0 space-y-1 border-t border-zinc-800 pt-4">
         {#if installAvailable}
@@ -356,11 +360,13 @@
             <ProjectDetail id={path.slice("/projects/".length)} {navigate} />
           {/if}
         {:else if path === "/settings"}
-          <SettingsPage />
+          <SettingsPage {navigate} />
         {:else if path === "/security"}
           <SecurityPage />
         {:else if path === "/preferences"}
           <PreferencesPage />
+        {:else if path === "/assistants"}
+          <AssistantsPage {navigate} />
         {:else if path === "/login"}
           <p class="p-6 text-sm text-muted-foreground">Redirecting…</p>
         {:else}
@@ -369,21 +375,6 @@
         {/key}
       </main>
     </div>
-
-    <nav class="fixed inset-x-0 bottom-0 z-30 flex border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden" aria-label="Primary">
-      <button class={tabClass(path.startsWith("/issues"))} on:click={() => navigate("/issues")} aria-label="Issues">
-        <TriangleAlert class="h-5 w-5" /> <span>Issues</span>
-      </button>
-      <button class={tabClass(path.startsWith("/projects"))} on:click={() => navigate("/projects")} aria-label="Projects">
-        <Folder class="h-5 w-5" /> <span>Projects</span>
-      </button>
-      <button class={tabClass(paletteOpen)} on:click={() => (paletteOpen = true)} aria-label="Search">
-        <Search class="h-5 w-5" /> <span>Search</span>
-      </button>
-      <button class={tabClass(path === "/settings")} on:click={() => navigate("/settings")} aria-label="Settings">
-        <Settings class="h-5 w-5" /> <span>Settings</span>
-      </button>
-    </nav>
   </div>
 {/if}
-<Toaster richColors closeButton position="top-right" />
+<Toaster richColors closeButton position="bottom-right" />

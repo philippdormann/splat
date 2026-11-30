@@ -327,6 +327,21 @@ export const api = {
       body: JSON.stringify(template),
     }),
 
+  mcpSettings: () => req<MCPSettings>("/api/v1/settings/mcp"),
+  saveMCPSettings: (enabled: boolean) =>
+    req<MCPSettings>("/api/v1/settings/mcp", {
+      method: "PUT",
+      body: JSON.stringify({ enabled }),
+    }),
+  mcpConnections: () => req<MCPConnections>("/api/v1/mcp/connections"),
+  createMCPConnection: (input: MCPConnectionInput) =>
+    req<MCPConnection>("/api/v1/mcp/connections", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  disconnectMCPConnection: (id: number) =>
+    req<{ ok: boolean }>(`/api/v1/mcp/connections/${id}`, { method: "DELETE" }),
+
   integrations: () => req<Integration[]>("/api/v1/integrations"),
   createIntegration: (input: IntegrationInput) =>
     req<Integration>("/api/v1/integrations", {
@@ -825,6 +840,30 @@ export interface ForgeTemplate {
 export interface SettingsData {
   traceURLTemplate: string;
   forgeTemplate: ForgeTemplate;
+}
+
+export interface MCPSettings {
+  enabled: boolean;
+  endpoint: string;
+}
+
+export interface MCPConnection {
+  id: number;
+  name: string;
+  prefix: string;
+  scopes: string[];
+  createdAt: string;
+  lastUsedAt?: string;
+  token?: string;
+}
+
+export interface MCPConnections extends MCPSettings {
+  connections: MCPConnection[];
+}
+
+export interface MCPConnectionInput {
+  name: string;
+  scopes: string[];
 }
 
 export interface StorageUsage {

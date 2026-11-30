@@ -2,18 +2,23 @@ package httpserver
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/philippdormann/splat/internal/apikeys"
 	"github.com/philippdormann/splat/internal/auth"
+	"github.com/philippdormann/splat/internal/mcp"
 )
 
 // apiAuth is the resolved caller of a management-API request: either a
-// session cookie (a user with an instance role) or a Bearer API key.
-// Session wins when both are present.
+// session cookie (a user with an instance role), a Bearer API key, or a
+// Bearer token from a browser-approved MCP connection. Session wins when
+// multiple credentials are present.
 type apiAuth struct {
-	admin  bool // instance admin: bypasses every access check
-	userID int64
-	key    *apikeys.Key
+	admin     bool // instance admin: bypasses every access check
+	userID    int64
+	key       *apikeys.Key
+	mcp       bool     // browser-approved assistant token, not a session
+	mcpScopes []string // delegated scopes, checked even for admins
 }
 
 func (s *Server) authenticate(r *http.Request) apiAuth {
@@ -22,12 +27,32 @@ func (s *Server) authenticate(r *http.Request) apiAuth {
 			return apiAuth{admin: s.Auth.RoleOf(userID) == auth.RoleAdmin, userID: userID}
 		}
 	}
+	return s.authenticateBearer(r)
+}
+
+// authenticateBearer resolves a Bearer credential without consulting the
+// session cookie. /mcp is a machine-to-machine endpoint and must follow
+// the presented token's identity even if a browser cookie happens to be
+// attached to the request.
+func (s *Server) authenticateBearer(r *http.Request) apiAuth {
+	secret := apikeys.BearerToken(r)
+	if secret == "" {
+		return apiAuth{}
+	}
 	if s.APIKeys != nil {
-		if secret := apikeys.BearerToken(r); secret != "" {
-			if k, err := s.APIKeys.Validate(secret); err == nil {
-				s.APIKeys.TouchLastUsed(k.ID)
-				return apiAuth{key: &k}
+		if k, err := s.APIKeys.Validate(secret); err == nil {
+			s.APIKeys.TouchLastUsed(k.ID)
+			return apiAuth{key: &k}
+		}
+	}
+	if s.MCP != nil {
+		if c, err := s.MCP.Validate(secret); err == nil {
+			s.MCP.TouchLastUsed(c.ID)
+			a := apiAuth{userID: c.UserID, mcp: true, mcpScopes: c.Scopes}
+			if s.Auth != nil {
+				a.admin = s.Auth.RoleOf(c.UserID) == auth.RoleAdmin
 			}
+			return a
 		}
 	}
 	return apiAuth{}
@@ -37,10 +62,16 @@ func (s *Server) authenticate(r *http.Request) apiAuth {
 func (a apiAuth) ok() bool { return a.admin || a.userID != 0 || a.key != nil }
 
 func (a apiAuth) canRead() bool {
+	if a.mcp {
+		return slices.Contains(a.mcpScopes, mcp.ScopeRead)
+	}
 	return a.admin || a.userID != 0 || (a.key != nil && a.key.HasScope(apikeys.ScopeRead))
 }
 
 func (a apiAuth) canWrite() bool {
+	if a.mcp {
+		return slices.Contains(a.mcpScopes, mcp.ScopeWrite)
+	}
 	return a.admin || a.userID != 0 || (a.key != nil && a.key.HasScope(apikeys.ScopeWrite))
 }
 
@@ -99,10 +130,36 @@ func (s *Server) accessScope(r *http.Request) ([]int64, bool) {
 // create/delete/rotate): admin sessions only. Project-bound keys are
 // confined to their project's data no matter their scopes.
 func (a apiAuth) instanceOnly() bool {
+	// Delegated assistant tokens stay in project data, even when the
+	// approving user is an admin: settings stay a browser/API-key action.
+	if a.mcp {
+		return false
+	}
 	if a.admin {
 		return true
 	}
 	return a.key != nil && !a.key.ProjectID.Valid
+}
+
+// sessionUser resolves a browser session, ignoring Bearer credentials.
+func (s *Server) sessionUser(r *http.Request) (int64, bool) {
+	if s.Auth == nil {
+		return 0, false
+	}
+	return s.Auth.ValidateSession(auth.SessionTokenFromRequest(r))
+}
+
+// requireSession restricts an endpoint to signed-in browser users. Used
+// for approving and disconnecting assistants: an automation token must
+// never be able to mint another delegated credential.
+func (s *Server) requireSession(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.sessionUser(r); !ok {
+			writeAPIError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		next(w, r)
+	}
 }
 
 func (s *Server) requireAPIAuth(next http.HandlerFunc) http.HandlerFunc {
@@ -120,7 +177,7 @@ func (s *Server) requireAPIAuth(next http.HandlerFunc) http.HandlerFunc {
 func (s *Server) requireScope(next http.HandlerFunc) http.HandlerFunc {
 	return s.requireAPIAuth(func(w http.ResponseWriter, r *http.Request) {
 		a := s.authenticate(r)
-		if a.admin || a.userID != 0 {
+		if !a.mcp && (a.admin || a.userID != 0) {
 			next(w, r)
 			return
 		}
@@ -143,7 +200,7 @@ func (s *Server) requireScope(next http.HandlerFunc) http.HandlerFunc {
 func (s *Server) requireInstance(next http.HandlerFunc) http.HandlerFunc {
 	return s.requireScope(func(w http.ResponseWriter, r *http.Request) {
 		a := s.authenticate(r)
-		if a.admin || a.instanceOnly() {
+		if !a.mcp && (a.admin || a.instanceOnly()) {
 			next(w, r)
 			return
 		}

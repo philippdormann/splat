@@ -107,6 +107,10 @@ command.
 - **API keys with scopes** - `egt_…` Bearer tokens for automation
   (`ingest`/`read`/`write`), optionally project-bound and expiring, hashes
   only on disk, secret shown once.
+- **MCP endpoint for AI assistants** - opt-in JSON-RPC endpoint at `/mcp`
+  with tools for triage and read-only investigation; assistants use either
+  an existing API key or a token approved in the browser on the Assistants
+  page, and inherit the caller's project grants.
 - **Multi-user with teams and project grants** - instance admins manage
   users, teams, and per-project access; members only ever see granted
   projects across the dashboard, issues, and API (ungranted projects read
@@ -431,6 +435,65 @@ project's ingestion and reads; instance routes stay admin/unbound) and can
 expire. Only SHA256 hashes are stored - the secret is shown once at
 creation/rotation; rotate, revoke, or delete any time.
 
+## MCP server
+
+Splat exposes a [Model Context Protocol](https://modelcontextprotocol.io/)
+endpoint at `POST /mcp` so an AI assistant can query and triage issues
+without installing a separate bridge package. It is **disabled by
+default**: while off, every request to `/mcp` returns `404`, including
+unauthenticated ones. An admin turns it on under **Settings → MCP**
+(instance setting `mcp_enabled`, stored in `instance_settings`).
+
+**Authentication.** `/mcp` accepts a Bearer token only — session cookies
+are ignored. Either use an existing API key (`egt_…`, with its usual
+`read`/`write` scopes and project binding), or approve an assistant in the
+browser: sign in, open **Assistants → Connect assistant**, name it, pick
+`read` or `read`+`write`, and copy the one-time `mcp_…` token into the
+assistant's configuration. Only the SHA256 hash is stored. The Assistants
+page lists every connection you approved (prefix, scopes, creation and
+last-use time) and **Disconnect** revokes its token immediately.
+
+A browser-approved token acts as the approving user: it respects that
+user's direct and team project grants, and ungranted projects read as
+`404`. Its scopes are checked independently even if the approver is an
+admin, and it cannot reach instance settings or key management. The
+`read` scope covers only read tools; `write` adds the triage actions.
+
+Example client configuration (Streamable HTTP):
+
+```json
+{
+  "mcpServers": {
+    "splat": {
+      "type": "http",
+      "url": "https://errors.example.com/mcp",
+      "headers": { "Authorization": "Bearer mcp_..." }
+    }
+  }
+}
+```
+
+**Transport.** JSON-RPC 2.0 over HTTP: `initialize`, `ping`,
+`tools/list`, and `tools/call` are supported on `POST`; notifications get
+`202` with no body, `DELETE` acknowledges session teardown with `204`, and
+other methods get `405`. The server is stateless, so no session id is
+required. Tool results are text content carrying the same JSON the REST
+API returns, truncated at 256 KiB; failures from the underlying endpoint
+come back as tool errors (`isError: true`) so the assistant can report
+them.
+
+**Tools.** `list_projects`, `get_project`, `list_issues`, `get_issue`,
+`list_project_logs`, `list_project_traces`, `get_trace`, `list_releases`,
+`get_dashboard`, `get_project_overview` (read); `set_issue_status`,
+`add_issue_note`, `delete_issue_note`, `bulk_update_issues`,
+`update_project`, `send_test_event` (write). Each tool replays the
+corresponding `/api/v1/...` request with the caller's token, so scopes,
+project scoping, validation and audit behaviour stay identical to the
+documented API as it evolves.
+
+There is no npm package to publish and no MCP tool for changing retention —
+that stays a browser-admin task.
+
 ## Users, teams and access control
 
 Two instance roles: **admins** bypass every check; **members** only see
@@ -662,6 +725,7 @@ internal/traces/       transactions and spans, per-trace assembly
 internal/forge/        GitHub/GitLab/Gitea/Forgejo issue APIs
 internal/repolink/     linked repos and external issue links (storage)
 internal/apikeys/      Bearer keys, scopes, expiry, rotation
+internal/mcp/          assistant connections, one-time tokens, instance switch
 internal/sourcemaps/   upload + dependency-free v3 resolution
 internal/storage/      usage reporting, manual sweep + vacuum
 internal/metrics/      dependency-free Prometheus exposition

@@ -25,7 +25,7 @@
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "description": "API key secret (egt_...). Scopes: ingest (event ingestion), read (GET API), write (mutating API). A key bound to a project is confined to that project's ingestion and reads; instance routes (settings, rules, storage, key management) need the admin session or an unbound key, and key management needs the admin session."
+        "description": "API key secret (egt_...) or browser-approved assistant token (mcp_...). Scopes: ingest (event ingestion), read (GET API), write (mutating API). A key bound to a project is confined to that project's ingestion and reads; instance routes (settings, rules, storage, key management) need the admin session or an unbound key, and key management needs the admin session. Assistant tokens inherit their approver's project grants but never reach instance routes."
       }
     },
     "schemas": {
@@ -3774,6 +3774,126 @@
         "responses": {
           "200": {
             "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/settings/mcp": {
+      "get": {
+        "summary": "MCP instance switch and endpoint URL",
+        "responses": {
+          "200": {
+            "description": "enabled flag and endpoint URL."
+          }
+        }
+      },
+      "put": {
+        "summary": "Enable or disable the MCP endpoint (admin)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated MCP settings."
+          }
+        }
+      }
+    },
+    "/api/v1/mcp/connections": {
+      "get": {
+        "summary": "List assistants approved by the signed-in user",
+        "responses": {
+          "200": {
+            "description": "Connections plus MCP settings. Secrets are never returned."
+          }
+        }
+      },
+      "post": {
+        "summary": "Approve an assistant and mint a one-time token",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["name"],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": ["read", "write"]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Connection metadata and the token, shown only once."
+          }
+        }
+      }
+    },
+    "/api/v1/mcp/connections/{id}": {
+      "delete": {
+        "summary": "Disconnect an assistant owned by the signed-in user",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      }
+    },
+    "/mcp": {
+      "post": {
+        "summary": "MCP JSON-RPC endpoint (Streamable HTTP)",
+        "description": "Disabled by default (404). Requires Authorization: Bearer with an API key or browser-approved assistant token. Supports initialize, ping, tools/list and tools/call.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON-RPC response."
+          },
+          "202": {
+            "description": "Notification accepted, no response body."
+          },
+          "401": {
+            "description": "Missing or invalid Bearer token."
+          },
+          "404": {
+            "description": "MCP disabled on this instance."
+          }
+        }
+      },
+      "delete": {
+        "summary": "Acknowledge MCP session teardown",
+        "responses": {
+          "204": {
+            "description": "No content."
           }
         }
       }

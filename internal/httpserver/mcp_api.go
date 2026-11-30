@@ -1,0 +1,622 @@
+// MCP (Model Context Protocol) Streamable HTTP endpoint and the settings
+// API for browser-approved assistant connections.
+//
+// The endpoint speaks JSON-RPC 2.0 over POST /mcp. Tools deliberately do
+// not duplicate the REST handlers: each tool maps to an existing
+// /api/v1/... route, which is replayed internally with the caller's Bearer
+// token. That keeps permissions, project scoping and 404 semantics
+// identical to the documented API as it evolves.
+package httpserver
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/philippdormann/splat/internal/audit"
+)
+
+// MCP tools/list advertises this protocol version; initialize echoes the
+// version a client asks for so older clients can still bootstrap.
+const mcpProtocolVersion = "2025-06-18"
+
+const maxMCPResultBytes = 256 << 10 // keep a single tool result model-sized
+
+// --- settings / connection management ---
+
+func (s *Server) mcpSettingsData() map[string]any {
+	enabled := false
+	if s.MCP != nil {
+		enabled = s.MCP.Enabled()
+	}
+	return map[string]any{
+		"enabled":  enabled,
+		"endpoint": strings.TrimRight(s.PublicURL, "/") + "/mcp",
+	}
+}
+
+func (s *Server) apiMCPSettingsGet(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.mcpSettingsData())
+}
+
+func (s *Server) apiMCPSettingsSave(w http.ResponseWriter, r *http.Request) {
+	if s.MCP == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "mcp not configured")
+		return
+	}
+	var input struct {
+		Enabled bool `json:"enabled"`
+	}
+	if !decodeJSON(r, &input) {
+		writeAPIError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if err := s.MCP.SetEnabled(input.Enabled); err != nil {
+		s.Logger.Error("save mcp settings", "error", err)
+		writeAPIError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	s.audit(r, audit.SettingsSaved, "mcp", "", `{"enabled":`+strconv.FormatBool(input.Enabled)+`}`)
+	s.apiMCPSettingsGet(w, r)
+}
+
+func (s *Server) apiMCPConnectionsList(w http.ResponseWriter, r *http.Request) {
+	if s.MCP == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "mcp not configured")
+		return
+	}
+	userID, ok := s.sessionUser(r)
+	if !ok {
+		writeAPIError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	connections, err := s.MCP.List(userID)
+	if err != nil {
+		s.Logger.Error("list mcp connections", "error", err)
+		writeAPIError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	out := s.mcpSettingsData()
+	out["connections"] = connections
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) apiMCPConnectionsCreate(w http.ResponseWriter, r *http.Request) {
+	if s.MCP == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "mcp not configured")
+		return
+	}
+	userID, ok := s.sessionUser(r)
+	if !ok {
+		writeAPIError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	var input struct {
+		Name   string   `json:"name"`
+		Scopes []string `json:"scopes"`
+	}
+	if !decodeJSON(r, &input) {
+		writeAPIError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	c, err := s.MCP.Create(userID, input.Name, input.Scopes)
+	if err != nil {
+		if strings.HasPrefix(err.Error(), "unknown scope") || strings.HasPrefix(err.Error(), "name ") {
+			writeAPIError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.Logger.Error("create mcp connection", "error", err)
+		writeAPIError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	s.audit(r, audit.SettingsSaved, "mcp_connection", strconv.FormatInt(c.ID, 10), `{"op":"connect"}`)
+	writeJSON(w, http.StatusCreated, c)
+}
+
+func (s *Server) apiMCPConnectionsDelete(w http.ResponseWriter, r *http.Request) {
+	if s.MCP == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "mcp not configured")
+		return
+	}
+	userID, ok := s.sessionUser(r)
+	if !ok {
+		writeAPIError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if err := s.MCP.Delete(id, userID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeAPIError(w, http.StatusNotFound, "not found")
+			return
+		}
+		s.Logger.Error("delete mcp connection", "error", err)
+		writeAPIError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	s.audit(r, audit.SettingsSaved, "mcp_connection", strconv.FormatInt(id, 10), `{"op":"disconnect"}`)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// --- JSON-RPC transport ---
+
+type mcpRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params"`
+}
+
+type mcpError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type mcpResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  any             `json:"result,omitempty"`
+	Error   *mcpError       `json:"error,omitempty"`
+}
+
+func writeMCPJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func mcpFail(id json.RawMessage, code int, message string) mcpResponse {
+	return mcpResponse{JSONRPC: "2.0", ID: id, Error: &mcpError{Code: code, Message: message}}
+}
+
+func mcpOK(id json.RawMessage, result any) mcpResponse {
+	return mcpResponse{JSONRPC: "2.0", ID: id, Result: result}
+}
+
+func (s *Server) apiMCP(w http.ResponseWriter, r *http.Request) {
+	// Disabled by default: no route leakage, no auth hints, plain 404.
+	if s.MCP == nil || !s.MCP.Enabled() {
+		http.NotFound(w, r)
+		return
+	}
+	switch r.Method {
+	case http.MethodPost:
+		// handled below
+	case http.MethodDelete:
+		// Stateless server: nothing to tear down. Clients may send this
+		// when they drop a session; acknowledge it.
+		w.WriteHeader(http.StatusNoContent)
+		return
+	default:
+		w.Header().Set("Allow", "POST, DELETE")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	a := s.authenticateBearer(r)
+	if !a.ok() {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="splat"`)
+		writeAPIError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxAPIBodyBytes))
+	if err != nil {
+		writeMCPJSON(w, http.StatusBadRequest, mcpFail(nil, -32700, "parse error"))
+		return
+	}
+	var raw json.RawMessage
+	if err := json.Unmarshal(body, &raw); err != nil {
+		writeMCPJSON(w, http.StatusBadRequest, mcpFail(nil, -32700, "parse error"))
+		return
+	}
+
+	if len(raw) > 0 && raw[0] == '[' {
+		var batch []json.RawMessage
+		if err := json.Unmarshal(raw, &batch); err != nil {
+			writeMCPJSON(w, http.StatusBadRequest, mcpFail(nil, -32700, "parse error"))
+			return
+		}
+		responses := make([]mcpResponse, 0, len(batch))
+		for _, item := range batch {
+			if resp, ok := s.handleMCPMessage(r, a, item); ok {
+				responses = append(responses, resp)
+			}
+		}
+		if len(responses) == 0 {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		writeMCPJSON(w, http.StatusOK, responses)
+		return
+	}
+	resp, ok := s.handleMCPMessage(r, a, raw)
+	if !ok {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	writeMCPJSON(w, http.StatusOK, resp)
+}
+
+// handleMCPMessage handles one JSON-RPC message. The boolean is false for
+// notifications, which must not receive a response.
+func (s *Server) handleMCPMessage(r *http.Request, a apiAuth, raw json.RawMessage) (mcpResponse, bool) {
+	var req mcpRequest
+	if err := json.Unmarshal(raw, &req); err != nil || req.JSONRPC != "2.0" {
+		return mcpFail(nil, -32600, "invalid request"), true
+	}
+	notification := len(req.ID) == 0 || string(req.ID) == "null"
+	if notification {
+		// Notifications are fire-and-forget; unknown ones are ignored.
+		s.dispatchMCP(r, a, req)
+		return mcpResponse{}, false
+	}
+	return s.dispatchMCP(r, a, req), true
+}
+
+func (s *Server) dispatchMCP(r *http.Request, a apiAuth, req mcpRequest) mcpResponse {
+	switch req.Method {
+	case "initialize":
+		var params struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		}
+		_ = json.Unmarshal(req.Params, &params)
+		version := params.ProtocolVersion
+		if version == "" {
+			version = mcpProtocolVersion
+		}
+		return mcpOK(req.ID, map[string]any{
+			"protocolVersion": version,
+			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
+			"serverInfo":      map[string]any{"name": "splat", "version": s.Version},
+		})
+	case "ping":
+		return mcpOK(req.ID, map[string]any{})
+	case "notifications/initialized", "notifications/cancelled":
+		return mcpResponse{}
+	case "tools/list":
+		return mcpOK(req.ID, map[string]any{"tools": mcpTools})
+	case "tools/call":
+		var params struct {
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
+		}
+		if err := json.Unmarshal(req.Params, &params); err != nil || params.Name == "" {
+			return mcpFail(req.ID, -32602, "invalid params: name is required")
+		}
+		tool, ok := mcpToolByName[params.Name]
+		if !ok {
+			return mcpFail(req.ID, -32602, "unknown tool: "+params.Name)
+		}
+		args := map[string]any{}
+		if len(params.Arguments) > 0 && string(params.Arguments) != "null" {
+			if err := json.Unmarshal(params.Arguments, &args); err != nil {
+				return mcpFail(req.ID, -32602, "invalid params: arguments must be an object")
+			}
+		}
+		allowed := a.canRead()
+		if tool.Write {
+			allowed = a.canWrite()
+		}
+		if !allowed {
+			return mcpToolError(req.ID, "this credential lacks the scope required for "+params.Name)
+		}
+		return mcpOK(req.ID, s.callMCPTool(r, tool, args))
+	default:
+		return mcpFail(req.ID, -32601, "method not found: "+req.Method)
+	}
+}
+
+func mcpToolText(text string) map[string]any {
+	return map[string]any{"content": []map[string]any{{"type": "text", "text": text}}}
+}
+
+func mcpToolErrorResult(message string) map[string]any {
+	result := mcpToolText(message)
+	result["isError"] = true
+	return result
+}
+
+func mcpToolError(id json.RawMessage, message string) mcpResponse {
+	return mcpOK(id, mcpToolErrorResult(message))
+}
+
+// --- tool catalog ---
+
+type mcpTool struct {
+	Write       bool           `json:"-"`
+	Method      string         `json:"-"`
+	Path        string         `json:"-"`
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Schema      map[string]any `json:"inputSchema"`
+}
+
+func mcpObject(props map[string]any, required ...string) map[string]any {
+	schema := map[string]any{"type": "object", "properties": props}
+	if len(required) > 0 {
+		req := make([]any, 0, len(required))
+		for _, field := range required {
+			req = append(req, field)
+		}
+		schema["required"] = req
+	}
+	return schema
+}
+
+func mcpString(description string) map[string]any {
+	return map[string]any{"type": "string", "description": description}
+}
+
+func mcpInteger(description string) map[string]any {
+	return map[string]any{"type": "integer", "description": description}
+}
+
+func mcpBool(description string) map[string]any {
+	return map[string]any{"type": "boolean", "description": description}
+}
+
+var mcpTools = []mcpTool{
+	{
+		Name: "list_projects", Description: "List projects visible to the caller, with optional search and pagination.",
+		Method: http.MethodGet, Path: "/api/v1/projects",
+		Schema: mcpObject(map[string]any{
+			"query": mcpString("Filter by project name or slug."), "page": mcpInteger("1-based page, default 1."),
+			"per_page": mcpInteger("Page size, default 25, max 100."),
+		}),
+	},
+	{
+		Name: "get_project", Description: "Get one project's settings, DSN and setup snippets.",
+		Method: http.MethodGet, Path: "/api/v1/projects/{id}",
+		Schema: mcpObject(map[string]any{"id": mcpInteger("Project id.")}, "id"),
+	},
+	{
+		Name: "list_issues", Description: "List issues with filters; results are limited to the caller's granted projects.",
+		Method: http.MethodGet, Path: "/api/v1/issues",
+		Schema: mcpObject(map[string]any{
+			"q": mcpString("Free-text search."), "status": mcpString("unresolved, resolved, ignored or muted."),
+			"environment": mcpString("Environment filter."), "project": mcpInteger("Project id filter."),
+			"page": mcpInteger("1-based page."), "per_page": mcpInteger("Page size, 10-200."),
+			"sort": mcpString("Sort order."),
+		}),
+	},
+	{
+		Name: "get_issue", Description: "Get an issue with stack trace, tags, breadcrumbs and notes. Large payloads are truncated.",
+		Method: http.MethodGet, Path: "/api/v1/issues/{id}",
+		Schema: mcpObject(map[string]any{
+			"id": mcpInteger("Issue id."), "event": mcpString("Optional event id to inspect."),
+		}, "id"),
+	},
+	{
+		Name: "list_project_logs", Description: "List stored log entries for a project.",
+		Method: http.MethodGet, Path: "/api/v1/projects/{id}/logs",
+		Schema: mcpObject(map[string]any{
+			"id": mcpInteger("Project id."), "level": mcpString("Level filter."), "q": mcpString("Message search."),
+			"trace": mcpString("Trace id filter."), "limit": mcpInteger("Max entries."), "offset": mcpInteger("Offset."),
+		}, "id"),
+	},
+	{
+		Name: "list_project_traces", Description: "List recent transactions (traces) for a project.",
+		Method: http.MethodGet, Path: "/api/v1/projects/{id}/traces",
+		Schema: mcpObject(map[string]any{
+			"id": mcpInteger("Project id."), "limit": mcpInteger("Max transactions."),
+		}, "id"),
+	},
+	{
+		Name: "get_trace", Description: "Get one transaction with its spans and events.",
+		Method: http.MethodGet, Path: "/api/v1/projects/{id}/traces/{traceId}",
+		Schema: mcpObject(map[string]any{
+			"id": mcpInteger("Project id."), "traceId": mcpString("Trace id."),
+		}, "id", "traceId"),
+	},
+	{
+		Name: "list_releases", Description: "List releases and their crash-free health for a project.",
+		Method: http.MethodGet, Path: "/api/v1/projects/{id}/releases",
+		Schema: mcpObject(map[string]any{"id": mcpInteger("Project id.")}, "id"),
+	},
+	{
+		Name: "get_dashboard", Description: "Get fleet-wide dashboard stats and charts.",
+		Method: http.MethodGet, Path: "/api/v1/dashboard",
+		Schema: mcpObject(map[string]any{"range": mcpString("24h (default), 7d or 30d.")}),
+	},
+	{
+		Name: "get_project_overview", Description: "Get a project's event volume, top issues and session health.",
+		Method: http.MethodGet, Path: "/api/v1/projects/{id}/overview",
+		Schema: mcpObject(map[string]any{
+			"id": mcpInteger("Project id."), "period": mcpString("24h (default), 7d or 30d."),
+		}, "id"),
+	},
+	{
+		Name: "set_issue_status", Write: true, Description: "Resolve, ignore, reopen or mute an issue.",
+		Method: http.MethodPost, Path: "/api/v1/issues/{id}/status",
+		Schema: mcpObject(map[string]any{
+			"id": mcpInteger("Issue id."), "status": mcpString("resolved, unresolved, ignored or muted."),
+			"mutedUntil": mcpString("RFC3339 timestamp for timed mute."), "mutedCount": mcpInteger("Mute the next N appearances."),
+			"resolveInRelease": mcpBool("Resolve in the next release instead."),
+		}, "id", "status"),
+	},
+	{
+		Name: "add_issue_note", Write: true, Description: "Add a triage note to an issue.",
+		Method: http.MethodPost, Path: "/api/v1/issues/{id}/notes",
+		Schema: mcpObject(map[string]any{
+			"id": mcpInteger("Issue id."), "body": mcpString("Note text."),
+		}, "id", "body"),
+	},
+	{
+		Name: "delete_issue_note", Write: true, Description: "Delete a triage note from an issue.",
+		Method: http.MethodDelete, Path: "/api/v1/issues/{id}/notes/{noteId}",
+		Schema: mcpObject(map[string]any{
+			"id": mcpInteger("Issue id."), "noteId": mcpInteger("Note id."),
+		}, "id", "noteId"),
+	},
+	{
+		Name: "bulk_update_issues", Write: true, Description: "Change the status of up to 100 issues at once.",
+		Method: http.MethodPost, Path: "/api/v1/issues/bulk",
+		Schema: mcpObject(map[string]any{
+			"ids":        map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "1-100 issue ids."},
+			"status":     mcpString("resolved, unresolved, ignored or muted."),
+			"mutedUntil": mcpString("RFC3339 timestamp for timed mute."), "mutedCount": mcpInteger("Mute the next N appearances."),
+		}, "ids", "status"),
+	},
+	{
+		Name: "update_project", Write: true, Description: "Update a project's name, platform, environment, retention or enabled flag.",
+		Method: http.MethodPatch, Path: "/api/v1/projects/{id}",
+		Schema: mcpObject(map[string]any{
+			"id": mcpInteger("Project id."), "name": mcpString("New name."),
+			"defaultEnvironment": mcpString("New default environment."), "platform": mcpString("New platform id."),
+			"retentionDays": mcpInteger("Event retention in days."), "enabled": mcpBool("Enable or disable ingestion."),
+		}, "id"),
+	},
+	{
+		Name: "send_test_event", Write: true, Description: "Send a synthetic error through the real ingestion pipeline to verify a project.",
+		Method: http.MethodPost, Path: "/api/v1/projects/{id}/test-event",
+		Schema: mcpObject(map[string]any{"id": mcpInteger("Project id.")}, "id"),
+	},
+}
+
+var mcpToolByName = func() map[string]mcpTool {
+	out := make(map[string]mcpTool, len(mcpTools))
+	for _, tool := range mcpTools {
+		out[tool.Name] = tool
+	}
+	return out
+}()
+
+func mcpPathArg(path, key string) bool {
+	return strings.Contains(path, "{"+key+"}")
+}
+
+func mcpPathArgs(path string) []string {
+	var out []string
+	for {
+		start := strings.IndexByte(path, '{')
+		if start < 0 {
+			return out
+		}
+		end := strings.IndexByte(path[start:], '}')
+		if end < 0 {
+			return out
+		}
+		out = append(out, path[start+1:start+end])
+		path = path[start+end+1:]
+	}
+}
+
+// callMCPTool replays a tool call against the real JSON API with the
+// caller's Bearer token. Path placeholders come from arguments; the rest
+// become query parameters (reads) or the JSON body (writes).
+func (s *Server) callMCPTool(r *http.Request, tool mcpTool, args map[string]any) map[string]any {
+	path := tool.Path
+	for _, key := range mcpPathArgs(tool.Path) {
+		value, ok := args[key]
+		if !ok || value == nil || mcpValueString(value) == "" {
+			return mcpToolErrorResult("invalid params: missing required argument " + key)
+		}
+		path = strings.ReplaceAll(path, "{"+key+"}", url.PathEscape(mcpValueString(value)))
+	}
+
+	query := url.Values{}
+	body := map[string]any{}
+	for key, value := range args {
+		if mcpPathArg(tool.Path, key) || value == nil {
+			continue
+		}
+		if tool.Method == http.MethodGet || tool.Method == http.MethodDelete {
+			query.Set(key, mcpValueString(value))
+		} else {
+			body[key] = value
+		}
+	}
+	target := path
+	if len(query) > 0 {
+		target += "?" + query.Encode()
+	}
+	var reader io.Reader
+	if tool.Method != http.MethodGet && tool.Method != http.MethodDelete {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return mcpToolErrorResult("invalid params: arguments could not be encoded")
+		}
+		reader = bytes.NewReader(encoded)
+	}
+	if s.mux == nil {
+		return mcpToolErrorResult("internal error: router not configured")
+	}
+	internalReq, err := http.NewRequestWithContext(r.Context(), tool.Method, target, reader)
+	if err != nil {
+		return mcpToolErrorResult("invalid params: bad request target")
+	}
+	internalReq.Header.Set("Authorization", r.Header.Get("Authorization"))
+	internalReq.Header.Set("Content-Type", "application/json")
+	rec := &mcpCapture{header: make(http.Header)}
+	s.mux.ServeHTTP(rec, internalReq)
+
+	text := strings.TrimSpace(rec.body.String())
+	if rec.status >= http.StatusBadRequest {
+		var payload struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(rec.body.Bytes(), &payload) == nil && payload.Error != "" {
+			text = payload.Error
+		}
+		if text == "" {
+			text = "splat API returned " + strconv.Itoa(rec.status)
+		}
+		return mcpToolErrorResult(text)
+	}
+	if len(text) > maxMCPResultBytes {
+		text = text[:maxMCPResultBytes] + "\n… result truncated"
+	}
+	return mcpToolText(text)
+}
+
+func mcpValueString(value any) string {
+	switch v := value.(type) {
+	case string:
+		return v
+	case bool:
+		return strconv.FormatBool(v)
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	case nil:
+		return ""
+	default:
+		encoded, err := json.Marshal(v)
+		if err != nil {
+			return ""
+		}
+		return string(encoded)
+	}
+}
+
+// mcpCapture is a minimal http.ResponseWriter used to collect the
+// internal API response for a tool call.
+type mcpCapture struct {
+	header http.Header
+	status int
+	body   bytes.Buffer
+}
+
+func (c *mcpCapture) Header() http.Header { return c.header }
+
+func (c *mcpCapture) WriteHeader(code int) {
+	if c.status == 0 {
+		c.status = code
+	}
+}
+
+func (c *mcpCapture) Write(p []byte) (int, error) {
+	if c.status == 0 {
+		c.status = http.StatusOK
+	}
+	return c.body.Write(p)
+}

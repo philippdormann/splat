@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, type SettingsData, type StorageUsage, type AlertRule, type AlertRuleInput, type APIKey, type Integration, type IntegrationInput, type RoutingOverride, type User, type Team, type SecurityPolicy, type AuditLogEntry, type QuotaDefaults, type SSOSettings, type Invitation, type RetentionSettings, type RetentionResponse, type StorageSummary, type ProjectStorage, type StorageAge, type CleanupStatus, type CompactionInfo, type ForgeTemplate } from "$lib/api";
+  import { api, type SettingsData, type StorageUsage, type AlertRule, type AlertRuleInput, type APIKey, type Integration, type IntegrationInput, type RoutingOverride, type User, type Team, type SecurityPolicy, type AuditLogEntry, type QuotaDefaults, type SSOSettings, type Invitation, type RetentionSettings, type RetentionResponse, type StorageSummary, type ProjectStorage, type StorageAge, type CleanupStatus, type CompactionInfo, type ForgeTemplate, type MCPSettings } from "$lib/api";
   import * as CardUI from "$lib/components/ui/card/index.js";
   import * as Alert from "$lib/components/ui/alert/index.js";
   import { Root as Skeleton } from "$lib/components/ui/skeleton/index.js";
@@ -10,15 +10,18 @@
   import { loadPersisted, savePersisted, isStringIn } from "$lib/persisted";
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import Dialog from "$lib/components/Dialog.svelte";
-  import { Bell, KeyRound, Database, SlidersHorizontal, ScrollText, Users, TriangleAlert, ShieldCheck, History, UserPlus, Copy, X, Mail, Trash2, Settings2, Pencil, Search, Loader2 } from "lucide-svelte";
+  import { Bell, KeyRound, Database, SlidersHorizontal, ScrollText, Users, TriangleAlert, ShieldCheck, History, UserPlus, Copy, X, Mail, Trash2, Settings2, Pencil, Search, Loader2, Bot } from "lucide-svelte";
 
-  let tab = loadPersisted<string>("splat.settings.tab", "general", isStringIn(["general", "notifications", "rules", "keys", "users", "audit", "storage"]));
+  export let navigate: (to: string) => void;
+
+  let tab = loadPersisted<string>("splat.settings.tab", "general", isStringIn(["general", "notifications", "rules", "keys", "mcp", "users", "audit", "storage"]));
   $: savePersisted("splat.settings.tab", tab);
   const tabs = [
     { id: "general", label: "General", icon: SlidersHorizontal },
     { id: "notifications", label: "Notifications", icon: Bell },
     { id: "rules", label: "Alert rules", icon: ScrollText },
     { id: "keys", label: "API keys", icon: KeyRound },
+    { id: "mcp", label: "MCP", icon: Bot },
     { id: "users", label: "Users & Teams", icon: Users },
     { id: "audit", label: "Audit log", icon: History },
     { id: "storage", label: "Storage", icon: Database },
@@ -69,6 +72,7 @@
   let editingProject: { id: number; name: string } | null = null;
   let projectRetention: { events_days: number | null | undefined; transactions_days: number | null | undefined; logs_days: number | null | undefined } = { events_days: undefined, transactions_days: undefined, logs_days: undefined };
   let security: SecurityPolicy = { require2fa: false };
+  let mcp: MCPSettings = { enabled: false, endpoint: "" };
   let quotaDefaults: QuotaDefaults = { defaultHourly: 5000, defaultDaily: 50000 };
   let ssoSettings: SSOSettings = { enabled: false, name: "", issuer: "", passwordLoginDisabled: false };
   let auditEntries: AuditLogEntry[] = [];
@@ -236,6 +240,7 @@
         users = await api.users();
         teams = await api.teams();
         security = await api.security();
+        mcp = await api.mcpSettings();
         quotaDefaults = await api.quotaDefaults();
         ssoSettings = await api.ssoSettings();
         const me = await api.me();
@@ -727,6 +732,16 @@
     }
   }
 
+  async function saveMCP(e: Event) {
+    e.preventDefault();
+    try {
+      mcp = await api.saveMCPSettings(mcp.enabled);
+      toast.success(mcp.enabled ? "MCP endpoint enabled at /mcp." : "MCP endpoint disabled — /mcp returns 404.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not save MCP settings.");
+    }
+  }
+
   async function saveQuotaDefaults(e: Event) {
     e.preventDefault();
     try {
@@ -963,6 +978,24 @@
       </CardUI.Content>
     </CardUI.Root>
 
+        {:else if tab === "mcp"}
+    <CardUI.Root class="gap-0">
+      <CardUI.Header>
+        <CardUI.Title class="flex items-center gap-2"><Bot class="size-4" /> Model Context Protocol</CardUI.Title>
+        <CardUI.Description>
+          Let AI assistants query and triage Splat directly at <code class="font-mono">{mcp.endpoint}</code>.
+          Disabled by default — while off, the endpoint returns 404 and no credential is accepted.
+        </CardUI.Description>
+      </CardUI.Header>
+      <CardUI.Content>
+        <form on:submit={saveMCP} class="flex flex-wrap items-center gap-3">
+          <label class="flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={mcp.enabled} /> Enable the MCP endpoint</label>
+          <Button type="submit" size="sm">Save</Button>
+        </form>
+        <p class="mt-2 text-xs text-muted-foreground">Each signed-in user approves and disconnects their own assistants on the Assistants page. Secrets are shown once and stored only as hashes.</p>
+        <Button size="sm" variant="outline" class="mt-3" on:click={() => navigate("/assistants")}>Open Assistants</Button>
+      </CardUI.Content>
+    </CardUI.Root>
         {:else if tab === "notifications"}
     <CardUI.Root class="gap-0">
       <CardUI.Header class="flex-row items-start justify-between gap-2">

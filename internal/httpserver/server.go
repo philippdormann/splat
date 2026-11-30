@@ -22,6 +22,7 @@ import (
 	"github.com/philippdormann/splat/internal/invites"
 	"github.com/philippdormann/splat/internal/issues"
 	"github.com/philippdormann/splat/internal/logs"
+	"github.com/philippdormann/splat/internal/mcp"
 	"github.com/philippdormann/splat/internal/metrics"
 	"github.com/philippdormann/splat/internal/notifications"
 	"github.com/philippdormann/splat/internal/projects"
@@ -63,6 +64,7 @@ type Server struct {
 	Traces        *traces.Store
 	RepoLinks     *repolink.Store
 	Metrics       *metrics.Registry // nil disables /metrics
+	MCP           *mcp.Store        // nil disables assistant connections
 	DB            *database.DB
 	Logger        *slog.Logger
 	PublicURL     string
@@ -305,6 +307,18 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("GET /api/v1/openapi.json", s.apiOpenAPI)
 
+	// MCP Streamable HTTP endpoint. Off by default: the handler 404s
+	// until an admin enables it in Settings → MCP.
+	s.mux.Handle("/mcp", rateLimit(limiter, http.HandlerFunc(s.apiMCP)))
+
+	// Assistant connections belong to the signed-in approver; only the
+	// instance switch is an admin/unbound-key setting.
+	s.mux.HandleFunc("GET /api/v1/mcp/connections", s.requireSession(s.apiMCPConnectionsList))
+	s.mux.HandleFunc("POST /api/v1/mcp/connections", s.requireSession(s.apiMCPConnectionsCreate))
+	s.mux.HandleFunc("DELETE /api/v1/mcp/connections/{id}", s.requireSession(s.apiMCPConnectionsDelete))
+	s.mux.HandleFunc("GET /api/v1/settings/mcp", s.requireInstance(s.apiMCPSettingsGet))
+	s.mux.HandleFunc("PUT /api/v1/settings/mcp", s.requireInstance(s.apiMCPSettingsSave))
+
 	// Built Svelte assets (fingerprinted files under /assets/).
 	dist := web.Sub()
 	assets, _ := fs.Sub(dist, "assets")
@@ -319,7 +333,7 @@ func (s *Server) routes() {
 		"GET /issues", "GET /issues/{id}",
 		"GET /projects", "GET /projects/new", "GET /projects/{id}",
 		"GET /projects/{id}/releases", "GET /projects/{id}/releases/{release}", "GET /projects/{id}/traces/{traceId}",
-		"GET /settings", "GET /security", "GET /invite/{token}",
+		"GET /settings", "GET /security", "GET /assistants", "GET /invite/{token}",
 	} {
 		s.mux.HandleFunc(route, s.serveSPA)
 	}
