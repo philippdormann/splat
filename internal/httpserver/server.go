@@ -161,6 +161,7 @@ func (s *Server) routes() {
 	s.mux.Handle("POST /api/v1/login", loginRateLimit(loginLimiter, loginAccountLimiter, http.HandlerFunc(s.apiLogin)))
 	s.mux.Handle("POST /api/v1/login/2fa", rateLimit(loginLimiter, http.HandlerFunc(s.apiLogin2FA)))
 	s.mux.HandleFunc("GET /api/v1/me", s.apiMe)
+	s.mux.HandleFunc("PATCH /api/v1/me", s.apiMeUpdate)
 	s.mux.HandleFunc("POST /api/v1/logout", s.apiLogout)
 	s.mux.HandleFunc("GET /api/v1/sso/config", s.apiSSOConfig)
 	s.mux.HandleFunc("GET /api/v1/sso/login", s.apiSSOLogin)

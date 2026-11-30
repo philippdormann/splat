@@ -68,20 +68,60 @@ func decodeJSON(r *http.Request, v any) bool {
 
 // --- auth ---
 
-func (s *Server) apiMe(w http.ResponseWriter, r *http.Request) {
-	token := auth.SessionTokenFromRequest(r)
-	userID, ok := s.Auth.ValidateSession(token)
-	if !ok {
-		writeJSON(w, http.StatusOK, map[string]any{"authenticated": false})
-		return
-	}
+func (s *Server) writeMe(w http.ResponseWriter, userID int64) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"authenticated": true,
 		"username":      s.Auth.UsernameOf(userID),
 		"role":          s.Auth.RoleOf(userID),
 		"totpEnabled":   s.Auth.TOTPEnabled(userID),
 		"totpRequired":  s.Auth.TOTPRequired(),
+		// nil (JSON null) tells the SPA to derive 12h/24h from the locale.
+		"clock24h": s.Auth.Clock24h(userID),
 	})
+}
+
+func (s *Server) apiMe(w http.ResponseWriter, r *http.Request) {
+	userID, ok := s.Auth.ValidateSession(auth.SessionTokenFromRequest(r))
+	if !ok {
+		writeJSON(w, http.StatusOK, map[string]any{"authenticated": false})
+		return
+	}
+	s.writeMe(w, userID)
+}
+
+// apiMeUpdate changes the signed-in user's own preferences. Only the clock
+// format is writable today; an omitted field is a no-op and an explicit null
+// resets it to the language default.
+func (s *Server) apiMeUpdate(w http.ResponseWriter, r *http.Request) {
+	userID, ok := s.Auth.ValidateSession(auth.SessionTokenFromRequest(r))
+	if !ok {
+		writeAPIError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	// Decode into a map so an absent key (no-op) differs from an explicit
+	// JSON null (reset to locale default).
+	var input map[string]any
+	if !decodeJSON(r, &input) {
+		writeAPIError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	raw, present := input["clock24h"]
+	if present {
+		var value *bool
+		if raw != nil {
+			b, ok := raw.(bool)
+			if !ok {
+				writeAPIError(w, http.StatusBadRequest, "clock24h must be a boolean or null")
+				return
+			}
+			value = &b
+		}
+		if err := s.Auth.SetClock24h(userID, value); err != nil {
+			writeAPIError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+	}
+	s.writeMe(w, userID)
 }
 
 func (s *Server) apiLogin(w http.ResponseWriter, r *http.Request) {

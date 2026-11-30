@@ -7,11 +7,13 @@
     class: className = "",
     labelKey,
     hideLabel = false,
+    formatLabel,
     ...rest
   }: {
     class?: string;
     labelKey?: string;
     hideLabel?: boolean;
+    formatLabel?: (label: string) => string;
   } & Record<string, unknown> = $props();
 
   const chart = getChartContext();
@@ -38,11 +40,17 @@
 
   function headerFor(datum: any): string {
     if (datum == null || typeof datum !== "object") return "";
-    if (labelKey && datum[labelKey] != null) return String(datum[labelKey]);
-    for (const k of ["bucket", "label", "month", "date", "name"]) {
-      if (datum[k] != null) return String(datum[k]);
+    let label = "";
+    if (labelKey && datum[labelKey] != null) label = String(datum[labelKey]);
+    else {
+      for (const k of ["bucket", "label", "month", "date", "name"]) {
+        if (datum[k] != null) {
+          label = String(datum[k]);
+          break;
+        }
+      }
     }
-    return "";
+    return label && formatLabel ? formatLabel(label) : label;
   }
 </script>
 

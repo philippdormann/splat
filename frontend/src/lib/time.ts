@@ -1,4 +1,4 @@
-import { readable } from "svelte/store";
+import { get, readable, writable } from "svelte/store";
 
 // Shared clock: re-renders every 30s so relative times keep ticking
 // without a reload. Single interval no matter how many timestamps show.
@@ -6,6 +6,26 @@ export const now = readable(Date.now(), (set) => {
   const t = setInterval(() => set(Date.now()), 30_000);
   return () => clearInterval(t);
 });
+
+// Per-user clock format from /api/v1/me. null = no explicit choice, so the
+// viewer's language/locale decides. true = 24-hour, false = 12-hour.
+// Applied on every me() load, including right after sign-in.
+export const clock24h = writable<boolean | null>(null);
+
+// Intl resolves hour12 from the locale (e.g. de-DE -> 24h, en-US -> 12h).
+// An explicit locale keeps this pure and testable outside the browser.
+export function localeUses24h(locale?: string): boolean {
+  const loc = locale ?? (typeof navigator !== "undefined" ? navigator.language : undefined);
+  try {
+    return new Intl.DateTimeFormat(loc, { hour: "numeric" }).resolvedOptions().hour12 === false;
+  } catch {
+    return false;
+  }
+}
+
+function uses24h(pref: boolean | null, locale?: string): boolean {
+  return pref === null ? localeUses24h(locale) : pref;
+}
 
 export function formatRelative(iso: string, at: number): string {
   const d = at - new Date(iso).getTime();
@@ -22,11 +42,36 @@ export function formatRelative(iso: string, at: number): string {
   return `${Math.floor(months / 12)}y ago`;
 }
 
-// Absolute time in the viewer's locale, e.g. "10/27/2026, 11:05:00 AM".
-export function formatLocal(iso: string): string {
+// Absolute time in the viewer's locale, e.g. "10/27/2026, 11:05:00 AM" for
+// 12h or "27.10.2026, 11:05:00" for de-DE/24h. Pass $clock24h from templates
+// so a preference change re-renders immediately.
+export function formatLocal(iso: string, pref: boolean | null = get(clock24h), locale?: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString();
+  return d.toLocaleString(locale, { hour12: !uses24h(pref, locale) });
+}
+
+// Bucket labels from the API are "YYYY-MM-DD HH:MM" (or date-only for wide
+// ranges). Keep the existing compact "MM-DD HH:MM" shape, but render the
+// hour in the signed-in user's format too.
+function chartHour(label: string, pref: boolean | null, locale?: string): { date: string; time: string } | null {
+  const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2})$/.exec(label);
+  if (!m) return null;
+  if (uses24h(pref, locale)) return { date: m[1], time: `${m[2]}:${m[3]}` };
+  const hour = Number(m[2]);
+  return { date: m[1], time: `${hour % 12 || 12}:${m[3]} ${hour < 12 ? "AM" : "PM"}` };
+}
+
+export function formatChartLabel(label: string, pref: boolean | null = get(clock24h), locale?: string): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(label)) return label.slice(5);
+  const parts = chartHour(label, pref, locale);
+  return parts ? `${parts.date.slice(5)} ${parts.time}` : label;
+}
+
+// Tooltip headers keep the full date, with only the hour localized.
+export function formatChartTooltip(label: string, pref: boolean | null = get(clock24h), locale?: string): string {
+  const parts = chartHour(label, pref, locale);
+  return parts ? `${parts.date}, ${parts.time}` : label;
 }
 
 // Canonical UTC form for tooltips, e.g. "2026-10-27T11:05:00Z".

@@ -14,8 +14,9 @@
     Plus,
     Download,
     Search,
-  } from "lucide-svelte";
-  import { api, onUnauthorized } from "$lib/api";
+    Clock,  } from "lucide-svelte";
+  import { api, onUnauthorized, type MeResponse } from "$lib/api";
+  import { clock24h } from "$lib/time";
   import logoUrl from "$lib/assets/splat-long.png";
   import { Toaster, toast } from "svelte-sonner";
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
@@ -31,6 +32,7 @@
   import ReleaseDetail from "$lib/pages/ReleaseDetail.svelte";
   import TraceDetail from "$lib/pages/TraceDetail.svelte";
   import SettingsPage from "$lib/pages/Settings.svelte";
+  import PreferencesPage from "$lib/pages/Preferences.svelte";
   import InvitePage from "$lib/pages/Invite.svelte";
   import SecurityPage from "$lib/pages/Security.svelte";
   import CommandPalette from "$lib/components/CommandPalette.svelte";
@@ -116,6 +118,14 @@
     }
   }
 
+  // Single place that applies /me to client state. Called on initial load and
+  // immediately after sign-in, so the clock format never waits for a reload.
+  function applyMe(me: MeResponse) {
+    authed = me.authenticated;
+    isAdmin = me.role === "admin";
+    clock24h.set(me.clock24h ?? null);
+  }
+
   // Full auto theme: follow the OS color scheme, live. No manual toggle,
   // no stored preference.
   function applyTheme(e?: MediaQueryListEvent) {
@@ -132,6 +142,7 @@
       if (p === "/login" || p.startsWith("/invite/")) return;
       authed = false;
       isAdmin = false;
+      clock24h.set(null);
       navigate("/login");
     });
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
@@ -144,9 +155,7 @@
       search = window.location.search;
     });
     try {
-      const me = await api.me();
-      authed = me.authenticated;
-      isAdmin = me.role === "admin";
+      applyMe(await api.me());
       if (authed) loadNavProjects();
     } catch {
       authed = false;
@@ -175,6 +184,7 @@
     await api.logout();
     authed = false;
     isAdmin = false;
+    clock24h.set(null);
     navigate("/login");
   }
 
@@ -247,7 +257,7 @@
 {:else if authed === null}
   <p class="p-6 text-sm text-muted-foreground">Loading…</p>
 {:else if !authed}
-  <Login onLoggedIn={async () => { authed = true; try { isAdmin = (await api.me()).role === "admin"; } catch { isAdmin = false; } loadNavProjects(); navigate("/"); }} />
+  <Login onLoggedIn={async () => { authed = true; try { applyMe(await api.me()); } catch { isAdmin = false; clock24h.set(null); } loadNavProjects(); navigate("/"); }} />
 {:else}
   <CommandPalette bind:open={paletteOpen} {navigate} {logout} projectId={paletteProjectId} onShortcuts={() => (shortcutsOpen = true)} />
   <ShortcutsHelp bind:open={shortcutsOpen} />
@@ -295,6 +305,7 @@
           <a href="/settings" class={navClass(path === "/settings")} on:click|preventDefault={() => navigate("/settings")}><Settings class="h-4 w-4" /> Settings</a>
         {/if}
         <a href="/security" class={navClass(path === "/security")} on:click|preventDefault={() => navigate("/security")}><ShieldCheck class="h-4 w-4" /> Security</a>
+        <a href="/preferences" class={navClass(path === "/preferences")} on:click|preventDefault={() => navigate("/preferences")}><Clock class="h-4 w-4" /> Preferences</a>
       </nav>
       <div class="mt-auto shrink-0 space-y-1 border-t border-zinc-800 pt-4">
         {#if installAvailable}
@@ -348,6 +359,8 @@
           <SettingsPage />
         {:else if path === "/security"}
           <SecurityPage />
+        {:else if path === "/preferences"}
+          <PreferencesPage />
         {:else if path === "/login"}
           <p class="p-6 text-sm text-muted-foreground">Redirecting…</p>
         {:else}

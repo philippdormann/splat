@@ -1208,7 +1208,38 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Always 200; authenticated flag tells the truth."
+            "description": "Always 200; authenticated flag tells the truth. Includes clock24h (null = follow locale)."
+          }
+        }
+      },
+      "patch": {
+        "summary": "Update own preferences",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "clock24h": {
+                    "type": ["boolean", "null"],
+                    "description": "true = 24-hour, false = 12-hour, null = derive from the viewer's locale."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated session status."
+          },
+          "401": {
+            "description": "No valid session."
+          },
+          "400": {
+            "description": "Invalid JSON or clock24h is neither boolean nor null."
           }
         }
       }

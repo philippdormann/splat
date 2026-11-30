@@ -17,6 +17,7 @@
   import { queryParam, replaceQuery } from "$lib/urlquery";
   import { dropFromQueue, readQueue } from "$lib/queue";
   import { clearContextActions, setContextActions } from "$lib/commandactions";
+  import { formatLocal, clock24h } from "$lib/time";
   import { toast } from "svelte-sonner";
 
   export let id: string;
@@ -235,10 +236,9 @@
     unresolved: { title: "Reopen issue?", description: "The issue returns to unresolved and can notify again.", label: "Reopen" },
   };
 
-  function formatMutedUntil(iso: string | null): string {
+  function formatMutedUntil(iso: string | null, pref: boolean | null): string {
     if (!iso) return "muted indefinitely";
-    const d = new Date(iso);
-    return `muted until ${d.toLocaleString()}`;
+    return `muted until ${formatLocal(iso, pref)}`;
   }
 
   onMount(() => {
@@ -377,9 +377,8 @@
           <LevelBadge level={data.issue.level} />
           <StatusBadge status={data.issue.status} />
           {#if data.issue.reopenedCount > 0}<span class="text-xs text-muted-foreground" title="Times a new occurrence flipped this issue back to unresolved">reopened {data.issue.reopenedCount}×</span>{/if}
-          {#if data.issue.status === "muted"}<span class="text-xs text-muted-foreground">{data.issue.mutedUntilCount > 0 ? `${data.issue.mutedUntilCount} appearance${data.issue.mutedUntilCount === 1 ? "" : "s"} left` : formatMutedUntil(data.issue.mutedUntil)}</span>{/if}
-          {#if data.issue.status === "resolved" && data.issue.statusDetails.inRelease}<span class="text-xs text-muted-foreground" title="Reopens only if the bug appears in this release or a later one">pinned to {data.issue.statusDetails.inRelease}</span>{/if}
-          <span class="text-xs text-muted-foreground"><button class="text-primary hover:underline" on:click={() => projectPath && navigate(projectPath)}>{data.project.name}</button> · {data.issue.environment} · {data.issue.eventCount} events</span>
+          {#if data.issue.status === "muted"}<span class="text-xs text-muted-foreground">{data.issue.mutedUntilCount > 0 ? `${data.issue.mutedUntilCount} appearance${data.issue.mutedUntilCount === 1 ? "" : "s"} left` : formatMutedUntil(data.issue.mutedUntil, $clock24h)}</span>{/if}
+          {#if data.issue.status === "resolved" && data.issue.statusDetails.inRelease}<span class="text-xs text-muted-foreground" title="Reopens only if the bug appears in this release or a later one">pinned to {data.issue.statusDetails.inRelease}</span>{/if}          <span class="text-xs text-muted-foreground"><button class="text-primary hover:underline" on:click={() => projectPath && navigate(projectPath)}>{data.project.name}</button> · {data.issue.environment} · {data.issue.eventCount} events</span>
         </div>
         <h2 class="mt-2 text-xl font-semibold tracking-tight">{data.issue.title}</h2>
         <p class="mt-1 font-mono text-xs text-muted-foreground">{data.issue.exceptionType}: {data.issue.exceptionValue}</p>

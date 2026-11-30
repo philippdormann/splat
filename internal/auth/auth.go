@@ -191,6 +191,44 @@ func (s *Store) UsernameOf(userID int64) string {
 	return username
 }
 
+// Clock24h returns the user's explicit clock-format preference. nil means
+// unset: the viewer's language/locale decides 12h vs 24h. Missing users and
+// query errors fail closed to the locale default, like the other accessors.
+func (s *Store) Clock24h(userID int64) *bool {
+	if s.db.IsPostgres() {
+		var v sql.NullBool
+		if err := s.db.QueryRow(`SELECT clock_24h FROM users WHERE id = ?`, userID).Scan(&v); err != nil || !v.Valid {
+			return nil
+		}
+		return &v.Bool
+	}
+	// SQLite stores BOOLEAN as INTEGER.
+	var v sql.NullInt64
+	if err := s.db.QueryRow(`SELECT clock_24h FROM users WHERE id = ?`, userID).Scan(&v); err != nil || !v.Valid {
+		return nil
+	}
+	b := v.Int64 != 0
+	return &b
+}
+
+// SetClock24h pins the user's clock format; nil clears it back to the
+// language default. SQLite needs 0/1 rather than a raw bool for an INTEGER
+// column, while pgx wants a real bool for a BOOLEAN column.
+func (s *Store) SetClock24h(userID int64, value *bool) error {
+	var v any
+	if value != nil {
+		if s.db.IsPostgres() {
+			v = *value
+		} else if *value {
+			v = 1
+		} else {
+			v = 0
+		}
+	}
+	_, err := s.db.Exec(`UPDATE users SET clock_24h = ? WHERE id = ?`, v, userID)
+	return err
+}
+
 func (s *Store) ListUsers() ([]User, error) {
 	rows, err := s.db.Query(`SELECT id, username, role, created_at, email, last_login, (sso_subject IS NOT NULL),
 		EXISTS(SELECT 1 FROM user_totp WHERE user_id = users.id AND enabled) AS totp_enabled

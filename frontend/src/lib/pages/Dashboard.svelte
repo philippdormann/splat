@@ -37,7 +37,10 @@
   import MeterBar from "$lib/components/MeterBar.svelte";
   import RelativeTime from "$lib/components/RelativeTime.svelte";
   import { stashQueue } from "$lib/queue";
+  import { formatChartLabel, formatChartTooltip, clock24h } from "$lib/time";
   import { toast } from "svelte-sonner";
+
+  $: eventsChartProps = { xAxis: { format: (d: string) => formatChartLabel(d, $clock24h) } };
 
   const ranges = [
     { value: "1h", label: "1H" },
@@ -275,10 +278,10 @@
                 x="label"
                 y="value"
                 series={[{ key: "value", label: "Events", color: "#7c3aed" }]}
-                props={{ xAxis: { format: (d: string) => d.slice(5) } }}
+                props={eventsChartProps}
               >
                 {#snippet tooltip()}
-                  <Chart.Tooltip labelKey="label" />
+                  <Chart.Tooltip labelKey="label" formatLabel={formatChartTooltip} />
                 {/snippet}
               </AreaChart>
             </Chart.Container>

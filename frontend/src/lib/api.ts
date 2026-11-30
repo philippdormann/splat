@@ -48,7 +48,12 @@ export class ApiError extends Error {
 }
 
 export const api = {
-  me: () => req<{ authenticated: boolean; username?: string; role?: string; totpEnabled?: boolean; totpRequired?: boolean }>("/api/v1/me"),
+  me: () => req<MeResponse>("/api/v1/me"),
+  saveMe: (input: { clock24h: boolean | null }) =>
+    req<MeResponse>("/api/v1/me", {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
   login: (username: string, password: string) =>
     req<LoginResponse>("/api/v1/login", {
       method: "POST",
@@ -991,6 +996,16 @@ export interface CompactionInfo {
   freeBytes?: number;
   sizeBytes?: number;
   reason?: string;
+}
+
+export interface MeResponse {
+  authenticated: boolean;
+  username?: string;
+  role?: string;
+  totpEnabled?: boolean;
+  totpRequired?: boolean;
+  // null means "follow the viewer's language/locale".
+  clock24h?: boolean | null;
 }
 
 export interface LoginResponse {

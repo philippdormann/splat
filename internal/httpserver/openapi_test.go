@@ -42,6 +42,7 @@ func TestOpenAPICoversRoutes(t *testing.T) {
 		{"put", "/api/v1/settings/sso"},
 		{"get", "/api/v1/audit-log"},
 		{"get", "/api/v1/me"},
+		{"patch", "/api/v1/me"},
 		{"get", "/api/v1/dashboard"},
 		{"get", "/api/v1/saved-views"},
 		{"post", "/api/v1/saved-views"},
