@@ -2,6 +2,7 @@ package ingestion
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -451,5 +452,103 @@ func TestEnvelopeIngestsLogsAndTransactions(t *testing.T) {
 	txns, spans, err := h.Traces.Trace(p.ID, "t9")
 	if err != nil || len(txns) != 1 || len(spans) != 1 {
 		t.Fatalf("trace = %d/%d, %v", len(txns), len(spans), err)
+	}
+}
+
+// TestEnvelopeAssemblesStreamedSpans posts the payload shape @sentry/browser
+// 11.x produces with traceLifecycle:"stream": no transaction item at all,
+// just v2 span containers whose segment root has to become the transaction.
+func TestEnvelopeAssemblesStreamedSpans(t *testing.T) {
+	h, p := newTestHandler(t)
+	srv := httptest.NewServer(mux(h))
+	defer srv.Close()
+
+	const traceID = "1e57b752bc6e4544bbaa246cd1d05dee"
+	const segmentID = "a1b2c3d4e5f60718"
+
+	post := func(items ...string) {
+		t.Helper()
+		header, _ := json.Marshal(map[string]any{"event_id": "0123456789abcdef0123456789abcdef"})
+		parts := []string{string(header)}
+		for _, payload := range items {
+			item, _ := json.Marshal(map[string]any{
+				"type": "span", "item_count": 1, "length": len(payload),
+				"content_type": "application/vnd.sentry.items.span.v2+json",
+			})
+			parts = append(parts, string(item), payload)
+		}
+		body := strings.Join(append(parts, ""), "\n")
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/"+strconv.FormatInt(p.ID, 10)+"/envelope/", strings.NewReader(body))
+		req.Header.Set("X-Sentry-Auth", "Sentry sentry_version=7, sentry_key="+p.PublicKey)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("post span envelope: %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d", resp.StatusCode)
+		}
+	}
+
+	span := func(name, id, parent string, segment bool, start, end float64, extra string) string {
+		attrs := []string{
+			fmt.Sprintf(`"sentry.segment.id": {"value": %q, "type": "string"}`, segmentID),
+			`"sentry.sdk.name": {"value": "sentry.javascript.browser", "type": "string"}`,
+			`"sentry.sdk.version": {"value": "11.4.0", "type": "string"}`,
+		}
+		if segment {
+			attrs = append(attrs,
+				fmt.Sprintf(`"sentry.segment.name": {"value": %q, "type": "string"}`, name),
+				`"sentry.op": {"value": "http.server", "type": "string"}`,
+				`"sentry.release": {"value": "web@2.1.0", "type": "string"}`,
+				`"sentry.environment": {"value": "production", "type": "string"}`,
+				`"sentry.status.message": {"value": "ok", "type": "string"}`,
+			)
+		} else {
+			attrs = append(attrs, extra)
+		}
+		return fmt.Sprintf(`{"version":2,"items":[{
+			"name":%q,"span_id":%q,"trace_id":%q,"parent_span_id":%q,
+			"start_timestamp":%v,"end_timestamp":%v,"is_segment":%v,"status":"ok",
+			"attributes":{%s}}]}`, name, id, traceID, parent, start, end, segment, strings.Join(attrs, ","))
+	}
+
+	// A child finishes and is sent before its segment root.
+	post(span("SELECT users", "b1b2c3d4e5f60719", segmentID, false, 1719398400.01, 1719398400.09,
+		`"sentry.op": {"value": "db.query", "type": "string"}`))
+	if recent, err := h.Traces.Recent(p.ID, 10, time.Time{}); err != nil || len(recent) != 0 {
+		t.Fatalf("transaction before root = %v, %v", recent, err)
+	}
+
+	// Segment root plus another child in the same container.
+	post(span("GET /api/users", segmentID, "", true, 1719398400.0, 1719398400.25, ""),
+		span("GET /app.js", "c1b2c3d4e5f60720", segmentID, false, 1719398400.1, 1719398400.18,
+			`"sentry.op": {"value": "resource", "type": "string"}`))
+
+	recent, err := h.Traces.Recent(p.ID, 10, time.Time{})
+	if err != nil || len(recent) != 1 {
+		t.Fatalf("transactions = %v, %v", recent, err)
+	}
+	if recent[0].Name != "GET /api/users" || recent[0].Status != "ok" || recent[0].Platform != "javascript" || recent[0].SpanCount != 2 {
+		t.Fatalf("assembled transaction = %+v", recent[0])
+	}
+	txns, spans, err := h.Traces.Trace(p.ID, traceID)
+	if err != nil || len(txns) != 1 || len(spans) != 2 {
+		t.Fatalf("trace = %d/%d, %v", len(txns), len(spans), err)
+	}
+
+	// LCP lands after the segment root has already been stored.
+	post(span("LCP", "d1b2c3d4e5f60721", segmentID, false, 1719398400.3, 1719398400.9,
+		`"sentry.op": {"value": "ui.event", "type": "string"}`))
+	recent, err = h.Traces.Recent(p.ID, 10, time.Time{})
+	if err != nil || len(recent) != 1 {
+		t.Fatalf("transactions after late span = %v, %v", recent, err)
+	}
+	if recent[0].SpanCount != 3 || recent[0].DurationMS < 899.9 || recent[0].DurationMS > 900.1 {
+		t.Fatalf("extended transaction = %+v", recent[0])
+	}
+	_, spans, err = h.Traces.Trace(p.ID, traceID)
+	if err != nil || len(spans) != 3 {
+		t.Fatalf("trace after late span = %d spans, %v", len(spans), err)
 	}
 }

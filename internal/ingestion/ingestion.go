@@ -178,6 +178,23 @@ func (h *Handler) Envelope(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			continue
+		case "span":
+			if h.Traces != nil {
+				container, err := sentryprotocol.ParseSpanContainer(item.Payload)
+				if err != nil {
+					h.Logger.Warn("span container parse failed", "project", project.Slug, "error", err)
+				} else {
+					stored, err := h.Traces.IngestSpans(project.ID, project.DefaultEnvironment, container.Items)
+					if err != nil {
+						h.Logger.Error("streamed span insert failed", "error", err, "project", project.Slug)
+					} else {
+						for range stored {
+							h.counted("splat_spans_ingested_total")
+						}
+					}
+				}
+			}
+			continue
 		case "event", "":
 		default:
 			// Accepted but not stored: attachments, profiles, replays,

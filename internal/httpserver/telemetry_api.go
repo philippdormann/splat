@@ -72,7 +72,7 @@ func traceTxnJSON(t traces.Transaction) map[string]any {
 	return map[string]any{
 		"id": t.ID, "eventId": t.EventID, "name": t.Name,
 		"traceId": t.TraceID, "spanId": t.SpanID, "status": t.Status,
-		"release": t.Release, "environment": t.Environment,
+		"platform": t.Platform, "release": t.Release, "environment": t.Environment,
 		"start":      t.Start.UTC().Format(time.RFC3339Nano),
 		"end":        t.End.UTC().Format(time.RFC3339Nano),
 		"durationMs": t.DurationMS, "spanCount": t.SpanCount,

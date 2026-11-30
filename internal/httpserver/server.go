@@ -132,6 +132,7 @@ func (s *Server) routes() {
 		m.CounterVec("splat_events_rejected_total", "Events rejected before storage, by reason.", []string{"reason"})
 		m.Counter("splat_logs_ingested_total", "Log batches stored via ingestion.")
 		m.Counter("splat_transactions_ingested_total", "Transactions stored via ingestion.")
+		m.Counter("splat_spans_ingested_total", "Streamed v2 spans stored via ingestion.")
 		m.CounterVec("splat_envelope_items_skipped_total", "Envelope items accepted but not stored, by item type.", []string{"type"})
 		m.GaugeFunc("splat_db_events_total", "Rows in events.", func() float64 {
 			return countOr(s.DB, `SELECT COUNT(*) FROM events`)

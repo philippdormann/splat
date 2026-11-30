@@ -1112,6 +1112,7 @@ export interface TraceTransaction {
   traceId: string;
   spanId: string;
   status: string;
+  platform: string;
   release: string;
   environment: string;
   start: string;

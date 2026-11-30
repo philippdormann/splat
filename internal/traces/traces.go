@@ -1,11 +1,15 @@
 // Package traces stores the distributed traces SDKs send as envelope
 // items with {"type":"transaction"}: one row per transaction plus its
-// span list. This is trace *visibility* for an error tracker - recent
-// traces per project and a span listing per trace id - not an APM
-// backend: no metrics, no profiling, no sampling decisions.
+// span list. Streamed v2 span items are reassembled into the same shape,
+// so both trace lifecycles land in the same tables. This is trace
+// *visibility* for an error tracker - recent traces per project and a
+// span listing per trace id - not an APM backend: no metrics, no
+// profiling, no sampling decisions.
 package traces
 
 import (
+	"database/sql"
+	"errors"
 	"strings"
 	"time"
 
@@ -13,9 +17,24 @@ import (
 	"github.com/philippdormann/splat/internal/sentryprotocol"
 )
 
-type Store struct{ db *database.DB }
+type Store struct {
+	db       *database.DB
+	segments *SegmentAssembler
+}
 
-func NewStore(db *database.DB) *Store { return &Store{db: db} }
+func NewStore(db *database.DB) *Store {
+	s := &Store{db: db}
+	s.segments = newSegmentAssembler(s)
+	return s
+}
+
+// IngestSpans reassembles streamed v2 span items into transactions. Child
+// spans that arrive before their segment root are held briefly until it
+// arrives; spans that finish after the root are appended to the stored
+// transaction as they come in.
+func (s *Store) IngestSpans(projectID int64, defaultEnv string, spans []sentryprotocol.StreamedSpan) (int, error) {
+	return s.segments.Apply(projectID, defaultEnv, spans)
+}
 
 type Transaction struct {
 	ID          int64
@@ -25,6 +44,7 @@ type Transaction struct {
 	TraceID     string
 	SpanID      string
 	Status      string
+	Platform    string
 	Release     string
 	Environment string
 	Start       time.Time
@@ -94,12 +114,12 @@ func (s *Store) Insert(projectID int64, defaultEnv string, txn *sentryprotocol.T
 	if s.db.IsPostgres() {
 		var id int64
 		err := s.db.QueryRow(`INSERT INTO transactions
-			(event_id, project_id, name, trace_id, span_id, status, release, environment,
+			(event_id, project_id, name, trace_id, span_id, status, platform, release, environment,
 			 start_timestamp, timestamp, duration_ms, span_count)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (event_id) DO NOTHING
 			RETURNING id`,
-			eventID, projectID, name, tc.TraceID, tc.SpanID, tc.Status,
+			eventID, projectID, name, tc.TraceID, tc.SpanID, tc.Status, txn.Platform,
 			txn.Release, env,
 			start.UTC().Format(time.RFC3339Nano), end.UTC().Format(time.RFC3339Nano),
 			durationMS, len(spans)).Scan(&id)
@@ -113,11 +133,11 @@ func (s *Store) Insert(projectID int64, defaultEnv string, txn *sentryprotocol.T
 		return s.insertSpans(id, projectID, tc.TraceID, spans)
 	}
 	res, err := s.db.Exec(`INSERT INTO transactions
-		(event_id, project_id, name, trace_id, span_id, status, release, environment,
+		(event_id, project_id, name, trace_id, span_id, status, platform, release, environment,
 		 start_timestamp, timestamp, duration_ms, span_count)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (event_id) DO NOTHING`,
-		eventID, projectID, name, tc.TraceID, tc.SpanID, tc.Status,
+		eventID, projectID, name, tc.TraceID, tc.SpanID, tc.Status, txn.Platform,
 		txn.Release, env,
 		start.UTC().Format(time.RFC3339Nano), end.UTC().Format(time.RFC3339Nano),
 		durationMS, len(spans))
@@ -238,7 +258,7 @@ func scanTransaction(row rowScanner) (Transaction, error) {
 	var t Transaction
 	var start, end string
 	if err := row.Scan(&t.ID, &t.ProjectID, &t.EventID, &t.Name, &t.TraceID,
-		&t.SpanID, &t.Status, &t.Release, &t.Environment,
+		&t.SpanID, &t.Status, &t.Platform, &t.Release, &t.Environment,
 		&start, &end, &t.DurationMS, &t.SpanCount); err != nil {
 		return Transaction{}, err
 	}
@@ -248,7 +268,43 @@ func scanTransaction(row rowScanner) (Transaction, error) {
 }
 
 const transactionColumns = `id, project_id, event_id, name, trace_id, span_id,
-	status, release, environment, start_timestamp, timestamp, duration_ms, span_count`
+	status, platform, release, environment, start_timestamp, timestamp, duration_ms, span_count`
+
+// Append adds spans that finished after their segment root was stored (a
+// late LCP web vital, for example). The transaction's end and duration grow
+// to cover them so its place in the trace stays consistent with the
+// waterfall. Spans are matched by the deterministic segment event id; a
+// transaction that no longer exists is simply ignored.
+func (s *Store) Append(projectID int64, eventID string, end time.Time, spans []sentryprotocol.Span) error {
+	if len(spans) == 0 {
+		return nil
+	}
+	var txnID int64
+	var traceID, startStr, oldEndStr string
+	err := s.db.QueryRow(`SELECT id, trace_id, start_timestamp, timestamp FROM transactions
+		WHERE project_id = ? AND event_id = ?`, projectID, eventID).
+		Scan(&txnID, &traceID, &startStr, &oldEndStr)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	start, _ := time.Parse(time.RFC3339Nano, startStr)
+	oldEnd, _ := time.Parse(time.RFC3339Nano, oldEndStr)
+	if end.After(oldEnd) {
+		oldEnd = end
+	}
+	durationMS := 0.0
+	if d := oldEnd.Sub(start).Seconds() * 1000; d > 0 {
+		durationMS = d
+	}
+	if _, err := s.db.Exec(`UPDATE transactions SET timestamp = ?, duration_ms = ?, span_count = span_count + ?
+		WHERE id = ?`, oldEnd.UTC().Format(time.RFC3339Nano), durationMS, len(spans), txnID); err != nil {
+		return err
+	}
+	return s.insertSpans(txnID, projectID, traceID, spans)
+}
 
 // Recent lists the newest transactions of a project, reading no further
 // back than since. The time bound keeps list queries fast on large tables;
