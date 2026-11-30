@@ -343,7 +343,7 @@ func (s *Server) routes() {
 		"GET /issues", "GET /issues/{id}",
 		"GET /projects", "GET /projects/new", "GET /projects/{id}",
 		"GET /projects/{id}/releases", "GET /projects/{id}/releases/{release}", "GET /projects/{id}/traces/{traceId}",
-		"GET /settings", "GET /security", "GET /assistants", "GET /invite/{token}",
+		"GET /settings", "GET /security", "GET /preferences", "GET /assistants", "GET /invite/{token}",
 		"GET /projects/{id}/crons",
 	} {
 		s.mux.HandleFunc(route, s.serveSPA)
