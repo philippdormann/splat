@@ -2116,7 +2116,10 @@
         ],
         "responses": {
           "200": {
-            "description": "Deleted."
+            "description": "Deletion started; rows are removed in the background."
+          },
+          "404": {
+            "description": "Not found (project already deleted)."
           }
         }
       }

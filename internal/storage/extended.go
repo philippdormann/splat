@@ -320,7 +320,7 @@ func (s *Store) Projects(ctx context.Context) ([]ProjectStorage, error) {
 		id   int64
 		name string
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name FROM projects ORDER BY name`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name FROM projects WHERE deleting = 0 ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -449,7 +449,7 @@ func (s *Store) previewCount(ctx context.Context, rs RetentionSettings, projectI
 	if projectID != nil {
 		projs = []int64{*projectID}
 	} else {
-		rows, err := s.db.QueryContext(ctx, `SELECT id FROM projects`)
+		rows, err := s.db.QueryContext(ctx, `SELECT id FROM projects WHERE deleting = 0`)
 		if err != nil {
 			return 0
 		}
@@ -487,7 +487,7 @@ func (s *Store) Preview(ctx context.Context, rs RetentionSettings, projectID *in
 	if projectID != nil {
 		projs = []int64{*projectID}
 	} else {
-		rows, err := s.db.QueryContext(ctx, `SELECT id FROM projects`)
+		rows, err := s.db.QueryContext(ctx, `SELECT id FROM projects WHERE deleting = 0`)
 		if err != nil {
 			return out
 		}
@@ -585,7 +585,7 @@ func (s *Store) enforceRetention(ctx context.Context, rs RetentionSettings, proj
 	if projectID != nil {
 		projs = []int64{*projectID}
 	} else {
-		rows, err := s.db.QueryContext(ctx, `SELECT id FROM projects`)
+		rows, err := s.db.QueryContext(ctx, `SELECT id FROM projects WHERE deleting = 0`)
 		if err != nil {
 			return err
 		}

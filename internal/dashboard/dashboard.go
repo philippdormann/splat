@@ -150,7 +150,7 @@ func (s *Store) ByProject(since time.Time, projectIDs ...int64) ([]Point, error)
 	scope, scopeArgs := inClause("e.project_id", projectIDs)
 	rows, err := s.db.Query(`
 		SELECT p.name, COUNT(*) FROM events e JOIN projects p ON p.id = e.project_id
-		WHERE e.timestamp >= ?`+scope+` GROUP BY p.id ORDER BY 2 DESC LIMIT 10`, append([]any{fmtTime(since)}, scopeArgs...)...)
+		WHERE p.deleting = 0 AND e.timestamp >= ?`+scope+` GROUP BY p.id ORDER BY 2 DESC LIMIT 10`, append([]any{fmtTime(since)}, scopeArgs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +232,7 @@ func (s *Store) RecentIssues(limit int, projectIDs ...int64) ([]RecentIssue, err
 	rows, err := s.db.Query(`
 		SELECT i.id, i.title, i.level, i.status, p.name, i.environment, i.event_count, i.last_seen
 		FROM issues i JOIN projects p ON p.id = i.project_id
-		WHERE 1=1`+scope+`
+		WHERE p.deleting = 0`+scope+`
 		ORDER BY i.last_seen DESC LIMIT ?`, append(scopeArgs, limit)...)
 	if err != nil {
 		return nil, err

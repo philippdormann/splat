@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/philippdormann/splat/internal/database"
@@ -140,7 +141,7 @@ func parseCreatedAt(s string) time.Time {
 const selectCols = `id, name, slug, public_key, enabled, default_environment, retention_days, platform, created_at, auto_resolve_after_seconds`
 
 func (s *Store) Get(id int64) (*Project, error) {
-	row := s.db.QueryRow(`SELECT `+selectCols+` FROM projects WHERE id = ?`, id)
+	row := s.db.QueryRow(`SELECT `+selectCols+` FROM projects WHERE id = ? AND deleting = 0`, id)
 	p, err := scanProject(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -149,7 +150,7 @@ func (s *Store) Get(id int64) (*Project, error) {
 }
 
 func (s *Store) GetBySlug(slug string) (*Project, error) {
-	row := s.db.QueryRow(`SELECT `+selectCols+` FROM projects WHERE slug = ?`, slug)
+	row := s.db.QueryRow(`SELECT `+selectCols+` FROM projects WHERE slug = ? AND deleting = 0`, slug)
 	p, err := scanProject(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -158,8 +159,10 @@ func (s *Store) GetBySlug(slug string) (*Project, error) {
 }
 
 // GetByPublicKey resolves the project a Sentry client is authenticating as.
+// Projects pending deletion are hidden here so their DSN stops accepting
+// events the moment the delete request is answered.
 func (s *Store) GetByPublicKey(key string) (*Project, error) {
-	row := s.db.QueryRow(`SELECT `+selectCols+` FROM projects WHERE public_key = ?`, key)
+	row := s.db.QueryRow(`SELECT `+selectCols+` FROM projects WHERE public_key = ? AND deleting = 0`, key)
 	p, err := scanProject(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -168,7 +171,7 @@ func (s *Store) GetByPublicKey(key string) (*Project, error) {
 }
 
 func (s *Store) List() ([]*Project, error) {
-	rows, err := s.db.Query(`SELECT ` + selectCols + ` FROM projects ORDER BY name`)
+	rows, err := s.db.Query(`SELECT ` + selectCols + ` FROM projects WHERE deleting = 0 ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -219,10 +222,29 @@ func (s *Store) UpdateSettings(id int64, name, defaultEnvironment, platform stri
 	return err
 }
 
+// Delete starts an asynchronous removal: the project is tombstoned in one
+// small UPDATE (freeing its unique name, slug and DSN key immediately) and the
+// Cleaner drains its rows in the background. A second call sees no live row
+// and returns ErrNotFound.
 func (s *Store) Delete(id int64) error {
-	_, err := s.db.Exec(`DELETE FROM projects WHERE id = ?`, id)
-	return err
+	res, err := s.db.Exec(`UPDATE projects SET deleting = 1, enabled = 0, name = ?, slug = ?, public_key = ? WHERE id = ? AND deleting = 0`,
+		deletedName(id), deletedSlug(id), deletedKey(id), id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
+
+func deletedName(id int64) string { return "deleted-project-" + strconv.FormatInt(id, 10) }
+func deletedSlug(id int64) string { return "__deleted_project_" + strconv.FormatInt(id, 10) }
+func deletedKey(id int64) string  { return "__deleted_key_" + strconv.FormatInt(id, 10) }
 
 // RotateKey replaces the project's public key, immediately invalidating any
 // client still configured with the old DSN.

@@ -229,6 +229,8 @@ func main() {
 	go sweeper.Run(ctx, cfg.RetentionSweep)
 
 	go autoResolver.Run(ctx, cfg.AutoResolveSweep)
+	projectCleaner := projects.NewCleaner(db, logger)
+	go projectCleaner.Run(ctx)
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Addr,

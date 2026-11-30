@@ -54,7 +54,7 @@ func (s *Sweeper) sweepOnce(ctx context.Context) {
 func (s *Sweeper) SweepNow(ctx context.Context) (deleted int64, byProject map[int64]int64, err error) {
 	byProject = map[int64]int64{}
 	var firstErr error
-	rows, err := s.db.QueryContext(ctx, `SELECT id, retention_days FROM projects WHERE retention_days > 0`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, retention_days FROM projects WHERE retention_days > 0 AND deleting = 0`)
 	if err != nil {
 		s.logger.Error("retention: list projects", "error", err)
 		return 0, byProject, err

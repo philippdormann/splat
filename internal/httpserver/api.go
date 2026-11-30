@@ -1221,6 +1221,10 @@ func (s *Server) apiProjectDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Projects.Delete(id); err != nil {
+		if errors.Is(err, projects.ErrNotFound) {
+			writeAPIError(w, http.StatusNotFound, "not found")
+			return
+		}
 		s.Logger.Error("delete project", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "could not delete project")
 		return
