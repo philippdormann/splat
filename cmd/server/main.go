@@ -11,6 +11,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	// The scratch image has no system zoneinfo. Embedding the database keeps
+	// cron monitors with named timezones working in the published container.
+	_ "time/tzdata"
 
 	"github.com/philippdormann/splat/internal/apikeys"
 	"github.com/philippdormann/splat/internal/audit"
