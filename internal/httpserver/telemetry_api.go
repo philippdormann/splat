@@ -49,11 +49,12 @@ func (s *Server) apiProjectLogs(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	offset, _ := strconv.Atoi(q.Get("offset"))
 	entries, err := s.Logs.List(id, logs.Filter{
-		Level:   strings.ToLower(strings.TrimSpace(q.Get("level"))),
-		Query:   strings.TrimSpace(q.Get("q")),
-		TraceID: strings.TrimSpace(q.Get("trace")),
-		Limit:   limit,
-		Offset:  offset,
+		Level:       strings.ToLower(strings.TrimSpace(q.Get("level"))),
+		Environment: strings.TrimSpace(q.Get("environment")),
+		Query:       strings.TrimSpace(q.Get("q")),
+		TraceID:     strings.TrimSpace(q.Get("trace")),
+		Limit:       limit,
+		Offset:      offset,
 	})
 	if err != nil {
 		s.Logger.Error("project logs", "error", err)

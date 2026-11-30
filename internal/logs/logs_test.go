@@ -63,3 +63,46 @@ func TestInsertAndList(t *testing.T) {
 		t.Fatalf("project isolation broken: %v", mine)
 	}
 }
+
+func TestListFilterByEnvironment(t *testing.T) {
+	db, err := database.Open(filepath.Join(t.TempDir(), "logs-env.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO projects (name, slug, public_key) VALUES ('t', 't', 'k')`); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(db)
+
+	// Attribute hints override the project default; missing hints inherit it.
+	batch, err := sentryprotocol.ParseLogBatch([]byte(`{"items": [
+		{"timestamp": 1719398400, "severity_number": 9, "body": "in prod", "attributes": {"environment": "production"}},
+		{"timestamp": 1719398401, "severity_number": 18, "body": "in staging", "attributes": {"environment": "staging"}},
+		{"timestamp": 1719398402, "severity_number": 9, "body": "also prod"}
+	]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertBatch(1, "production", batch); err != nil {
+		t.Fatal(err)
+	}
+
+	staging, err := s.List(1, Filter{Environment: "staging"})
+	if err != nil || len(staging) != 1 || staging[0].Message != "in staging" {
+		t.Fatalf("environment filter = %v, %v", staging, err)
+	}
+	prod, err := s.List(1, Filter{Environment: "production"})
+	if err != nil || len(prod) != 2 {
+		t.Fatalf("environment filter = %v, %v", prod, err)
+	}
+	// Environment composes with the existing level and text filters.
+	combined, err := s.List(1, Filter{Environment: "staging", Level: "info", Query: "prod"})
+	if err != nil || len(combined) != 0 {
+		t.Fatalf("combined filters = %v, %v", combined, err)
+	}
+	combined, err = s.List(1, Filter{Environment: "staging", Level: "error", Query: "staging"})
+	if err != nil || len(combined) != 1 {
+		t.Fatalf("combined filters = %v, %v", combined, err)
+	}
+}

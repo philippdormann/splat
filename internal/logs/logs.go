@@ -1,7 +1,7 @@
 // Package logs stores the structured log records SDKs send as envelope
 // items with {"type":"log"} (Sentry's logs product: logger.info/warn/...).
-// They are queryable per project by level, text, and trace - and unlike
-// events they never create issues or notify.
+// They are queryable per project by level, environment, text, and trace -
+// and unlike events they never create issues or notify.
 package logs
 
 import (
@@ -98,11 +98,12 @@ func attrHint(raw []byte, keys ...string) string {
 }
 
 type Filter struct {
-	Level   string // "" = any
-	Query   string // substring on message
-	TraceID string
-	Limit   int
-	Offset  int
+	Level       string // "" = any
+	Environment string // "" = any
+	Query       string // substring on message
+	TraceID     string
+	Limit       int
+	Offset      int
 }
 
 func (s *Store) List(projectID int64, f Filter) ([]Entry, error) {
@@ -111,6 +112,10 @@ func (s *Store) List(projectID int64, f Filter) ([]Entry, error) {
 	if f.Level != "" {
 		where += " AND level = ?"
 		args = append(args, f.Level)
+	}
+	if f.Environment != "" {
+		where += " AND environment = ?"
+		args = append(args, f.Environment)
 	}
 	if f.TraceID != "" {
 		where += " AND trace_id = ?"

@@ -16,12 +16,23 @@
 
   const levels = ["", "trace", "debug", "info", "warn", "error", "fatal"];
   let level = loadPersisted<string>("splat.projectLogs.level", "", isString);
+  let environment = loadPersisted<string>("splat.projectLogs.environment", "", isString);
   let query = loadPersisted<string>("splat.projectLogs.query", "", isString);
   $: savePersisted("splat.projectLogs.level", level);
+  $: savePersisted("splat.projectLogs.environment", environment);
   $: savePersisted("splat.projectLogs.query", query);
   let entries: LogEntry[] | null = null;
+  let environments: string[] = [];
   let error = "";
   let busy = false;
+
+  // Remember environments seen in any load so the dropdown keeps its options
+  // while an environment filter is active.
+  function rememberEnvironments(list: LogEntry[]) {
+    const seen = new Set(environments);
+    for (const e of list) if (e.environment) seen.add(e.environment);
+    environments = [...seen].sort();
+  }
 
   async function load() {
     busy = true;
@@ -29,9 +40,11 @@
     try {
       entries = await api.projectLogs(projectId, {
         level: level || undefined,
+        environment: environment || undefined,
         q: query.trim() || undefined,
         limit: 100,
       });
+      rememberEnvironments(entries);
     } catch (e) {
       error = e instanceof Error ? e.message : "Failed to load logs.";
     } finally {
@@ -73,6 +86,11 @@
       <select class="h-9 rounded-md border border-input bg-background px-2 text-sm" bind:value={level} on:change={load} aria-label="Log level filter">
         <option value="">All levels</option>
         {#each levels.filter((l) => l) as l}<option value={l}>{l}</option>{/each}
+      </select>
+      <select class="h-9 rounded-md border border-input bg-background px-2 text-sm" bind:value={environment} on:change={load} aria-label="Environment filter">
+        <option value="">All environments</option>
+        {#if environment && !environments.includes(environment)}<option value={environment}>{environment}</option>{/if}
+        {#each environments as env}<option value={env}>{env}</option>{/each}
       </select>
       <Input bind:value={query} placeholder="Search messages…" class="min-w-0 flex-1" />
       <Button type="submit" size="sm" disabled={busy}>Search</Button>
