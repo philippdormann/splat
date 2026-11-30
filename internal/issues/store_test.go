@@ -538,3 +538,104 @@ func TestNewSinceWindowsByFirstSeen(t *testing.T) {
 		t.Fatalf("other project = %v, %v", got, err)
 	}
 }
+
+func upsertRelease(t *testing.T, store *Store, projectID int64, fingerprint, release string, at time.Time) *UpsertResult {
+	t.Helper()
+	r, err := store.Upsert(context.Background(), projectID, fingerprint, "t", "T", "v", "c", "error", "production", release, at)
+	if err != nil {
+		t.Fatalf("upsert %q at %v: %v", release, at, err)
+	}
+	return r
+}
+
+func TestStaggeredRolloutDoesNotReopenPinnedIssue(t *testing.T) {
+	db, projectID := newTestDB(t)
+	store := NewStore(db)
+	base := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+
+	// Registration order: build-a, then the target's build-b.
+	upsertRelease(t, store, projectID, "fp-old", "build-a", base)
+	target := upsertRelease(t, store, projectID, "fp-target", "build-b", base.Add(time.Hour))
+	if err := store.ResolveInNextRelease(target.Issue.ID); err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+
+	r := upsertRelease(t, store, projectID, "fp-target", "build-a", base.Add(2*time.Hour))
+	if r.Reopened || r.Issue.Status != StatusResolved {
+		t.Fatalf("older release must not reopen a fixed issue, got %+v", r)
+	}
+
+	r = upsertRelease(t, store, projectID, "fp-target", "build-c", base.Add(3*time.Hour))
+	if !r.Reopened || r.Issue.Status != StatusUnresolved {
+		t.Fatalf("newer release must reopen, got %+v", r)
+	}
+}
+
+func TestPinnedIssueDoesNotReopenWithoutRelease(t *testing.T) {
+	db, projectID := newTestDB(t)
+	store := NewStore(db)
+	base := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+
+	target := upsertRelease(t, store, projectID, "fp-no-release", "app@2.0.0", base)
+	if err := store.ResolveInNextRelease(target.Issue.ID); err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	r := upsertRelease(t, store, projectID, "fp-no-release", "", base.Add(time.Hour))
+	if r.Reopened || r.Issue.Status != StatusResolved {
+		t.Fatalf("event without a release must not reopen, got %+v", r)
+	}
+}
+
+func TestSemverOrderingSkipsOlderReleases(t *testing.T) {
+	db, projectID := newTestDB(t)
+	store := NewStore(db)
+	base := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+
+	// Recent releases use package@version, so versions decide order even
+	// though 1.0.1 was registered after 2.0.0.
+	upsertRelease(t, store, projectID, "fp-v1", "app@1.0.0", base)
+	upsertRelease(t, store, projectID, "fp-v2", "app@2.0.0", base.Add(time.Hour))
+	upsertRelease(t, store, projectID, "fp-v3", "app@1.0.1", base.Add(2*time.Hour))
+	target := upsertRelease(t, store, projectID, "fp-semver", "app@1.0.0", base)
+	if err := store.ResolveInRelease(target.Issue.ID, "app@2.0.0"); err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+
+	r := upsertRelease(t, store, projectID, "fp-semver", "app@1.0.1", base.Add(3*time.Hour))
+	if r.Reopened || r.Issue.Status != StatusResolved {
+		t.Fatalf("older semver release must not reopen, got %+v", r)
+	}
+	r = upsertRelease(t, store, projectID, "fp-semver", "app@2.0.1", base.Add(4*time.Hour))
+	if !r.Reopened || r.Issue.Status != StatusUnresolved {
+		t.Fatalf("later semver release must reopen, got %+v", r)
+	}
+}
+
+func TestResolveInReleaseAndBulkResolveInRelease(t *testing.T) {
+	db, projectID := newTestDB(t)
+	store := NewStore(db)
+	base := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+
+	first := upsertRelease(t, store, projectID, "fp-pin-1", "app@1.0.0", base)
+	second := upsertRelease(t, store, projectID, "fp-pin-2", "", base)
+	if err := store.ResolveInRelease(first.Issue.ID, "app@3.0.0"); err != nil {
+		t.Fatalf("resolve in release: %v", err)
+	}
+	if got, _ := store.Get(first.Issue.ID); got.ResolvedInRelease != "app@3.0.0" {
+		t.Fatalf("explicit pin = %q", got.ResolvedInRelease)
+	}
+	if err := store.BulkResolveInRelease([]int64{first.Issue.ID, second.Issue.ID}, ""); err != nil {
+		t.Fatalf("bulk resolve: %v", err)
+	}
+	gotPin, _ := store.Get(first.Issue.ID)
+	gotCurrent, _ := store.Get(second.Issue.ID)
+	if gotPin.ResolvedInRelease != "app@1.0.0" || gotCurrent.ResolvedInRelease != "" {
+		t.Fatalf("bulk resolve in next release should pin to each issue's release: %q, %q", gotPin.ResolvedInRelease, gotCurrent.ResolvedInRelease)
+	}
+	if err := store.BulkResolveInRelease([]int64{second.Issue.ID}, "app@4.0.0"); err != nil {
+		t.Fatalf("bulk resolve in release: %v", err)
+	}
+	if got, _ := store.Get(second.Issue.ID); got.ResolvedInRelease != "app@4.0.0" {
+		t.Fatalf("bulk explicit pin = %q", got.ResolvedInRelease)
+	}
+}

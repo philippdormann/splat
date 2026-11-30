@@ -130,15 +130,15 @@ export const api = {
     req<{ ok: boolean }>(`/api/v1/issues/${id}/notes/${noteId}`, {
       method: "DELETE",
     }),
-  setIssueStatus: (id: number | string, status: string, mutedUntil?: string, resolveInRelease?: boolean, mutedCount?: number) =>
+  setIssueStatus: (id: number | string, status: string, opts?: StatusOptions) =>
     req<{ ok: boolean }>(`/api/v1/issues/${id}/status`, {
       method: "POST",
-      body: JSON.stringify({ status, mutedUntil, resolveInRelease, mutedCount }),
+      body: JSON.stringify({ status, ...opts }),
     }),
-  bulkIssueStatus: (ids: number[], status: string, opts?: { mutedUntil?: string; mutedCount?: number }) =>
+  bulkIssueStatus: (ids: number[], status: string, opts?: StatusOptions) =>
     req<{ ok: boolean }>("/api/v1/issues/bulk", {
       method: "POST",
-      body: JSON.stringify({ ids, status, mutedUntil: opts?.mutedUntil, mutedCount: opts?.mutedCount }),
+      body: JSON.stringify({ ids, status, ...opts }),
     }),
   mergeIssues: (winnerId: number, loserIds: number[]) =>
     req<{ ok: boolean; id: number; eventCount: number }>("/api/v1/issues/merge", {
@@ -540,6 +540,19 @@ export interface IssueNote {
   createdAt: string;
 }
 
+// Sentry-compatible resolution details: inNextRelease pins a resolve to the
+// issue's current release, inRelease pins it to a named release.
+export interface StatusDetails {
+  inNextRelease: boolean;
+  inRelease: string;
+}
+
+export interface StatusOptions {
+  mutedUntil?: string;
+  mutedCount?: number;
+  statusDetails?: Partial<StatusDetails>;
+}
+
 export interface IssueDetail {
   issue: {
     id: number;
@@ -551,7 +564,7 @@ export interface IssueDetail {
     status: string;
     mutedUntil: string | null;
     mutedUntilCount: number;
-    resolvedInRelease: string;
+    statusDetails: StatusDetails;
     reopenedCount: number;
     eventCount: number;
     userCount: number;

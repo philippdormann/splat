@@ -54,6 +54,15 @@ type Issue struct {
 	ReopenedCount int64
 }
 
+// StatusDetails carries the Sentry-style resolution details used by the
+// issue status and bulk endpoints. InNextRelease pins the resolve to the
+// issue's current release; InRelease pins it to the named release. Both
+// keys stay camelCase in JSON so Sentry clients can use them unchanged.
+type StatusDetails struct {
+	InNextRelease bool   `json:"inNextRelease"`
+	InRelease     string `json:"inRelease"`
+}
+
 var ErrNotFound = errors.New("issue not found")
 
 type Store struct{ db *database.DB }
@@ -82,6 +91,7 @@ type UpsertResult struct {
 // On Postgres it uses a regular transaction with SELECT ... FOR UPDATE,
 // letting Postgres row locking serialize the same race.
 func (s *Store) Upsert(ctx context.Context, projectID int64, fingerprint string, title, excType, excValue, culprit, level, environment, release string, seenAt time.Time) (*UpsertResult, error) {
+	s.registerRelease(ctx, projectID, release, seenAt)
 	if s.db.IsPostgres() {
 		return s.upsertPostgres(ctx, projectID, fingerprint, title, excType, excValue, culprit, level, environment, release, seenAt)
 	}
@@ -120,18 +130,19 @@ func muteExpired(mutedUntil string, now time.Time) bool {
 }
 
 // nextStatus resolves the status transition for a new occurrence of an
-// existing issue, shared by both upsert paths. release is the incoming
-// event's release.
-func nextStatus(status, mutedUntil string, mutedCount int64, resolvedInRelease, release string, seenAt time.Time) (newStatus string, mutedOut string, mutedCountOut int64, resolvedOut string, reopened bool) {
+// existing issue, shared by both upsert paths. laterRelease says whether the
+// incoming event's release was registered after the release the issue was
+// resolved in (and is false for an event with no release).
+func nextStatus(status, mutedUntil string, mutedCount int64, resolvedInRelease string, seenAt time.Time, laterRelease bool) (newStatus string, mutedOut string, mutedCountOut int64, resolvedOut string, reopened bool) {
 	newStatus, mutedOut, mutedCountOut, resolvedOut = status, mutedUntil, mutedCount, resolvedInRelease
 	switch Status(status) {
 	case StatusResolved:
-		// Pinned resolve: same-release events keep it resolved; a
-		// different non-empty release means the bug survived the release
-		// and reopens the issue. Plain resolves (empty pin) reopen on
-		// anything, as before. String comparison is deliberate: releases
-		// are opaque operator strings, not necessarily semver.
-		if resolvedInRelease == "" || (release != "" && release != resolvedInRelease) {
+		// Pinned resolve: only a later release reopens the issue. Events
+		// from the same or an older release belong to a staggered rollout
+		// and must not undo the fix. An event without a release never
+		// reopens a pinned issue. Plain resolves (empty pin) keep the old
+		// behavior and reopen on any occurrence.
+		if resolvedInRelease == "" || laterRelease {
 			newStatus = string(StatusUnresolved)
 			resolvedOut = ""
 			reopened = true
@@ -154,6 +165,34 @@ func nextStatus(status, mutedUntil string, mutedCount int64, resolvedInRelease, 
 		}
 	}
 	return newStatus, mutedOut, mutedCountOut, resolvedOut, reopened
+}
+
+// registerRelease records when a release was first seen so later resolves
+// can tell a staggered old build from a genuinely newer one. A failed
+// registration must never fail ingestion.
+func (s *Store) registerRelease(ctx context.Context, projectID int64, release string, seenAt time.Time) {
+	if release == "" {
+		return
+	}
+	_, _ = s.db.ExecContext(ctx, `
+		INSERT INTO releases (project_id, release, first_seen) VALUES (?, ?, ?)
+		ON CONFLICT(project_id, release) DO UPDATE SET first_seen = excluded.first_seen
+		WHERE excluded.first_seen < releases.first_seen`,
+		projectID, release, seenAt.UTC().Format(time.RFC3339Nano))
+}
+
+// laterRelease reports whether an occurrence in release should reopen an
+// issue pinned to pinned. An event without a release never reopens a pinned
+// issue, and an ordering failure keeps it resolved.
+func (s *Store) laterRelease(projectID int64, pinned, release string, seenAt time.Time) bool {
+	if pinned == "" || release == "" || release == pinned {
+		return false
+	}
+	order, err := s.loadReleaseOrder(projectID)
+	if err != nil {
+		return false
+	}
+	return order.after(pinned, release, seenAt)
 }
 
 // upsertPostgres is the Postgres variant of Upsert: one transaction, row
@@ -195,7 +234,7 @@ func (s *Store) upsertPostgres(ctx context.Context, projectID int64, fingerprint
 		tx.Rollback()
 		return nil, fmt.Errorf("lookup issue: %w", err)
 	}
-	newStatus, mutedOut, mutedCountOut, resolvedOut, reopened := nextStatus(status, mutedUntil, mutedCount, resolvedInRelease, release, seenAt)
+	newStatus, mutedOut, mutedCountOut, resolvedOut, reopened := nextStatus(status, mutedUntil, mutedCount, resolvedInRelease, seenAt, s.laterRelease(projectID, resolvedInRelease, release, seenAt))
 	reopenedN := 0
 	if reopened {
 		reopenedN = 1
@@ -263,7 +302,7 @@ func (s *Store) upsertTx(ctx context.Context, conn *database.Conn, projectID int
 		return nil, fmt.Errorf("lookup issue: %w", err)
 	}
 
-	newStatus, mutedOut, mutedCountOut, resolvedOut, reopened := nextStatus(status, mutedUntil, mutedCount, resolvedInRelease, release, seenAt)
+	newStatus, mutedOut, mutedCountOut, resolvedOut, reopened := nextStatus(status, mutedUntil, mutedCount, resolvedInRelease, seenAt, s.laterRelease(projectID, resolvedInRelease, release, seenAt))
 
 	reopenedN := 0
 	if reopened {
@@ -505,19 +544,24 @@ func (s *Store) SetStatus(id int64, status Status) error {
 	return err
 }
 
-// ResolveInNextRelease resolves the issue pinned to its current release:
-// later events from the same release keep it resolved, while an event
-// with a different release reopens it (the fix didn't hold). Issues with
-// no release recorded behave like a plain resolve.
-func (s *Store) ResolveInNextRelease(id int64) error {
+// ResolveInRelease resolves an issue pinned to release. An empty release
+// pins it to the issue's current release (resolve in next release). Only a
+// later release reopens it; issues with no release recorded behave like a
+// plain resolve.
+func (s *Store) ResolveInRelease(id int64, release string) error {
 	issue, err := s.Get(id)
 	if err != nil {
 		return err
 	}
+	if release == "" {
+		release = issue.Release
+	}
 	_, err = s.db.Exec(`UPDATE issues SET status = 'resolved', muted_until = '', muted_until_count = 0, resolved_in_release = ? WHERE id = ?`,
-		issue.Release, id)
+		release, id)
 	return err
 }
+
+func (s *Store) ResolveInNextRelease(id int64) error { return s.ResolveInRelease(id, "") }
 
 // SetMuted mutes an issue: either until a timestamp (zero = forever),
 // for the next count appearances (count > 0, timestamp ignored), or
@@ -549,6 +593,35 @@ func (s *Store) BulkSetMuted(ids []int64, until time.Time, count int64) error {
 		count = 0
 	}
 	return s.bulkSet(ids, StatusMuted, mutedUntil, count)
+}
+
+// BulkResolveInRelease resolves issues pinned to release; an empty release
+// pins each issue to its own current release.
+func (s *Store) BulkResolveInRelease(ids []int64, release string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	stmt, err := tx.Prepare(`UPDATE issues SET status = 'resolved', muted_until = '', muted_until_count = 0, resolved_in_release = ? WHERE id = ?`)
+	if err != nil {
+		tx.Rollback()
+		return err
+	}
+	defer stmt.Close()
+	for _, id := range ids {
+		pin := release
+		if pin == "" {
+			if err := tx.QueryRow(`SELECT release FROM issues WHERE id = ?`, id).Scan(&pin); err != nil {
+				tx.Rollback()
+				return err
+			}
+		}
+		if _, err := stmt.Exec(pin, id); err != nil {
+			tx.Rollback()
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) bulkSet(ids []int64, status Status, mutedUntil string, mutedCount int64) error {

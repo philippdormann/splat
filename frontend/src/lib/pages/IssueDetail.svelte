@@ -202,17 +202,17 @@
             actionBusy = false;
             return;
           }
-          await api.setIssueStatus(id, "muted", undefined, false, n);
+          await api.setIssueStatus(id, "muted", { mutedCount: n });
         } else {
           let mutedUntil: string | undefined;
           if (muteFor !== "forever") {
             const hours = { "24h": 24, "7d": 24 * 7, "30d": 24 * 30 }[muteFor] ?? 0;
             if (hours > 0) mutedUntil = new Date(Date.now() + hours * 3600 * 1000).toISOString();
           }
-          await api.setIssueStatus(id, "muted", mutedUntil);
+          await api.setIssueStatus(id, "muted", { mutedUntil });
         }
       } else if (pendingAction === "resolved-next") {
-        await api.setIssueStatus(id, "resolved", undefined, true);
+        await api.setIssueStatus(id, "resolved", { statusDetails: { inNextRelease: true } });
       } else {
         await api.setIssueStatus(id, pendingAction);
       }
@@ -229,7 +229,7 @@
 
   const actionCopy: Record<string, { title: string; description: string; label: string }> = {
     resolved: { title: "Resolve issue?", description: "New occurrences will reopen it.", label: "Resolve" },
-    "resolved-next": { title: "Resolve in next release?", description: "Stays resolved for the current release and reopens automatically if the bug appears in a different release.", label: "Resolve in next release" },
+    "resolved-next": { title: "Resolve in next release?", description: "Stays resolved for the current and older releases and reopens automatically if the bug appears in a later release.", label: "Resolve in next release" },
     ignored: { title: "Ignore issue?", description: "The issue stays ignored permanently — new occurrences will not reopen it and it will not notify.", label: "Ignore" },
     muted: { title: "Mute issue?", description: "Muted issues keep counting events but never reopen and never notify. A timed mute lifts automatically.", label: "Mute" },
     unresolved: { title: "Reopen issue?", description: "The issue returns to unresolved and can notify again.", label: "Reopen" },
@@ -378,7 +378,7 @@
           <StatusBadge status={data.issue.status} />
           {#if data.issue.reopenedCount > 0}<span class="text-xs text-muted-foreground" title="Times a new occurrence flipped this issue back to unresolved">reopened {data.issue.reopenedCount}×</span>{/if}
           {#if data.issue.status === "muted"}<span class="text-xs text-muted-foreground">{data.issue.mutedUntilCount > 0 ? `${data.issue.mutedUntilCount} appearance${data.issue.mutedUntilCount === 1 ? "" : "s"} left` : formatMutedUntil(data.issue.mutedUntil)}</span>{/if}
-          {#if data.issue.status === "resolved" && data.issue.resolvedInRelease}<span class="text-xs text-muted-foreground" title="Reopens automatically if the bug appears in a different release">pinned to {data.issue.resolvedInRelease}</span>{/if}
+          {#if data.issue.status === "resolved" && data.issue.statusDetails.inRelease}<span class="text-xs text-muted-foreground" title="Reopens only if the bug appears in this release or a later one">pinned to {data.issue.statusDetails.inRelease}</span>{/if}
           <span class="text-xs text-muted-foreground"><button class="text-primary hover:underline" on:click={() => projectPath && navigate(projectPath)}>{data.project.name}</button> · {data.issue.environment} · {data.issue.eventCount} events</span>
         </div>
         <h2 class="mt-2 text-xl font-semibold tracking-tight">{data.issue.title}</h2>
@@ -389,7 +389,7 @@
         {#if data.issue.status !== "resolved"}
         <Button size="sm" variant="outline" class="border-green-600/50 text-green-700 hover:bg-green-50 dark:border-green-500/40 dark:text-green-400 dark:hover:bg-green-950" on:click={() => (pendingAction = "resolved")}><Check class="h-3.5 w-3.5" /> Resolve</Button>
         {#if nextQueueId !== null}<Button size="sm" variant="outline" class="border-green-600/50 text-green-700 hover:bg-green-50 dark:border-green-500/40 dark:text-green-400 dark:hover:bg-green-950" disabled={actionBusy} title="Resolve and advance to the next issue in the list" on:click={resolveAndNext}><Check class="h-3.5 w-3.5" /> Resolve & next</Button>{/if}
-        <Button size="sm" variant="outline" class="border-green-600/50 text-green-700 hover:bg-green-50 dark:border-green-500/40 dark:text-green-400 dark:hover:bg-green-950" title="Resolve, but reopen automatically if the bug appears in a different release" on:click={() => (pendingAction = "resolved-next")}><CalendarClock class="h-3.5 w-3.5" /> Resolve in next release</Button>
+        <Button size="sm" variant="outline" class="border-green-600/50 text-green-700 hover:bg-green-50 dark:border-green-500/40 dark:text-green-400 dark:hover:bg-green-950" title="Resolve, but reopen automatically if the bug appears in a later release" on:click={() => (pendingAction = "resolved-next")}><CalendarClock class="h-3.5 w-3.5" /> Resolve in next release</Button>
         <Button size="sm" variant="outline" class="text-muted-foreground" on:click={() => (pendingAction = "ignored")}><EyeOff class="h-3.5 w-3.5" /> Ignore</Button>
         {#if data.issue.status === "muted"}
           <Button size="sm" variant="outline" class="border-amber-600/50 text-amber-700 hover:bg-amber-50 dark:border-amber-500/40 dark:text-amber-400 dark:hover:bg-amber-950" on:click={() => (pendingAction = "unresolved")}><Bell class="h-3.5 w-3.5" /> Unmute</Button>

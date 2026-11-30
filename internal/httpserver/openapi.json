@@ -358,9 +358,19 @@
                 "format": "date-time",
                 "description": "Mute expiry, or null when not muted / muted forever."
               },
-              "resolvedInRelease": {
-                "type": "string",
-                "description": "Release pin for resolve-in-next-release, or empty."
+              "statusDetails": {
+                "type": "object",
+                "description": "Sentry-style resolution details.",
+                "properties": {
+                  "inNextRelease": {
+                    "type": "boolean",
+                    "description": "True when resolved with inNextRelease."
+                  },
+                  "inRelease": {
+                    "type": "string",
+                    "description": "Release the resolution is pinned to, or empty."
+                  }
+                }
               },
               "eventCount": {
                 "type": "integer"
@@ -1478,6 +1488,18 @@
                       "ignored",
                       "muted"
                     ]
+                  },
+                  "statusDetails": {
+                    "type": "object",
+                    "description": "With status resolved: Sentry-style release pin applied to every selected issue.",
+                    "properties": {
+                      "inNextRelease": {
+                        "type": "boolean"
+                      },
+                      "inRelease": {
+                        "type": "string"
+                      }
+                    }
                   }
                 }
               }
@@ -1600,9 +1622,17 @@
                     "type": "string",
                     "description": "RFC3339 expiry for status muted; empty mutes forever."
                   },
-                  "resolveInRelease": {
-                    "type": "boolean",
-                    "description": "With status resolved: pin to the issue's current release and reopen only on a different release."
+                  "statusDetails": {
+                    "type": "object",
+                    "description": "With status resolved: Sentry-style release pin. inNextRelease pins to the issue's current release; inRelease pins to the named release. Only a later release reopens the issue.",
+                    "properties": {
+                      "inNextRelease": {
+                        "type": "boolean"
+                      },
+                      "inRelease": {
+                        "type": "string"
+                      }
+                    }
                   }
                 }
               }

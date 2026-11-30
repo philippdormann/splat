@@ -580,10 +580,10 @@ func (s *Server) apiIssueSetStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Status           string `json:"status"`
-		MutedUntil       string `json:"mutedUntil"`
-		MutedCount       int64  `json:"mutedCount"`
-		ResolveInRelease bool   `json:"resolveInRelease"`
+		Status        string               `json:"status"`
+		MutedUntil    string               `json:"mutedUntil"`
+		MutedCount    int64                `json:"mutedCount"`
+		StatusDetails issues.StatusDetails `json:"statusDetails"`
 	}
 	if !decodeJSON(r, &input) {
 		// Also accept form posts for curl convenience.
@@ -600,9 +600,9 @@ func (s *Server) apiIssueSetStatus(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusNotFound, "not found")
 		return
 	}
-	if status == issues.StatusResolved && input.ResolveInRelease {
-		if err := s.Issues.ResolveInNextRelease(id); err != nil {
-			s.Logger.Error("resolve issue in next release", "error", err)
+	if status == issues.StatusResolved && (input.StatusDetails.InNextRelease || input.StatusDetails.InRelease != "") {
+		if err := s.Issues.ResolveInRelease(id, input.StatusDetails.InRelease); err != nil {
+			s.Logger.Error("resolve issue in release", "error", err)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
@@ -724,10 +724,11 @@ func (s *Server) apiIssuesBulk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		IDs        []int64 `json:"ids"`
-		Status     string  `json:"status"`
-		MutedUntil string  `json:"mutedUntil"`
-		MutedCount int64   `json:"mutedCount"`
+		IDs           []int64              `json:"ids"`
+		Status        string               `json:"status"`
+		MutedUntil    string               `json:"mutedUntil"`
+		MutedCount    int64                `json:"mutedCount"`
+		StatusDetails issues.StatusDetails `json:"statusDetails"`
 	}
 	if !decodeJSON(r, &input) {
 		writeAPIError(w, http.StatusBadRequest, "invalid JSON")
@@ -765,7 +766,13 @@ func (s *Server) apiIssuesBulk(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if status == issues.StatusMuted && (input.MutedCount > 0 || !mutedUntil.IsZero()) {
+	if status == issues.StatusResolved && (input.StatusDetails.InNextRelease || input.StatusDetails.InRelease != "") {
+		if err := s.Issues.BulkResolveInRelease(input.IDs, input.StatusDetails.InRelease); err != nil {
+			s.Logger.Error("bulk resolve in release", "error", err)
+			writeAPIError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+	} else if status == issues.StatusMuted && (input.MutedCount > 0 || !mutedUntil.IsZero()) {
 		err := s.Issues.BulkSetMuted(input.IDs, mutedUntil, input.MutedCount)
 		if err != nil {
 			s.Logger.Error("bulk set muted", "error", err)
@@ -832,10 +839,12 @@ func issueJSON(iss *issues.Issue) map[string]any {
 		"eventCount": iss.EventCount, "userCount": iss.UserCount,
 		"firstSeen": iss.FirstSeen, "lastSeen": iss.LastSeen,
 		"environment": iss.Environment, "release": iss.Release,
-		"reopenedCount":     iss.ReopenedCount,
-		"mutedUntil":        mutedUntil,
-		"mutedUntilCount":   iss.MutedCount,
-		"resolvedInRelease": iss.ResolvedInRelease,
+		"reopenedCount":   iss.ReopenedCount,
+		"mutedUntil":      mutedUntil,
+		"mutedUntilCount": iss.MutedCount,
+		"statusDetails": issues.StatusDetails{
+			InRelease: iss.ResolvedInRelease,
+		},
 	}
 }
 
