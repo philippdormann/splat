@@ -3098,6 +3098,64 @@
         }
       }
     },
+    "/api/v1/projects/{id}/crons": {
+      "get": {
+        "summary": "List cron monitors with next-run preview (project access required)",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }
+        ],
+        "responses": { "200": { "description": "Monitors with per-environment state." } }
+      },
+      "post": {
+        "summary": "Create a cron monitor",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object" } } } },
+        "responses": { "201": { "description": "Created monitor." }, "400": { "description": "Invalid schedule." } }
+      }
+    },
+    "/api/v1/projects/{id}/crons/{monitorId}": {
+      "patch": {
+        "summary": "Update a cron monitor",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } },
+          { "name": "monitorId", "in": "path", "required": true, "schema": { "type": "integer" } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object" } } } },
+        "responses": { "200": { "description": "Updated monitor." }, "404": { "description": "Not found." } }
+      },
+      "delete": {
+        "summary": "Delete a cron monitor",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } },
+          { "name": "monitorId", "in": "path", "required": true, "schema": { "type": "integer" } }
+        ],
+        "responses": { "200": { "description": "Removed." }, "404": { "description": "Not found." } }
+      }
+    },
+    "/api/v1/projects/{id}/crons/{monitorId}/mute": {
+      "post": {
+        "summary": "Mute a monitor for N minutes (0 unmutes)",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } },
+          { "name": "monitorId", "in": "path", "required": true, "schema": { "type": "integer" } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object" } } } },
+        "responses": { "200": { "description": "Mute updated." } }
+      }
+    },
+    "/api/v1/projects/{id}/crons/{monitorId}/checkins": {
+      "get": {
+        "summary": "Recent check-ins for a monitor (90-day retention)",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } },
+          { "name": "monitorId", "in": "path", "required": true, "schema": { "type": "integer" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer" } }
+        ],
+        "responses": { "200": { "description": "Newest-first check-ins." } }
+      }
+    },
     "/api/v1/projects/{id}/logs": {
       "get": {
         "summary": "Recent log records (project access required)",

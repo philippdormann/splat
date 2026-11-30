@@ -353,6 +353,8 @@
             <ProjectDetail id={path.slice("/projects/".length, -"/logs".length)} {navigate} initialTab="logs" />
           {:else if path.endsWith("/traces")}
             <ProjectDetail id={path.slice("/projects/".length, -"/traces".length)} {navigate} initialTab="traces" />
+          {:else if path.endsWith("/crons")}
+            <ProjectDetail id={path.slice("/projects/".length, -"/crons".length)} {navigate} initialTab="crons" />
           {:else if path.includes("/traces/")}
             {@const parts = path.slice("/projects/".length).split("/traces/")}
             <TraceDetail id={parts[0]} traceId={decodeURIComponent(parts[1] ?? "")} {navigate} />

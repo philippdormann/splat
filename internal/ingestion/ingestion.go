@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/philippdormann/splat/internal/apikeys"
+	"github.com/philippdormann/splat/internal/crons"
 	"github.com/philippdormann/splat/internal/events"
 	"github.com/philippdormann/splat/internal/issues"
 	"github.com/philippdormann/splat/internal/logs"
@@ -42,6 +43,7 @@ type Handler struct {
 	Sessions      *sessions.Store // optional: nil disables session tracking
 	Logs          *logs.Store     // optional: nil drops log items
 	Traces        *traces.Store   // optional: nil drops transaction items
+	Crons         *crons.Store    // optional: nil drops check-in items
 	Quotas        *quotas.Store   // optional: nil disables spike protection
 	Metrics       *metrics.Registry
 	Logger        *slog.Logger
@@ -200,10 +202,26 @@ func (h *Handler) Envelope(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			continue
+		case "check_in":
+			if h.Crons == nil {
+				h.skipped("check_in")
+				continue
+			}
+			in, err := sentryprotocol.ParseCheckIn(item.Payload)
+			if err != nil {
+				h.Logger.Warn("check-in parse failed", "project", project.Slug, "error", err)
+				continue
+			}
+			if err := h.Crons.Ingest(r.Context(), project, in); err != nil {
+				h.Logger.Error("check-in ingest failed", "project", project.Slug, "monitor", in.MonitorSlug, "error", err)
+			} else {
+				h.counted("splat_cron_checkins_ingested_total")
+			}
+			continue
 		case "event", "":
 		default:
 			// Accepted but not stored: attachments, profiles, replays,
-			// client reports, check-ins, feedback, metrics, minidumps.
+			// client reports, feedback, metrics, minidumps.
 			// Counted so operators can see what their SDKs are sending.
 			h.skipped(item.Header.Type)
 			continue

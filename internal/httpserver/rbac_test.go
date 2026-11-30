@@ -16,6 +16,7 @@ import (
 	"github.com/philippdormann/splat/internal/apikeys"
 	"github.com/philippdormann/splat/internal/audit"
 	"github.com/philippdormann/splat/internal/auth"
+	"github.com/philippdormann/splat/internal/crons"
 	"github.com/philippdormann/splat/internal/dashboard"
 	"github.com/philippdormann/splat/internal/database"
 	"github.com/philippdormann/splat/internal/events"
@@ -45,10 +46,11 @@ func fullTestServer(t *testing.T) (*Server, *auth.Store, *teams.Store, *projects
 	teamsStore := teams.NewStore(db)
 	projectsStore := projects.NewStore(db)
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	issueStore := issues.NewStore(db)
 	s, err := New(&Server{
 		Auth:          authStore,
 		Projects:      projectsStore,
-		Issues:        issues.NewStore(db),
+		Issues:        issueStore,
 		Events:        events.NewStore(db),
 		Notifications: notifications.NewStore(db, logger, "test-session-secret-32-bytes-minimum!!"),
 		Dashboard:     dashboard.NewStore(db),
@@ -67,6 +69,9 @@ func fullTestServer(t *testing.T) (*Server, *auth.Store, *teams.Store, *projects
 		Logger:        logger,
 		PublicURL:     "http://localhost:8080",
 		Version:       "test",
+		Crons: crons.NewStore(db, crons.Alerts{
+			Issues: issueStore, Projects: projectsStore, Logger: logger, PublicURL: "http://localhost:8080",
+		}),
 	})
 	if err != nil {
 		t.Fatalf("new server: %v", err)

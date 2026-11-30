@@ -17,7 +17,8 @@
   import ProjectOverview from "$lib/pages/ProjectOverview.svelte";
   import ProjectLogs from "$lib/pages/ProjectLogs.svelte";
   import ProjectTraces from "$lib/pages/ProjectTraces.svelte";
-  import { Copy, RefreshCw, Trash2, Upload, Check, Rocket, FlaskConical, LayoutDashboard, Terminal, SlidersHorizontal, Users, ScrollText, Activity, GitBranch, TriangleAlert, Bell } from "lucide-svelte";
+  import ProjectCrons from "$lib/pages/ProjectCrons.svelte";
+  import { Copy, RefreshCw, Trash2, Upload, Check, Rocket, FlaskConical, LayoutDashboard, Terminal, SlidersHorizontal, Users, ScrollText, Activity, GitBranch, TriangleAlert, Bell, Timer } from "lucide-svelte";
 
   export let id: string;
   export let navigate: (path: string) => void;
@@ -63,6 +64,7 @@
     { id: "sourcemaps", label: "Source maps", icon: Upload },
     { id: "logs", label: "Logs", icon: ScrollText },
     { id: "traces", label: "Traces", icon: Activity },
+    { id: "crons", label: "Crons", icon: Timer },
     { id: "repository", label: "Repository", icon: GitBranch },
     { id: "access", label: "Access", icon: Users, adminOnly: true },
   ];
@@ -687,6 +689,8 @@
     <ProjectLogs projectId={id} {navigate} />
         {:else if ptab === "traces"}
     <ProjectTraces projectId={id} {navigate} />
+        {:else if ptab === "crons"}
+    <ProjectCrons projectId={id} {navigate} />
         {:else if ptab === "repository"}
     <CardUI.Root class="gap-0">
       <CardUI.Header>

@@ -271,6 +271,28 @@ export const api = {
   projectTrace: (id: number | string, traceId: string) =>
     req<TraceDetail>(`/api/v1/projects/${id}/traces/${encodeURIComponent(traceId)}`),
 
+  projectCrons: (id: number | string) =>
+    req<CronMonitor[]>(`/api/v1/projects/${id}/crons`),
+  createCron: (id: number | string, input: CronInput) =>
+    req<CronMonitor>(`/api/v1/projects/${id}/crons`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  updateCron: (id: number | string, monitorId: number, input: CronInput) =>
+    req<CronMonitor>(`/api/v1/projects/${id}/crons/${monitorId}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
+  deleteCron: (id: number | string, monitorId: number) =>
+    req<{ ok: boolean }>(`/api/v1/projects/${id}/crons/${monitorId}`, { method: "DELETE" }),
+  muteCron: (id: number | string, monitorId: number, minutes: number) =>
+    req<{ ok: boolean }>(`/api/v1/projects/${id}/crons/${monitorId}/mute`, {
+      method: "POST",
+      body: JSON.stringify({ minutes }),
+    }),
+  cronCheckins: (id: number | string, monitorId: number, limit?: number) =>
+    req<CronCheckIn[]>(`/api/v1/projects/${id}/crons/${monitorId}/checkins${limit ? `?limit=${limit}` : ""}`),
+
   projectLatency: (id: number | string, period: string) =>
     req<LatencySummary>(`/api/v1/projects/${id}/latency?period=${encodeURIComponent(period)}`),
 
@@ -1250,4 +1272,55 @@ export interface IssueLink {
   url: string;
   title: string;
   createdAt: string;
+}
+
+export interface CronInput {
+  slug: string;
+  name: string;
+  scheduleType: string;
+  scheduleValue: string;
+  timezone: string;
+  checkinMargin: number;
+  maxRuntime: number;
+  failureTolerance: number;
+  recoveryTolerance: number;
+}
+
+export interface CronEnvironment {
+  environment: string;
+  status: string;
+  expectedAt: string;
+  nextRunAt: string;
+  lastCheckinAt: string;
+  failures: number;
+  issueId: number;
+}
+
+export interface CronMonitor {
+  id: number;
+  projectId: number;
+  slug: string;
+  name: string;
+  scheduleType: string;
+  scheduleValue: string;
+  timezone: string;
+  checkinMargin: number;
+  maxRuntime: number;
+  failureTolerance: number;
+  recoveryTolerance: number;
+  mutedUntil: string;
+  createdAt: string;
+  updatedAt: string;
+  nextRunAt: string;
+  environments: CronEnvironment[];
+}
+
+export interface CronCheckIn {
+  id: number;
+  environment: string;
+  checkInId: string;
+  status: string;
+  durationSec: number;
+  receivedAt: string;
+  release: string;
 }

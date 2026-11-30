@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/philippdormann/splat/internal/crons"
 	"github.com/philippdormann/splat/internal/database"
 	"github.com/philippdormann/splat/internal/events"
 	"github.com/philippdormann/splat/internal/issues"
@@ -38,10 +39,12 @@ func newTestHandler(t testing.TB) (*Handler, *projects.Project) {
 	}
 
 	logger := slog.New(slog.NewTextHandler(discard{}, nil))
+	iss := issues.NewStore(db)
 	h := &Handler{
 		Projects:      projStore,
-		Issues:        issues.NewStore(db),
+		Issues:        iss,
 		Events:        events.NewStore(db),
+		Crons:         crons.NewStore(db, crons.Alerts{Issues: iss, Projects: projStore, Logger: logger}),
 		Notifications: notifications.NewStore(db, logger, "test-session-secret-32-bytes-minimum!!"),
 		Sessions:      sessions.NewStore(db),
 		Logs:          logs.NewStore(db),
@@ -453,6 +456,58 @@ func TestEnvelopeIngestsLogsAndTransactions(t *testing.T) {
 	txns, spans, err := h.Traces.Trace(p.ID, "t9")
 	if err != nil || len(txns) != 1 || len(spans) != 1 {
 		t.Fatalf("trace = %d/%d, %v", len(txns), len(spans), err)
+	}
+}
+
+func checkInEnvelope(eventID string, item map[string]any) []byte {
+	header, _ := json.Marshal(map[string]any{"event_id": eventID})
+	itemHeader, _ := json.Marshal(map[string]any{"type": "check_in"})
+	payload, _ := json.Marshal(item)
+	return []byte(strings.Join([]string{string(header), string(itemHeader), string(payload), ""}, "\n"))
+}
+
+func TestEnvelopeStoresCheckIns(t *testing.T) {
+	h, p := newTestHandler(t)
+	srv := httptest.NewServer(mux(h))
+	defer srv.Close()
+
+	config := map[string]any{
+		"schedule": map[string]any{"type": "crontab", "value": "0 2 * * *"},
+		"timezone": "Europe/Berlin",
+	}
+	items := []map[string]any{
+		{"monitor_slug": "nightly", "status": "ok", "environment": "production", "monitor_config": config},
+		{"monitor_slug": "nightly", "status": "error", "environment": "production"},
+	}
+	for i, item := range items {
+		eventID := fmt.Sprintf("%032d", i+1)
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/"+strconv.FormatInt(p.ID, 10)+"/envelope/",
+			strings.NewReader(string(checkInEnvelope(eventID, item))))
+		req.Header.Set("X-Sentry-Auth", "Sentry sentry_version=7, sentry_key="+p.PublicKey)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("post check-in: %v", err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d", resp.StatusCode)
+		}
+	}
+
+	views, err := h.Crons.List(p.ID)
+	if err != nil || len(views) != 1 {
+		t.Fatalf("monitors = %d, %v", len(views), err)
+	}
+	if views[0].Slug != "nightly" || views[0].ScheduleValue != "0 2 * * *" {
+		t.Fatalf("monitor = %+v", views[0].Monitor)
+	}
+	checkins, err := h.Crons.Checkins(p.ID, views[0].ID, 10)
+	if err != nil || len(checkins) != 2 {
+		t.Fatalf("check-ins = %d, %v", len(checkins), err)
+	}
+	found, _, err := h.Issues.List(issues.ListFilter{ProjectID: p.ID, Query: "Cron monitor"})
+	if err != nil || len(found) != 1 {
+		t.Fatalf("cron issues = %d, %v", len(found), err)
 	}
 }
 

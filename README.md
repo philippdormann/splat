@@ -254,12 +254,18 @@ installs (Python, Node, Java), not just hand-crafted payloads - see
 - Captured local variables of any shape - some SDKs repr() a local down to
   a plain string, others (e.g. Flask with a dict-valued local) send actual
   nested JSON; both are handled.
+- Monitor check-ins (`check_in` items): crontab and interval schedules with
+  per-monitor timezones, grace periods and max runtime, per-environment
+  state, failure/recovery tolerances, and maintenance mutes. Missed, failed
+  and overlong jobs open ordinary issues (and alerts); a successful
+  check-in resolves them. Configure monitors under Project → Crons; raw
+  check-ins are kept for 90 days.
 
 **Explicitly not implemented** (accepted and silently dropped where the
 protocol allows it, so a real SDK never errors, but nothing is stored or
 shown for these):
-- Profiling, session replay, client reports, metrics, monitor check-ins,
-  feedback, minidumps. Transaction items *are* stored for the local
+- Profiling, session replay, client reports, metrics, feedback, minidumps.
+  Transaction items *are* stored for the local
   per-trace view and log items *are* stored per project (see Logs and
   traces above) - the project overview aggregates stored transactions
   into latency percentiles (p50/p75/p95/p99, overall + per transaction

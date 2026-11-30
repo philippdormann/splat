@@ -17,6 +17,7 @@ import (
 	"github.com/philippdormann/splat/internal/auth"
 	"github.com/philippdormann/splat/internal/autoresolve"
 	"github.com/philippdormann/splat/internal/config"
+	"github.com/philippdormann/splat/internal/crons"
 	"github.com/philippdormann/splat/internal/dashboard"
 	"github.com/philippdormann/splat/internal/database"
 	"github.com/philippdormann/splat/internal/events"
@@ -183,10 +184,17 @@ func main() {
 		logger.Info("sealed plaintext repo tokens", "rows", n)
 	}
 
+	projectStore := projects.NewStore(db)
+	issueStore := issues.NewStore(db)
+	cronStore := crons.NewStore(db, crons.Alerts{
+		Issues: issueStore, Notifications: notif, Projects: projectStore,
+		Logger: logger, PublicURL: cfg.PublicURL,
+	})
+
 	srv, err := httpserver.New(&httpserver.Server{
 		Auth:          authStore,
-		Projects:      projects.NewStore(db),
-		Issues:        issues.NewStore(db),
+		Projects:      projectStore,
+		Issues:        issueStore,
 		Events:        events.NewStore(db),
 		Notifications: notif,
 		Dashboard:     dashboard.NewStore(db),
@@ -205,6 +213,7 @@ func main() {
 		SavedViews:    savedviews.NewStore(db),
 		Logs:          logs.NewStore(db),
 		Traces:        traces.NewStore(db),
+		Crons:         cronStore,
 		RepoLinks:     repoLinks,
 		Metrics:       reg,
 		MCP:           mcp.NewStore(db),
@@ -233,6 +242,7 @@ func main() {
 	go autoResolver.Run(ctx, cfg.AutoResolveSweep)
 	projectCleaner := projects.NewCleaner(db, logger)
 	go projectCleaner.Run(ctx)
+	go cronStore.Run(ctx, 30*time.Second)
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Addr,

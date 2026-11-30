@@ -15,6 +15,7 @@ import (
 	"github.com/philippdormann/splat/internal/apikeys"
 	"github.com/philippdormann/splat/internal/audit"
 	"github.com/philippdormann/splat/internal/auth"
+	"github.com/philippdormann/splat/internal/crons"
 	"github.com/philippdormann/splat/internal/dashboard"
 	"github.com/philippdormann/splat/internal/database"
 	"github.com/philippdormann/splat/internal/events"
@@ -62,6 +63,7 @@ type Server struct {
 	SavedViews    *savedviews.Store
 	Logs          *logs.Store
 	Traces        *traces.Store
+	Crons         *crons.Store
 	RepoLinks     *repolink.Store
 	Metrics       *metrics.Registry // nil disables /metrics
 	MCP           *mcp.Store        // nil disables assistant connections
@@ -101,6 +103,7 @@ func (s *Server) routes() {
 		Notifications: s.Notifications,
 		Logs:          s.Logs,
 		Traces:        s.Traces,
+		Crons:         s.Crons,
 		Quotas:        s.Quotas,
 		Metrics:       s.Metrics,
 		Logger:        s.Logger,
@@ -135,6 +138,7 @@ func (s *Server) routes() {
 		m.Counter("splat_logs_ingested_total", "Log batches stored via ingestion.")
 		m.Counter("splat_transactions_ingested_total", "Transactions stored via ingestion.")
 		m.Counter("splat_spans_ingested_total", "Streamed v2 spans stored via ingestion.")
+		m.Counter("splat_cron_checkins_ingested_total", "Monitor check-ins stored via ingestion.")
 		m.CounterVec("splat_envelope_items_skipped_total", "Envelope items accepted but not stored, by item type.", []string{"type"})
 		m.GaugeFunc("splat_db_events_total", "Rows in events.", func() float64 {
 			return countOr(s.DB, `SELECT COUNT(*) FROM events`)
@@ -223,6 +227,12 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/spans", s.requireScope(s.apiProjectSpans))
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/latency", s.requireScope(s.apiProjectLatency))
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/sessions/summary", s.requireScope(s.apiProjectSessionSummary))
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/crons", s.requireScope(s.apiProjectCronsList))
+	s.mux.HandleFunc("POST /api/v1/projects/{id}/crons", s.requireScope(s.apiProjectCronsCreate))
+	s.mux.HandleFunc("PATCH /api/v1/projects/{id}/crons/{monitorId}", s.requireScope(s.apiProjectCronsUpdate))
+	s.mux.HandleFunc("DELETE /api/v1/projects/{id}/crons/{monitorId}", s.requireScope(s.apiProjectCronsDelete))
+	s.mux.HandleFunc("POST /api/v1/projects/{id}/crons/{monitorId}/mute", s.requireScope(s.apiProjectCronsMute))
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/crons/{monitorId}/checkins", s.requireScope(s.apiProjectCronsCheckins))
 	s.mux.HandleFunc("POST /api/v1/projects/{id}/test-event", s.requireScope(s.apiProjectTestEvent))
 
 	s.mux.HandleFunc("GET /api/v1/settings", s.requireInstance(s.apiSettings))
@@ -334,6 +344,7 @@ func (s *Server) routes() {
 		"GET /projects", "GET /projects/new", "GET /projects/{id}",
 		"GET /projects/{id}/releases", "GET /projects/{id}/releases/{release}", "GET /projects/{id}/traces/{traceId}",
 		"GET /settings", "GET /security", "GET /assistants", "GET /invite/{token}",
+		"GET /projects/{id}/crons",
 	} {
 		s.mux.HandleFunc(route, s.serveSPA)
 	}
