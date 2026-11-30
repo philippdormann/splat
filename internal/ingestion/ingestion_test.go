@@ -441,7 +441,7 @@ func TestEnvelopeIngestsLogsAndTransactions(t *testing.T) {
 		t.Fatalf("entries = %+v", entries)
 	}
 
-	recent, err := h.Traces.Recent(p.ID, 10)
+	recent, err := h.Traces.Recent(p.ID, 10, time.Time{})
 	if err != nil || len(recent) != 1 {
 		t.Fatalf("transactions = %v, %v", recent, err)
 	}

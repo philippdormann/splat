@@ -4,23 +4,45 @@
   import * as Card from "$lib/components/ui/card/index.js";
   import * as Alert from "$lib/components/ui/alert/index.js";
   import * as Empty from "$lib/components/ui/empty/index.js";
+  import * as Tabs from "$lib/components/ui/tabs/index.js";
   import { Root as Skeleton } from "$lib/components/ui/skeleton/index.js";
   import DateTime from "$lib/components/DateTime.svelte";
   import { TriangleAlert, Activity } from "lucide-svelte";
+  import { loadPersisted, savePersisted } from "$lib/persisted";
+  import { queryParam, replaceQuery } from "$lib/urlquery";
+  import { normalizePerformancePeriod } from "$lib/period";
 
   export let projectId: string;
   export let navigate: (path: string) => void;
 
+  const periods = [
+    { value: "7d", label: "7D" },
+    { value: "30d", label: "30D" },
+    { value: "90d", label: "Last 90 days" },
+  ];
+
+  // Links and persisted views with period=all open on the 90-day window.
+  let period = normalizePerformancePeriod(
+    queryParam(window.location.search, "period") ??
+      loadPersisted<string>("splat.projectTraces.period", "90d"),
+  );
+  $: savePersisted("splat.projectTraces.period", period);
+  $: replaceQuery({ period });
+
   let txns: TraceTransaction[] | null = null;
   let error = "";
 
-  onMount(async () => {
+  async function load() {
+    error = "";
     try {
-      txns = await api.projectTraces(projectId, 50);
+      txns = await api.projectTraces(projectId, 50, period);
     } catch (e) {
       error = e instanceof Error ? e.message : "Failed to load traces.";
     }
-  });
+  }
+
+  onMount(load);
+  $: if (period) load();
 
   function fmtDuration(ms: number): string {
     if (ms < 1) return `${ms.toFixed(2)} ms`;
@@ -31,8 +53,19 @@
 
 <Card.Root class="gap-0">
   <Card.Header>
-    <Card.Title>Traces</Card.Title>
-    <Card.Description>Recent distributed traces (transaction items). Open one for its span waterfall.</Card.Description>
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <Card.Title>Traces</Card.Title>
+        <Card.Description>Recent distributed traces (transaction items). Open one for its span waterfall.</Card.Description>
+      </div>
+      <Tabs.Root bind:value={period}>
+        <Tabs.List aria-label="Period">
+          {#each periods as p}
+            <Tabs.Trigger value={p.value}>{p.label}</Tabs.Trigger>
+          {/each}
+        </Tabs.List>
+      </Tabs.Root>
+    </div>
   </Card.Header>
   <Card.Content>
     {#if error}

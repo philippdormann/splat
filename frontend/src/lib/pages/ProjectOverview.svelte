@@ -3,7 +3,8 @@
   import { AreaChart } from "layerchart";
   import { Activity, HeartPulse, Timer, Trophy, Zap, CircleDot, Gauge, TriangleAlert } from "lucide-svelte";
   import { api, type ProjectOverview, type SessionSummary, type LatencySummary } from "$lib/api";
-  import { loadPersisted, savePersisted, isStringIn } from "$lib/persisted";
+  import { loadPersisted, savePersisted } from "$lib/persisted";
+  import { normalizePerformancePeriod } from "$lib/period";
   import * as Card from "$lib/components/ui/card/index.js";
   import * as Tabs from "$lib/components/ui/tabs/index.js";
   import * as Alert from "$lib/components/ui/alert/index.js";
@@ -21,6 +22,7 @@
     { value: "24h", label: "24H" },
     { value: "7d", label: "7D" },
     { value: "30d", label: "30D" },
+    { value: "90d", label: "Last 90 days" },
   ];
 
   const levelStyle: Record<string, { color: string; order: number }> = {
@@ -31,7 +33,10 @@
     debug: { color: "#9ca3af", order: 4 },
   };
 
-  let period = loadPersisted<string>("splat.projectOverview.period", "24h", isStringIn(periods.map((p) => p.value)));
+  const savedPeriod = loadPersisted<string>("splat.projectOverview.period", "24h");
+  let period = savedPeriod === "24h" || savedPeriod === "7d" || savedPeriod === "30d"
+    ? savedPeriod
+    : normalizePerformancePeriod(savedPeriod);
   $: savePersisted("splat.projectOverview.period", period);
   let data: ProjectOverview | null = null;
   let sessions: SessionSummary | null = null;

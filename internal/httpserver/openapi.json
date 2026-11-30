@@ -1972,7 +1972,8 @@
               "enum": [
                 "24h",
                 "7d",
-                "30d"
+                "30d",
+                "90d"
               ],
               "default": "24h"
             }
@@ -2042,7 +2043,8 @@
               "enum": [
                 "24h",
                 "7d",
-                "30d"
+                "30d",
+                "90d"
               ],
               "default": "24h"
             }
@@ -2871,11 +2873,102 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "description": "Trailing read window. Reads at most 90 days; unknown and legacy \"all\" values fall back to 90 days.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "7d",
+                "30d",
+                "90d"
+              ],
+              "default": "90d"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Newest-first transactions."
+            "description": "Newest-first transactions within the period."
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/transactions/{txnId}": {
+      "get": {
+        "summary": "One transaction by id (project access required)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "txnId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The transaction, regardless of age."
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/spans": {
+      "get": {
+        "summary": "Spans in the performance window (project access required)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "description": "Trailing read window. Reads at most 90 days; unknown and legacy \"all\" values fall back to 90 days. Ignored when trace_id is given.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "7d",
+                "30d",
+                "90d"
+              ],
+              "default": "90d"
+            }
+          },
+          {
+            "name": "trace_id",
+            "in": "query",
+            "description": "Read the whole trace, regardless of age. Overrides period.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Spans in start order."
           }
         }
       }
@@ -2928,7 +3021,8 @@
               "enum": [
                 "24h",
                 "7d",
-                "30d"
+                "30d",
+                "90d"
               ],
               "default": "24h"
             }

@@ -47,7 +47,7 @@ func TestInsertRecentAndTrace(t *testing.T) {
 		t.Fatalf("duplicate insert: %v", err)
 	}
 
-	recent, err := s.Recent(1, 10)
+	recent, err := s.Recent(1, 10, time.Time{})
 	if err != nil || len(recent) != 1 {
 		t.Fatalf("recent = %v, %v", recent, err)
 	}
@@ -248,6 +248,93 @@ func TestLatencyPercentiles(t *testing.T) {
 	other, err := s.Latency(2, since.Add(-time.Minute))
 	if err != nil || other.Count != 0 {
 		t.Fatalf("other project = %+v, %v", other, err)
+	}
+}
+
+func TestListWindowAndDetailLookups(t *testing.T) {
+	db, err := database.Open(filepath.Join(t.TempDir(), "window.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO projects (name, slug, public_key) VALUES ('t', 't', 'k')`); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(db)
+
+	now := time.Now()
+	old := now.Add(-120 * 24 * time.Hour)
+	recent := now.Add(-time.Hour)
+	for _, tc := range []struct {
+		id     string
+		trace  string
+		when   time.Time
+		spanID string
+	}{
+		{"old", "old-trace", old, "old-span"},
+		{"recent", "recent-trace", recent, "recent-span"},
+	} {
+		ts := tc.when.UTC().Format(time.RFC3339Nano)
+		res, err := db.Exec(`INSERT INTO transactions
+			(event_id, project_id, name, trace_id, span_id, start_timestamp, timestamp)
+			VALUES (?, 1, ?, ?, ?, ?, ?)`,
+			tc.id, "txn-"+tc.id, tc.trace, "root-"+tc.id, ts, ts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		txnID, err := res.LastInsertId()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO spans
+			(transaction_id, project_id, trace_id, span_id, op, start_timestamp, timestamp)
+			VALUES (?, 1, ?, ?, 'db', ?, ?)`,
+			txnID, tc.trace, tc.spanID, ts, ts); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	window := now.Add(-90 * 24 * time.Hour)
+	txns, err := s.Recent(1, 10, window)
+	if err != nil || len(txns) != 1 || txns[0].EventID != "recent" {
+		t.Fatalf("recent = %+v, %v", txns, err)
+	}
+	if txns, err := s.Recent(1, 10, time.Time{}); err != nil || len(txns) != 2 {
+		t.Fatalf("unbounded recent = %d, %v", len(txns), err)
+	}
+
+	// A by-id lookup and a trace_id-filtered span list keep working for
+	// rows outside the list window.
+	oldTxn, err := s.ByID(1, 1)
+	if err != nil || oldTxn.EventID != "old" {
+		t.Fatalf("byID = %+v, %v", oldTxn, err)
+	}
+	if _, err := s.ByID(2, 1); err == nil {
+		t.Fatal("cross-project byID returned a transaction")
+	}
+	spans, err := s.Spans(1, "old-trace", window, 10)
+	if err != nil || len(spans) != 1 || spans[0].SpanID != "old-span" {
+		t.Fatalf("trace spans = %+v, %v", spans, err)
+	}
+	if spans, err := s.Spans(1, "old-trace", now, 10); err != nil || len(spans) != 1 {
+		t.Fatalf("trace_id must override the window: %d, %v", len(spans), err)
+	}
+	// A whole-trace read must also ignore the list cap.
+	for i := 0; i < 2; i++ {
+		if _, err := db.Exec(`INSERT INTO spans
+			(transaction_id, project_id, trace_id, span_id, op, start_timestamp, timestamp)
+			VALUES (1, 1, 'old-trace', ?, 'db', ?, ?)`,
+			fmt.Sprintf("extra-span-%d", i), old.UTC().Format(time.RFC3339Nano),
+			old.UTC().Format(time.RFC3339Nano)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if spans, err := s.Spans(1, "old-trace", window, 1); err != nil || len(spans) != 3 {
+		t.Fatalf("trace_id must ignore the list cap: %d, %v", len(spans), err)
+	}
+	spans, err = s.Spans(1, "", window, 10)
+	if err != nil || len(spans) != 1 || spans[0].SpanID != "recent-span" {
+		t.Fatalf("windowed spans = %+v, %v", spans, err)
 	}
 }
 

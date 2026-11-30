@@ -1230,6 +1230,9 @@ func overviewPeriod(r *http.Request) (string, time.Time) {
 		since = time.Now().Add(-7 * 24 * time.Hour)
 	case "30d":
 		since = time.Now().Add(-30 * 24 * time.Hour)
+	case "90d", "all":
+		since = time.Now().Add(-90 * 24 * time.Hour)
+		period = "90d"
 	default:
 		period = "24h"
 	}

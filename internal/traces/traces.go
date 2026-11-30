@@ -228,31 +228,102 @@ func (s *Store) descriptionID(tx *database.Tx, projectID int64, text string) (in
 	return id, created == 1, nil
 }
 
-// Recent lists the newest transactions of a project.
-func (s *Store) Recent(projectID int64, limit int) ([]Transaction, error) {
+// rowScanner is implemented by both *sql.Rows and *sql.Row, so list and
+// single-row reads share one mapping instead of repeating the column order.
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanTransaction(row rowScanner) (Transaction, error) {
+	var t Transaction
+	var start, end string
+	if err := row.Scan(&t.ID, &t.ProjectID, &t.EventID, &t.Name, &t.TraceID,
+		&t.SpanID, &t.Status, &t.Release, &t.Environment,
+		&start, &end, &t.DurationMS, &t.SpanCount); err != nil {
+		return Transaction{}, err
+	}
+	t.Start, _ = time.Parse(time.RFC3339Nano, start)
+	t.End, _ = time.Parse(time.RFC3339Nano, end)
+	return t, nil
+}
+
+const transactionColumns = `id, project_id, event_id, name, trace_id, span_id,
+	status, release, environment, start_timestamp, timestamp, duration_ms, span_count`
+
+// Recent lists the newest transactions of a project, reading no further
+// back than since. The time bound keeps list queries fast on large tables;
+// detail lookups (ByID, Trace) deliberately have no such bound.
+func (s *Store) Recent(projectID int64, limit int, since time.Time) ([]Transaction, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	rows, err := s.db.Query(`SELECT id, project_id, event_id, name, trace_id, span_id,
-		status, release, environment, start_timestamp, timestamp, duration_ms, span_count
-		FROM transactions WHERE project_id = ? ORDER BY timestamp DESC, id DESC LIMIT ?`,
-		projectID, limit)
+	rows, err := s.db.Query(`SELECT `+transactionColumns+`
+		FROM transactions WHERE project_id = ? AND timestamp >= ?
+		ORDER BY timestamp DESC, id DESC LIMIT ?`,
+		projectID, since.UTC().Format(time.RFC3339Nano), limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []Transaction{}
 	for rows.Next() {
-		var t Transaction
-		var start, end string
-		if err := rows.Scan(&t.ID, &t.ProjectID, &t.EventID, &t.Name, &t.TraceID,
-			&t.SpanID, &t.Status, &t.Release, &t.Environment,
-			&start, &end, &t.DurationMS, &t.SpanCount); err != nil {
+		t, err := scanTransaction(rows)
+		if err != nil {
 			return nil, err
 		}
-		t.Start, _ = time.Parse(time.RFC3339Nano, start)
-		t.End, _ = time.Parse(time.RFC3339Nano, end)
 		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// ByID fetches one transaction regardless of age. A direct link to a
+// transaction must keep working after it falls outside list windows.
+func (s *Store) ByID(projectID, id int64) (Transaction, error) {
+	return scanTransaction(s.db.QueryRow(`SELECT `+transactionColumns+`
+		FROM transactions WHERE project_id = ? AND id = ?`, projectID, id))
+}
+
+// Spans lists spans of a project, bounded to the same trailing window as
+// Recent. A trace_id filter overrides the window: a trace is read whole,
+// even when it is older than the list period.
+func (s *Store) Spans(projectID int64, traceID string, since time.Time, limit int) ([]Span, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	query := `SELECT id, transaction_id, trace_id, span_id, parent_span_id,
+		op, description, status, start_timestamp, timestamp, duration_ms
+		FROM spans WHERE project_id = ?`
+	args := []any{projectID}
+	if traceID != "" {
+		// Whole trace: no time bound and no list cap.
+		query += ` AND trace_id = ?`
+		args = append(args, traceID)
+	} else {
+		query += ` AND timestamp >= ?`
+		args = append(args, since.UTC().Format(time.RFC3339Nano))
+	}
+	query += ` ORDER BY start_timestamp, id`
+	if traceID == "" {
+		query += ` LIMIT ?`
+		args = append(args, limit)
+	}
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Span{}
+	for rows.Next() {
+		var sp Span
+		var start, end string
+		if err := rows.Scan(&sp.ID, &sp.TransactionID, &sp.TraceID, &sp.SpanID,
+			&sp.ParentSpanID, &sp.Op, &sp.Description, &sp.Status,
+			&start, &end, &sp.DurationMS); err != nil {
+			return nil, err
+		}
+		sp.Start, _ = time.Parse(time.RFC3339Nano, start)
+		sp.End, _ = time.Parse(time.RFC3339Nano, end)
+		out = append(out, sp)
 	}
 	return out, rows.Err()
 }
@@ -260,8 +331,7 @@ func (s *Store) Recent(projectID int64, limit int) ([]Transaction, error) {
 // Trace returns every stored transaction and span for one trace id within
 // a project (a trace can span several transactions across services).
 func (s *Store) Trace(projectID int64, traceID string) ([]Transaction, []Span, error) {
-	txRows, err := s.db.Query(`SELECT id, project_id, event_id, name, trace_id, span_id,
-		status, release, environment, start_timestamp, timestamp, duration_ms, span_count
+	txRows, err := s.db.Query(`SELECT `+transactionColumns+`
 		FROM transactions WHERE project_id = ? AND trace_id = ? ORDER BY timestamp`,
 		projectID, traceID)
 	if err != nil {
@@ -269,16 +339,11 @@ func (s *Store) Trace(projectID int64, traceID string) ([]Transaction, []Span, e
 	}
 	txns := []Transaction{}
 	for txRows.Next() {
-		var t Transaction
-		var start, end string
-		if err := txRows.Scan(&t.ID, &t.ProjectID, &t.EventID, &t.Name, &t.TraceID,
-			&t.SpanID, &t.Status, &t.Release, &t.Environment,
-			&start, &end, &t.DurationMS, &t.SpanCount); err != nil {
+		t, err := scanTransaction(txRows)
+		if err != nil {
 			txRows.Close()
 			return nil, nil, err
 		}
-		t.Start, _ = time.Parse(time.RFC3339Nano, start)
-		t.End, _ = time.Parse(time.RFC3339Nano, end)
 		txns = append(txns, t)
 	}
 	txRows.Close()

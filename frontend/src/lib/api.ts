@@ -224,8 +224,13 @@ export const api = {
     return req<LogEntry[]>(`/api/v1/projects/${id}/logs${suffix}`);
   },
 
-  projectTraces: (id: number | string, limit?: number) =>
-    req<TraceTransaction[]>(`/api/v1/projects/${id}/traces${limit ? `?limit=${limit}` : ""}`),
+  projectTraces: (id: number | string, limit?: number, period?: string) => {
+    const qs = new URLSearchParams();
+    if (limit) qs.set("limit", String(limit));
+    if (period) qs.set("period", period);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return req<TraceTransaction[]>(`/api/v1/projects/${id}/traces${suffix}`);
+  },
 
   projectTrace: (id: number | string, traceId: string) =>
     req<TraceDetail>(`/api/v1/projects/${id}/traces/${encodeURIComponent(traceId)}`),

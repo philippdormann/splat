@@ -90,6 +90,24 @@ func traceSpanJSON(sp traces.Span) map[string]any {
 	}
 }
 
+// performancePeriod bounds performance list reads. 90d is the default and
+// the ceiling: "all" and unrecognised values collapse to it, so an old
+// link/saved view can never trigger an unbounded scan. Detail lookups (a
+// transaction by id, a whole trace by trace id) intentionally ignore it.
+func performancePeriod(r *http.Request) (string, time.Time) {
+	period := r.URL.Query().Get("period")
+	days := 90
+	switch period {
+	case "7d":
+		days = 7
+	case "30d":
+		days = 30
+	default:
+		period = "90d"
+	}
+	return period, time.Now().Add(-time.Duration(days) * 24 * time.Hour)
+}
+
 func (s *Server) apiProjectTraces(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
@@ -108,8 +126,9 @@ func (s *Server) apiProjectTraces(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusServiceUnavailable, "traces not configured")
 		return
 	}
+	_, since := performancePeriod(r)
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	txns, err := s.Traces.Recent(id, limit)
+	txns, err := s.Traces.Recent(id, limit, since)
 	if err != nil {
 		s.Logger.Error("project traces", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal error")
@@ -120,6 +139,74 @@ func (s *Server) apiProjectTraces(w http.ResponseWriter, r *http.Request) {
 		out = append(out, traceTxnJSON(t))
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// apiProjectSpans lists spans in the trailing performance window. A
+// trace_id filter reads that trace in full, regardless of age, so opening
+// an old trace from a list or a link still shows its whole waterfall.
+func (s *Server) apiProjectSpans(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if _, err := s.Projects.Get(id); err != nil {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if !s.canAccessProject(r, id) {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if s.Traces == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "traces not configured")
+		return
+	}
+	_, since := performancePeriod(r)
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	spans, err := s.Traces.Spans(id, strings.TrimSpace(r.URL.Query().Get("trace_id")), since, limit)
+	if err != nil {
+		s.Logger.Error("project spans", "error", err)
+		writeAPIError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	out := make([]map[string]any, 0, len(spans))
+	for _, sp := range spans {
+		out = append(out, traceSpanJSON(sp))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// apiProjectTransaction serves one transaction by id with no age limit.
+func (s *Server) apiProjectTransaction(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if _, err := s.Projects.Get(id); err != nil {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if !s.canAccessProject(r, id) {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if s.Traces == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "traces not configured")
+		return
+	}
+	txnID, err := strconv.ParseInt(r.PathValue("txnId"), 10, 64)
+	if err != nil {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	txn, err := s.Traces.ByID(id, txnID)
+	if err != nil {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, traceTxnJSON(txn))
 }
 
 // apiProjectLatency serves percentile rollups of stored transaction
