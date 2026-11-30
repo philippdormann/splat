@@ -4,7 +4,7 @@
 # Built once on the build host ($BUILDPLATFORM) and reused for every target
 # arch, so the arm64 image never pays QEMU emulation for vite/bun.
 # (vite outDir is ../web/dist, so the build lands in /app/web/dist)
-FROM --platform=$BUILDPLATFORM ghcr.io/philippdormann/bun:1.4.4 AS frontend
+FROM --platform=$BUILDPLATFORM ghcr.io/philippdormann/bun:1.4.5 AS frontend
 WORKDIR /app
 COPY frontend/package.json frontend/bun.lock frontend/bunfig.toml ./frontend/
 RUN --mount=type=cache,target=/root/.bun/install/cache \
