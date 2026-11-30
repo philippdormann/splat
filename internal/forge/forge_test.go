@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestValidate(t *testing.T) {
@@ -57,6 +58,10 @@ func TestCreateIssuePerProvider(t *testing.T) {
 	for _, tc := range cases {
 		var gotAuth, gotTitle, gotBody string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/labels") {
+				w.Write([]byte(`[]`))
+				return
+			}
 			if !strings.HasSuffix(r.URL.Path, tc.pathSuffix) {
 				t.Errorf("%s: path = %s", tc.provider, r.URL.Path)
 			}
@@ -79,6 +84,94 @@ func TestCreateIssuePerProvider(t *testing.T) {
 		if gotAuth != tc.authValue || gotTitle != "Bug" || gotBody == "" {
 			t.Fatalf("%s: auth=%q title=%q body=%q", tc.provider, gotAuth, gotTitle, gotBody)
 		}
+	}
+}
+
+func TestCreateIssueTemplateLabelsAndAssignee(t *testing.T) {
+	var labelCreates []string
+	var createdLabels []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer tok" {
+			t.Errorf("auth = %q", r.Header.Get("Authorization"))
+		}
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/labels"):
+			// "bug" exists, "triage" must be created.
+			w.Write([]byte(`[{"name":"bug"}]`))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/labels"):
+			var l struct {
+				Name  string `json:"name"`
+				Color string `json:"color"`
+			}
+			json.NewDecoder(r.Body).Decode(&l)
+			labelCreates = append(labelCreates, l.Name)
+			if l.Color == "" {
+				t.Error("created label must have a color")
+			}
+			w.WriteHeader(http.StatusCreated)
+			w.Write([]byte(`{}`))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/issues"):
+			var payload map[string]any
+			json.NewDecoder(r.Body).Decode(&payload)
+			vals, _ := payload["labels"].([]any)
+			for _, v := range vals {
+				createdLabels = append(createdLabels, v.(string))
+			}
+			if payload["title"] != "[Splat] Crash" || payload["body"] != "boom\n\nFrom Splat" {
+				t.Errorf("title/body = %v / %v", payload["title"], payload["body"])
+			}
+			assignees, _ := payload["assignees"].([]any)
+			if len(assignees) != 1 || assignees[0] != "octocat" {
+				t.Errorf("assignees = %v", payload["assignees"])
+			}
+			w.WriteHeader(http.StatusCreated)
+			w.Write([]byte(`{"number":1,"html_url":"u","title":"[Splat] Crash"}`))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	cfg := Config{
+		Provider: "github", BaseURL: srv.URL, Owner: "o", Repo: "r", Token: "tok",
+		TitlePrefix: "[Splat]", Footer: "From Splat",
+		Labels: []string{"bug", "triage", "triage"}, Assignee: "octocat",
+	}
+	if _, err := NewClient().CreateIssue(context.Background(), cfg, "  Crash  ", "boom\n"); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if len(labelCreates) != 1 || labelCreates[0] != "triage" {
+		t.Fatalf("label creates = %v", labelCreates)
+	}
+	if strings.Join(createdLabels, ",") != "bug,triage" {
+		t.Fatalf("issue labels = %v", createdLabels)
+	}
+}
+
+func TestTruncateBody(t *testing.T) {
+	body := "```text\n" + strings.Repeat("a", MaxBodyChars) + "\n```"
+	got := TruncateBody(body)
+	if len([]rune(got)) > MaxBodyChars {
+		t.Fatalf("body length = %d", len([]rune(got)))
+	}
+	if !strings.Contains(got, "[truncated]") || strings.Count(got, "```")%2 != 0 {
+		t.Fatalf("truncated body lost its marker or code fence: %q", got[len(got)-80:])
+	}
+	short := TruncateBody("short")
+	if short != "short" {
+		t.Fatalf("short body changed: %q", short)
+	}
+	// Multibyte characters must not be cut in half.
+	long := strings.Repeat("ü", MaxBodyChars+10)
+	if got := TruncateBody(long); !utf8.ValidString(got) {
+		t.Fatal("truncated body is not valid UTF-8")
+	}
+}
+
+func TestNormalizeLabels(t *testing.T) {
+	got := NormalizeLabels([]string{" bug ", "", "bug", "triage"})
+	if strings.Join(got, ",") != "bug,triage" {
+		t.Fatalf("labels = %v", got)
 	}
 }
 

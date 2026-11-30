@@ -225,6 +225,7 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("GET /api/v1/settings", s.requireInstance(s.apiSettings))
 	s.mux.HandleFunc("PUT /api/v1/settings/tracing", s.requireInstance(s.apiSettingsSaveTracing))
+	s.mux.HandleFunc("PUT /api/v1/settings/forge", s.requireInstance(s.apiSettingsSaveForge))
 
 	s.mux.HandleFunc("GET /api/v1/integrations", s.requireInstance(s.apiIntegrationsList))
 	s.mux.HandleFunc("POST /api/v1/integrations", s.requireInstance(s.apiIntegrationsCreate))

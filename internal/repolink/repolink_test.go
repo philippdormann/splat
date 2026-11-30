@@ -29,7 +29,7 @@ func TestRepoSaveGetDelete(t *testing.T) {
 	if r, err := s.Get(projectID); err != nil || r != nil {
 		t.Fatalf("get empty = %v, %v", r, err)
 	}
-	if _, err := s.Save(projectID, "github", "", "octo", "app", "tok"); err != nil {
+	if _, err := s.Save(projectID, RepoInput{Provider: "github", Owner: "octo", Repo: "app", Token: "tok"}); err != nil {
 		t.Fatal(err)
 	}
 	r, err := s.Get(projectID)
@@ -37,14 +37,14 @@ func TestRepoSaveGetDelete(t *testing.T) {
 		t.Fatalf("get = %+v, %v", r, err)
 	}
 	// Blank token keeps the stored secret.
-	if _, err := s.Save(projectID, "github", "", "octo", "app2", ""); err != nil {
+	if _, err := s.Save(projectID, RepoInput{Provider: "github", Owner: "octo", Repo: "app2"}); err != nil {
 		t.Fatal(err)
 	}
 	token, _ := s.Token(projectID)
 	if token != "tok" {
 		t.Fatalf("token = %q", token)
 	}
-	if _, err := s.Save(projectID, "nope", "", "o", "r", "t"); err == nil {
+	if _, err := s.Save(projectID, RepoInput{Provider: "nope", Owner: "o", Repo: "r", Token: "t"}); err == nil {
 		t.Fatal("unknown provider must fail")
 	}
 	if err := s.Delete(projectID); err != nil {
@@ -52,6 +52,54 @@ func TestRepoSaveGetDelete(t *testing.T) {
 	}
 	if r, _ := s.Get(projectID); r != nil {
 		t.Fatalf("get after delete = %+v", r)
+	}
+}
+
+func TestTemplateMerge(t *testing.T) {
+	s, projectID := testStore(t)
+	if err := s.SaveTemplate(IssueTemplate{
+		Labels: []string{"bug", "auto"}, TitlePrefix: "[Splat]", Footer: "Instance footer",
+		AssigneeMap: map[string]string{"jane": "jane-gh"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Save(projectID, RepoInput{
+		Provider: "github", Owner: "o", Repo: "r", Token: "tok",
+		Labels: []string{"auto", "frontend"}, TitlePrefix: "[Web]", Footer: "  ",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := s.Config(projectID, "jane")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Labels join with instance first and duplicates removed; prefix
+	// replaces, blank footer inherits; assignee maps to the GitHub login.
+	if strings.Join(cfg.Labels, ",") != "bug,auto,frontend" {
+		t.Fatalf("labels = %v", cfg.Labels)
+	}
+	if cfg.TitlePrefix != "[Web]" || cfg.Footer != "Instance footer" {
+		t.Fatalf("prefix/footer = %q / %q", cfg.TitlePrefix, cfg.Footer)
+	}
+	if cfg.Assignee != "jane-gh" {
+		t.Fatalf("assignee = %q", cfg.Assignee)
+	}
+	unknown, err := s.Config(projectID, "nobody")
+	if err != nil || unknown.Assignee != "" {
+		t.Fatalf("unknown assignee = %+v, %v", unknown, err)
+	}
+	// A saved project override round-trips through Repo.
+	r, err := s.Get(projectID)
+	if err != nil || strings.Join(r.Labels, ",") != "auto,frontend" || r.TitlePrefix != "[Web]" {
+		t.Fatalf("repo = %+v, %v", r, err)
+	}
+	// Replacing the footer with a non-blank value overrides the instance.
+	if _, err := s.Save(projectID, RepoInput{Provider: "github", Owner: "o", Repo: "r", Footer: "Project footer"}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = s.Config(projectID, "")
+	if err != nil || cfg.Footer != "Project footer" || strings.Join(cfg.Labels, ",") != "bug,auto" {
+		t.Fatalf("merged = %+v, %v", cfg, err)
 	}
 }
 
@@ -95,7 +143,7 @@ func TestLinksCRUD(t *testing.T) {
 func TestTokenEncryptedAtRest(t *testing.T) {
 	s, projectID := testStore(t)
 	const secret = "ghp_super-secret-token"
-	if _, err := s.Save(projectID, "github", "", "octo", "app", secret); err != nil {
+	if _, err := s.Save(projectID, RepoInput{Provider: "github", Owner: "octo", Repo: "app", Token: secret}); err != nil {
 		t.Fatal(err)
 	}
 	var raw string
@@ -112,12 +160,12 @@ func TestTokenEncryptedAtRest(t *testing.T) {
 	if err != nil || got != secret {
 		t.Fatalf("token = %q, %v", got, err)
 	}
-	cfg, err := s.Config(projectID)
+	cfg, err := s.Config(projectID, "")
 	if err != nil || cfg.Token != secret {
 		t.Fatalf("config token = %+v, %v", cfg, err)
 	}
 	// Blank-token save keeps the sealed secret and still decrypts.
-	if _, err := s.Save(projectID, "github", "", "octo", "app2", ""); err != nil {
+	if _, err := s.Save(projectID, RepoInput{Provider: "github", Owner: "octo", Repo: "app2"}); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.Token(projectID); got != secret {

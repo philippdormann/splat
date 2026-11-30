@@ -27,6 +27,16 @@ const (
 	ProviderGitLab  = "gitlab"
 	ProviderGitea   = "gitea"
 	ProviderForgejo = "forgejo"
+
+	// MaxBodyChars is GitHub's issue-body limit (65536 characters). Bodies
+	// are measured in runes here; a code point that needs multiple UTF-16
+	// units is unlikely to matter at this size, but truncation is always
+	// rune-safe so a multibyte character is never cut in half.
+	MaxBodyChars = 65536
+
+	// maxLabels bounds the work done by ensureLabels on a misconfigured
+	// template: a handful is plenty for real issue routing.
+	maxLabels = 100
 )
 
 // ValidProvider reports whether p names a supported forge.
@@ -52,13 +62,36 @@ func DefaultBaseURL(provider string) string {
 	}
 }
 
-// Config is one project's linked repository.
+// Config is one project's linked repository, with the effective issue
+// template already merged (see repolink.Store.Config).
 type Config struct {
 	Provider string
 	BaseURL  string // blank = provider default
 	Owner    string
 	Repo     string
 	Token    string
+
+	Labels      []string // attached to every created issue; created on the forge when missing
+	TitlePrefix string   // prepended to every created issue title
+	Footer      string   // appended to every created issue body
+	Assignee    string   // forge login to assign, blank when the Splat assignee is unknown
+}
+
+// NormalizeLabels trims, deduplicates and bounds a label list. Both the
+// instance template and per-project overrides go through it so an empty or
+// duplicated entry never reaches a forge API.
+func NormalizeLabels(labels []string) []string {
+	out := make([]string, 0, len(labels))
+	seen := make(map[string]bool, len(labels))
+	for _, label := range labels {
+		label = strings.TrimSpace(label)
+		if label == "" || seen[label] || len(out) >= maxLabels {
+			continue
+		}
+		seen[label] = true
+		out = append(out, label)
+	}
+	return out
 }
 
 // RepoSlug renders "owner/repo" for display.
@@ -175,22 +208,70 @@ func apiError(provider string, status int, body []byte) error {
 	return fmt.Errorf("%s API error %d: %s", provider, status, msg)
 }
 
+// TruncateBody caps a description at GitHub's body limit. It cuts on rune
+// boundaries, closes a code fence left open by the cut, and marks the loss
+// so a reader knows the exception dump was clipped.
+func TruncateBody(body string) string {
+	runes := []rune(body)
+	if len(runes) <= MaxBodyChars {
+		return body
+	}
+	const marker = "\n\n… [truncated]"
+	reserve := len([]rune(marker)) + 8 // room for a closing fence
+	cut := MaxBodyChars - reserve
+	prefix := string(runes[:cut])
+	if strings.Count(prefix, "```")%2 == 1 {
+		prefix += "\n```"
+	}
+	return prefix + marker
+}
+
+// templateTitle/templateBody apply the effective template. A project that
+// overrides prefix/footer replaces the instance value; blank means inherit.
+func templateTitle(cfg Config, title string) string {
+	title = strings.TrimSpace(title)
+	if prefix := strings.TrimSpace(cfg.TitlePrefix); prefix != "" {
+		title = strings.TrimSpace(prefix + " " + title)
+	}
+	return title
+}
+
+func templateBody(cfg Config, body string) string {
+	body = strings.TrimRight(body, "\n")
+	if footer := strings.TrimSpace(cfg.Footer); footer != "" {
+		body = body + "\n\n" + footer
+	}
+	return TruncateBody(body)
+}
+
 // CreateIssue opens an issue on the linked repository and returns its
 // number and web URL.
 func (c *Client) CreateIssue(ctx context.Context, cfg Config, title, body string) (CreatedIssue, error) {
 	if err := cfg.Validate(); err != nil {
 		return CreatedIssue{}, err
 	}
-	title = strings.TrimSpace(title)
+	title = templateTitle(cfg, title)
 	if title == "" {
 		return CreatedIssue{}, fmt.Errorf("title is required")
 	}
+	body = templateBody(cfg, body)
 	base, _ := cfg.baseURL()
+	labels := NormalizeLabels(cfg.Labels)
 	switch cfg.Provider {
 	case ProviderGitHub:
+		// GitHub ignores unknown label names on issue creation, so create
+		// missing ones first (best-effort: a label failure must not block
+		// filing the issue itself).
+		_ = c.ensureLabels(ctx, base, cfg, labels)
 		endpoint := base + "/repos/" + url.PathEscape(cfg.Owner) + "/" + url.PathEscape(cfg.Repo) + "/issues"
-		respBody, status, err := c.do(ctx, http.MethodPost, endpoint, "Authorization", "Bearer "+cfg.Token,
-			map[string]string{"title": title, "body": body})
+		payload := map[string]any{"title": title, "body": body}
+		if len(labels) > 0 {
+			payload["labels"] = labels
+		}
+		if login := strings.TrimSpace(cfg.Assignee); login != "" {
+			payload["assignees"] = []string{login}
+		}
+		respBody, status, err := c.do(ctx, http.MethodPost, endpoint, "Authorization", "Bearer "+cfg.Token, payload)
 		if err != nil {
 			return CreatedIssue{}, err
 		}
@@ -208,8 +289,13 @@ func (c *Client) CreateIssue(ctx context.Context, cfg Config, title, body string
 		return CreatedIssue{Number: out.Number, URL: out.HTMLURL, Title: out.Title}, nil
 	case ProviderGitLab:
 		endpoint := base + "/api/v4/projects/" + url.PathEscape(cfg.Owner+"/"+cfg.Repo) + "/issues"
-		respBody, status, err := c.do(ctx, http.MethodPost, endpoint, "PRIVATE-TOKEN", cfg.Token,
-			map[string]string{"title": title, "description": body})
+		// GitLab creates labels referenced by name on issue creation, so no
+		// separate ensure step is needed here.
+		payload := map[string]string{"title": title, "description": body}
+		if len(labels) > 0 {
+			payload["labels"] = strings.Join(labels, ",")
+		}
+		respBody, status, err := c.do(ctx, http.MethodPost, endpoint, "PRIVATE-TOKEN", cfg.Token, payload)
 		if err != nil {
 			return CreatedIssue{}, err
 		}
@@ -231,8 +317,11 @@ func (c *Client) CreateIssue(ctx context.Context, cfg Config, title, body string
 			name = "Forgejo"
 		}
 		endpoint := base + "/api/v1/repos/" + url.PathEscape(cfg.Owner) + "/" + url.PathEscape(cfg.Repo) + "/issues"
-		respBody, status, err := c.do(ctx, http.MethodPost, endpoint, "Authorization", "token "+cfg.Token,
-			map[string]string{"title": title, "body": body})
+		payload := map[string]any{"title": title, "body": body}
+		if len(labels) > 0 {
+			payload["labels"] = labels // Gitea/Forgejo accept label names here
+		}
+		respBody, status, err := c.do(ctx, http.MethodPost, endpoint, "Authorization", "token "+cfg.Token, payload)
 		if err != nil {
 			return CreatedIssue{}, err
 		}
@@ -251,6 +340,51 @@ func (c *Client) CreateIssue(ctx context.Context, cfg Config, title, body string
 	default:
 		return CreatedIssue{}, fmt.Errorf("unknown provider %q", cfg.Provider)
 	}
+}
+
+// ensureLabels creates labels that are missing from a GitHub repository.
+// Listing stops after a few pages (more than enough for a label vocabulary)
+// and a 409/422 on creation means a concurrent request won the race.
+func (c *Client) ensureLabels(ctx context.Context, base string, cfg Config, labels []string) error {
+	existing := make(map[string]bool, len(labels))
+	repoPath := "/repos/" + url.PathEscape(cfg.Owner) + "/" + url.PathEscape(cfg.Repo)
+	for page := 1; page <= 5; page++ {
+		endpoint := fmt.Sprintf("%s%s/labels?per_page=100&page=%d", base, repoPath, page)
+		b, status, err := c.do(ctx, http.MethodGet, endpoint, "Authorization", "Bearer "+cfg.Token, nil)
+		if err != nil {
+			return err
+		}
+		if status < 200 || status >= 300 {
+			return apiError("GitHub", status, b)
+		}
+		var got []struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal(b, &got); err != nil {
+			return fmt.Errorf("decode GitHub labels: %w", err)
+		}
+		for _, l := range got {
+			existing[l.Name] = true
+		}
+		if len(got) < 100 {
+			break
+		}
+	}
+	for _, name := range labels {
+		if existing[name] {
+			continue
+		}
+		b, status, err := c.do(ctx, http.MethodPost, base+repoPath+"/labels", "Authorization", "Bearer "+cfg.Token,
+			map[string]string{"name": name, "color": "ededed"})
+		if err != nil {
+			return err
+		}
+		if status >= 200 && status < 300 || status == http.StatusConflict || status == http.StatusUnprocessableEntity {
+			continue
+		}
+		return apiError("GitHub", status, b)
+	}
+	return nil
 }
 
 // Check verifies the repo exists and the token can read it, without

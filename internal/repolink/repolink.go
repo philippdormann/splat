@@ -5,6 +5,7 @@
 package repolink
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -12,6 +13,67 @@ import (
 	"github.com/philippdormann/splat/internal/forge"
 	"github.com/philippdormann/splat/internal/secretbox"
 )
+
+// templateKey is the instance_settings row holding the instance-wide issue
+// template. One JSON blob keeps the four related values atomic on save.
+const templateKey = "forge_issue_template"
+
+// IssueTemplate is the instance-wide prefill for forge issues. AssigneeMap
+// resolves a Splat username to a forge login when the mapping is known; an
+// unknown username simply leaves the created issue unassigned.
+type IssueTemplate struct {
+	Labels      []string          `json:"labels"`
+	TitlePrefix string            `json:"titlePrefix"`
+	Footer      string            `json:"footer"`
+	AssigneeMap map[string]string `json:"assigneeMap"`
+}
+
+// Normalize trims and deduplicates the template before it is stored or sent
+// to a forge, so a stray space never creates a phantom label.
+func (t IssueTemplate) Normalize() IssueTemplate {
+	t.Labels = forge.NormalizeLabels(t.Labels)
+	t.TitlePrefix = strings.TrimSpace(t.TitlePrefix)
+	t.Footer = strings.TrimSpace(t.Footer)
+	m := make(map[string]string, len(t.AssigneeMap))
+	for splat, login := range t.AssigneeMap {
+		splat, login = strings.TrimSpace(splat), strings.TrimSpace(login)
+		if splat != "" && login != "" {
+			m[splat] = login
+		}
+	}
+	t.AssigneeMap = m
+	return t
+}
+
+// GetTemplate returns the instance-wide template, with zero values when it
+// has never been configured.
+func (s *Store) GetTemplate() IssueTemplate {
+	var raw string
+	if err := s.db.QueryRow(`SELECT value FROM instance_settings WHERE key = ?`, templateKey).Scan(&raw); err != nil {
+		return IssueTemplate{}
+	}
+	var t IssueTemplate
+	if err := json.Unmarshal([]byte(raw), &t); err != nil {
+		return IssueTemplate{}
+	}
+	return t.Normalize()
+}
+
+// SaveTemplate stores the instance-wide template.
+func (s *Store) SaveTemplate(t IssueTemplate) error {
+	raw, err := json.Marshal(t.Normalize())
+	if err != nil {
+		return err
+	}
+	if s.db.IsPostgres() {
+		_, err = s.db.Exec(`INSERT INTO instance_settings (key, value) VALUES (?, ?)
+			ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, templateKey, string(raw))
+	} else {
+		_, err = s.db.Exec(`INSERT INTO instance_settings (key, value) VALUES (?, ?)
+			ON CONFLICT (key) DO UPDATE SET value = excluded.value`, templateKey, string(raw))
+	}
+	return err
+}
 
 type Store struct {
 	db     *database.DB
@@ -30,15 +92,36 @@ type Repo struct {
 	Repo      string
 	HasToken  bool
 	UpdatedAt string
+
+	// Per-project template overrides. Blank prefix/footer inherit the
+	// instance values; labels are appended to the instance labels.
+	Labels      []string
+	TitlePrefix string
+	Footer      string
+}
+
+// RepoInput is the writable part of a linked repository, including its
+// per-project template overrides. A blank Token keeps the stored secret.
+type RepoInput struct {
+	Provider    string
+	BaseURL     string
+	Owner       string
+	Repo        string
+	Token       string
+	Labels      []string
+	TitlePrefix string
+	Footer      string
 }
 
 // Get returns the linked repo, or nil when the project has none.
 func (s *Store) Get(projectID int64) (*Repo, error) {
 	var r Repo
 	var token string
-	err := s.db.QueryRow(`SELECT project_id, provider, base_url, owner, repo, token, updated_at
+	var labelsJSON string
+	err := s.db.QueryRow(`SELECT project_id, provider, base_url, owner, repo, token, updated_at, labels, title_prefix, footer
 		FROM project_repos WHERE project_id = ?`, projectID).
-		Scan(&r.ProjectID, &r.Provider, &r.BaseURL, &r.Owner, &r.Repo, &token, &r.UpdatedAt)
+		Scan(&r.ProjectID, &r.Provider, &r.BaseURL, &r.Owner, &r.Repo, &token, &r.UpdatedAt,
+			&labelsJSON, &r.TitlePrefix, &r.Footer)
 	if err != nil {
 		if isNoRows(err) {
 			return nil, nil
@@ -46,6 +129,7 @@ func (s *Store) Get(projectID int64) (*Repo, error) {
 		return nil, err
 	}
 	r.HasToken = token != ""
+	_ = json.Unmarshal([]byte(labelsJSON), &r.Labels)
 	return &r, nil
 }
 
@@ -62,16 +146,17 @@ func (s *Store) Token(projectID int64) (string, error) {
 // Save upserts the linked repo. Validation (provider, owner/repo, token
 // presence, base URL) mirrors forge.Config so bad configs fail fast here
 // instead of at first use.
-func (s *Store) Save(projectID int64, provider, baseURL, owner, repo, token string) (*Repo, error) {
-	provider = strings.TrimSpace(provider)
-	owner = strings.TrimSpace(owner)
-	repo = strings.TrimSpace(repo)
+func (s *Store) Save(projectID int64, in RepoInput) (*Repo, error) {
+	provider := strings.TrimSpace(in.Provider)
+	owner := strings.TrimSpace(in.Owner)
+	repo := strings.TrimSpace(in.Repo)
+	token := in.Token
 	if keep, err := s.keepToken(projectID, token); err != nil {
 		return nil, err
 	} else {
 		token = keep
 	}
-	cfg := forge.Config{Provider: provider, BaseURL: baseURL, Owner: owner, Repo: repo, Token: token}
+	cfg := forge.Config{Provider: provider, BaseURL: in.BaseURL, Owner: owner, Repo: repo, Token: token}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -79,28 +164,33 @@ func (s *Store) Save(projectID int64, provider, baseURL, owner, repo, token stri
 	if err != nil {
 		return nil, err
 	}
+	labels, _ := json.Marshal(forge.NormalizeLabels(in.Labels))
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if s.db.IsPostgres() {
 		_, err := s.db.Exec(`INSERT INTO project_repos
-			(project_id, provider, base_url, owner, repo, token, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
+			(project_id, provider, base_url, owner, repo, token, updated_at, labels, title_prefix, footer)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (project_id) DO UPDATE SET
 				provider = EXCLUDED.provider, base_url = EXCLUDED.base_url,
 				owner = EXCLUDED.owner, repo = EXCLUDED.repo,
-				token = EXCLUDED.token, updated_at = EXCLUDED.updated_at`,
-			projectID, provider, strings.TrimSpace(baseURL), owner, repo, sealed, now)
+				token = EXCLUDED.token, updated_at = EXCLUDED.updated_at,
+				labels = EXCLUDED.labels, title_prefix = EXCLUDED.title_prefix, footer = EXCLUDED.footer`,
+			projectID, provider, strings.TrimSpace(in.BaseURL), owner, repo, sealed, now,
+			string(labels), strings.TrimSpace(in.TitlePrefix), strings.TrimSpace(in.Footer))
 		if err != nil {
 			return nil, err
 		}
 	} else {
 		_, err := s.db.Exec(`INSERT INTO project_repos
-			(project_id, provider, base_url, owner, repo, token, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
+			(project_id, provider, base_url, owner, repo, token, updated_at, labels, title_prefix, footer)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (project_id) DO UPDATE SET
 				provider = excluded.provider, base_url = excluded.base_url,
 				owner = excluded.owner, repo = excluded.repo,
-				token = excluded.token, updated_at = excluded.updated_at`,
-			projectID, provider, strings.TrimSpace(baseURL), owner, repo, sealed, now)
+				token = excluded.token, updated_at = excluded.updated_at,
+				labels = excluded.labels, title_prefix = excluded.title_prefix, footer = excluded.footer`,
+			projectID, provider, strings.TrimSpace(in.BaseURL), owner, repo, sealed, now,
+			string(labels), strings.TrimSpace(in.TitlePrefix), strings.TrimSpace(in.Footer))
 		if err != nil {
 			return nil, err
 		}
@@ -130,12 +220,16 @@ func (s *Store) Delete(projectID int64) error {
 	return err
 }
 
-// Config hydrates a forge.Config for API calls (token included).
-func (s *Store) Config(projectID int64) (forge.Config, error) {
-	var provider, baseURL, owner, repo, stored string
-	if err := s.db.QueryRow(`SELECT provider, base_url, owner, repo, token
+// Config hydrates a forge.Config for API calls (token included), merging the
+// instance template with the project's overrides: labels join (instance
+// first), while prefix and footer are replaced by a non-blank project value.
+// assignee is a Splat username; it is mapped to a forge login through the
+// instance template when one is configured, and ignored otherwise.
+func (s *Store) Config(projectID int64, assignee string) (forge.Config, error) {
+	var provider, baseURL, owner, repo, stored, labelsJSON, prefix, footer string
+	if err := s.db.QueryRow(`SELECT provider, base_url, owner, repo, token, labels, title_prefix, footer
 		FROM project_repos WHERE project_id = ?`, projectID).
-		Scan(&provider, &baseURL, &owner, &repo, &stored); err != nil {
+		Scan(&provider, &baseURL, &owner, &repo, &stored, &labelsJSON, &prefix, &footer); err != nil {
 		if isNoRows(err) {
 			return forge.Config{}, errNoRepo
 		}
@@ -145,7 +239,21 @@ func (s *Store) Config(projectID int64) (forge.Config, error) {
 	if err != nil {
 		return forge.Config{}, err
 	}
-	return forge.Config{Provider: provider, BaseURL: baseURL, Owner: owner, Repo: repo, Token: token}, nil
+	var projectLabels []string
+	_ = json.Unmarshal([]byte(labelsJSON), &projectLabels)
+	tpl := s.GetTemplate()
+	labels := forge.NormalizeLabels(append(append([]string{}, tpl.Labels...), projectLabels...))
+	if strings.TrimSpace(prefix) == "" {
+		prefix = tpl.TitlePrefix
+	}
+	if strings.TrimSpace(footer) == "" {
+		footer = tpl.Footer
+	}
+	return forge.Config{
+		Provider: provider, BaseURL: baseURL, Owner: owner, Repo: repo, Token: token,
+		Labels: labels, TitlePrefix: prefix, Footer: footer,
+		Assignee: tpl.AssigneeMap[strings.TrimSpace(assignee)],
+	}, nil
 }
 
 // MigratePlaintextSecrets re-encrypts legacy plaintext forge tokens.

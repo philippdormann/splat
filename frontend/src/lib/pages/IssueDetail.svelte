@@ -43,6 +43,7 @@
   let showFileIssue = false;
   let fileTitle = "";
   let fileBody = "";
+  let fileAssignee = "";
   let fileBusy = false;
   let confirmUnlink: IssueLink | null = null;
   // Freshness baseline: load() snapshots the counts; the background poll
@@ -97,6 +98,7 @@
     }
     fileTitle = data.issue.title;
     fileBody = "";
+    fileAssignee = "";
     showFileIssue = true;
   }
 
@@ -105,7 +107,7 @@
     if (!fileTitle.trim()) return;
     fileBusy = true;
     try {
-      const link = await api.createIssueLink(id, { title: fileTitle.trim(), body: fileBody });
+      const link = await api.createIssueLink(id, { title: fileTitle.trim(), body: fileBody, assignee: fileAssignee.trim() });
       links = [...links, link];
       showFileIssue = false;
       toast.success("External issue filed.");
@@ -651,7 +653,8 @@
       <Dialog open={true} title="File as external issue" onClose={() => (showFileIssue = false)}>
         <form on:submit={fileIssue} class="space-y-3">
           <div class="space-y-1"><label class="text-xs">Title</label><Input bind:value={fileTitle} /></div>
-          <div class="space-y-1"><label class="text-xs">Body (blank = summary + backlink)</label><textarea rows="6" bind:value={fileBody} placeholder="Leave blank for the default summary." class="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" /></div>
+          <div class="space-y-1"><label class="text-xs">Body (blank = backlink + latest exceptions)</label><textarea rows="6" bind:value={fileBody} placeholder="Leave blank for the default summary." class="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" /></div>
+          <div class="space-y-1"><label class="text-xs">Assignee (Splat username; assigned on GitHub when mapped under Settings → Forge issue template)</label><Input bind:value={fileAssignee} placeholder="jane" autocomplete="off" /></div>
           <div class="flex gap-2">
             <Button type="submit" size="sm" disabled={fileBusy || !fileTitle.trim()}>{fileBusy ? "Filing…" : "Create issue"}</Button>
             <Button size="sm" variant="outline" on:click={() => (showFileIssue = false)}>Cancel</Button>

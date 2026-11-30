@@ -51,7 +51,7 @@
   let editingAlertRule: (AlertRuleInput & { id?: number }) | null = null;
   let confirmDeleteAlertRule: number | null = null;
   let quotaBusy = false;
-  let repoForm = { provider: "github", baseUrl: "", owner: "", repo: "", token: "" };
+  let repoForm = { provider: "github", baseUrl: "", owner: "", repo: "", token: "", labels: "", titlePrefix: "", footer: "" };
   let repoBusy = false;
   let confirmUnlinkRepo = false;
 
@@ -93,7 +93,10 @@
       isAdmin = me.role === "admin";
       repo = await api.projectRepo(id);
       if (repo) {
-        repoForm = { provider: repo.provider, baseUrl: repo.baseUrl, owner: repo.owner, repo: repo.repo, token: "" };
+        repoForm = {
+          provider: repo.provider, baseUrl: repo.baseUrl, owner: repo.owner, repo: repo.repo, token: "",
+          labels: (repo.labels ?? []).join(", "), titlePrefix: repo.titlePrefix ?? "", footer: repo.footer ?? "",
+        };
       }
       if (isAdmin) {
         const [a, u] = await Promise.all([api.projectAccess(id), api.users()]);
@@ -120,7 +123,12 @@
     e.preventDefault();
     repoBusy = true;
     try {
-      repo = await api.saveProjectRepo(id, repoForm);
+      repo = await api.saveProjectRepo(id, {
+        provider: repoForm.provider, baseUrl: repoForm.baseUrl, owner: repoForm.owner,
+        repo: repoForm.repo, token: repoForm.token,
+        labels: repoForm.labels.split(/[\n,]/).map((s) => s.trim()).filter(Boolean),
+        titlePrefix: repoForm.titlePrefix, footer: repoForm.footer,
+      });
       repoForm = { ...repoForm, token: "" };
       toast.success("Repository linked.");
     } catch (err) {
@@ -147,7 +155,7 @@
     try {
       await api.deleteProjectRepo(id);
       repo = null;
-      repoForm = { provider: "github", baseUrl: "", owner: "", repo: "", token: "" };
+      repoForm = { provider: "github", baseUrl: "", owner: "", repo: "", token: "", labels: "", titlePrefix: "", footer: "" };
       toast.success("Repository unlinked — existing issue links are kept.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not unlink repository.");
@@ -702,6 +710,9 @@
               <div class="space-y-1"><label class="text-xs">Owner / org</label><Input bind:value={repoForm.owner} placeholder="acme" autocomplete="off" /></div>
               <div class="space-y-1"><label class="text-xs">Repository</label><Input bind:value={repoForm.repo} placeholder="webapp" autocomplete="off" /></div>
               <div class="space-y-1"><label class="text-xs">API token {repo?.hasToken ? "(set — blank keeps it)" : ""}</label><Input type="password" bind:value={repoForm.token} placeholder={repo?.hasToken ? "leave blank to keep" : "token with issue write scope"} autocomplete="off" /></div>
+              <div class="space-y-1 col-span-2"><label class="text-xs">Extra labels (comma separated; added to the instance labels)</label><Input bind:value={repoForm.labels} placeholder="frontend, regression" autocomplete="off" /></div>
+              <div class="space-y-1"><label class="text-xs">Title prefix override (blank = instance default)</label><Input bind:value={repoForm.titlePrefix} placeholder="[Web]" autocomplete="off" /></div>
+              <div class="space-y-1"><label class="text-xs">Description footer override (blank = instance default)</label><Input bind:value={repoForm.footer} placeholder="Filed from the web app" autocomplete="off" /></div>
             </div>
             <div class="flex gap-2">
               <Button type="submit" size="sm" disabled={repoBusy}>Save</Button>

@@ -32,6 +32,7 @@ import (
 	"github.com/philippdormann/splat/internal/issues"
 	"github.com/philippdormann/splat/internal/platforms"
 	"github.com/philippdormann/splat/internal/projects"
+	"github.com/philippdormann/splat/internal/repolink"
 	"github.com/philippdormann/splat/internal/sentryprotocol"
 	"github.com/philippdormann/splat/internal/sessions"
 	"github.com/philippdormann/splat/internal/sourcemaps"
@@ -357,7 +358,7 @@ func (s *Server) apiIssuesList(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, map[string]any{
 			"id": iss.ID, "title": iss.Title, "culprit": iss.Culprit, "level": iss.Level,
 			"status":      string(iss.Status),
-			"projectId": iss.ProjectID,
+			"projectId":   iss.ProjectID,
 			"projectName": names[iss.ProjectID], "environment": iss.Environment,
 			"eventCount": iss.EventCount, "userCount": iss.UserCount,
 			"firstSeen": iss.FirstSeen, "lastSeen": iss.LastSeen, "lastSeenRelative": relativeTime(iss.LastSeen),
@@ -979,7 +980,7 @@ func (s *Server) apiProjectsList(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "internal error")
 		return
-	}	// A project-bound key sees only its own project, not the fleet.
+	} // A project-bound key sees only its own project, not the fleet.
 	if a := s.authenticate(r); !a.admin && a.key != nil && a.key.ProjectID.Valid {
 		filtered := list[:0]
 		for _, p := range list {
@@ -1085,7 +1086,7 @@ func (s *Server) apiProjectsList(w http.ResponseWriter, r *http.Request) {
 			if st, ok := batch[p.ID]; ok {
 				row["stats"] = map[string]any{
 					"trend": st.Trend, "events": map[string]any{"current": st.Events.Current, "previous": derefInt(st.Events.Previous)},
-					"new_issues": map[string]any{"current": st.NewIssues.Current, "previous": derefInt(st.NewIssues.Previous)},
+					"new_issues":  map[string]any{"current": st.NewIssues.Current, "previous": derefInt(st.NewIssues.Previous)},
 					"open_issues": st.OpenIssues, "fatal_issues": st.FatalIssues, "total_events": st.TotalEvents,
 				}
 			}
@@ -1588,9 +1589,33 @@ func platformsJSON() []map[string]string {
 
 func (s *Server) apiSettingsData() map[string]any {
 	traceTmpl, _ := s.Tracing.GetURLTemplate()
+	var forgeTemplate repolink.IssueTemplate
+	if s.RepoLinks != nil {
+		forgeTemplate = s.RepoLinks.GetTemplate()
+	}
 	return map[string]any{
 		"traceURLTemplate": traceTmpl,
+		"forgeTemplate":    forgeTemplate,
 	}
+}
+
+func (s *Server) apiSettingsSaveForge(w http.ResponseWriter, r *http.Request) {
+	var input repolink.IssueTemplate
+	if !decodeJSON(r, &input) {
+		writeAPIError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if s.RepoLinks == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "repository integration not configured")
+		return
+	}
+	if err := s.RepoLinks.SaveTemplate(input); err != nil {
+		s.Logger.Error("save forge template", "error", err)
+		writeAPIError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	s.audit(r, audit.SettingsSaved, "forge", "", "{}")
+	writeJSON(w, http.StatusOK, s.apiSettingsData())
 }
 
 func (s *Server) apiSettings(w http.ResponseWriter, r *http.Request) {

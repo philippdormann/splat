@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, type SettingsData, type StorageUsage, type AlertRule, type AlertRuleInput, type APIKey, type Integration, type IntegrationInput, type RoutingOverride, type User, type Team, type SecurityPolicy, type AuditLogEntry, type QuotaDefaults, type SSOSettings, type Invitation, type RetentionSettings, type RetentionResponse, type StorageSummary, type ProjectStorage, type StorageAge, type CleanupStatus, type CompactionInfo } from "$lib/api";
+  import { api, type SettingsData, type StorageUsage, type AlertRule, type AlertRuleInput, type APIKey, type Integration, type IntegrationInput, type RoutingOverride, type User, type Team, type SecurityPolicy, type AuditLogEntry, type QuotaDefaults, type SSOSettings, type Invitation, type RetentionSettings, type RetentionResponse, type StorageSummary, type ProjectStorage, type StorageAge, type CleanupStatus, type CompactionInfo, type ForgeTemplate } from "$lib/api";
   import * as CardUI from "$lib/components/ui/card/index.js";
   import * as Alert from "$lib/components/ui/alert/index.js";
   import { Root as Skeleton } from "$lib/components/ui/skeleton/index.js";
@@ -29,6 +29,10 @@
   let integrations: Integration[] = [];
   let editingIntegration: { id?: number; name: string; provider: string; enabled: boolean; creds: Record<string, any> } | null = null;
   let traceURL = "";
+  let forgeForm: ForgeTemplate = { labels: [], titlePrefix: "", footer: "", assigneeMap: {} };
+  let forgeLabels = "";
+  let forgeAssignees = "";
+  let forgeBusy = false;
   let storage: StorageUsage | null = null;
   let storageBusy = "";
   let rules: AlertRule[] = [];
@@ -220,6 +224,9 @@
     try {
       data = await api.settings();
       traceURL = data.traceURLTemplate;
+      forgeForm = data.forgeTemplate ?? forgeForm;
+      forgeLabels = forgeForm.labels.join(", ");
+      forgeAssignees = Object.entries(forgeForm.assigneeMap).map(([u, gh]) => `${u}=${gh}`).join("\n");
       await loadStorage();
       integrations = await api.integrations();
       rules = await api.rules();
@@ -249,6 +256,37 @@
     e.preventDefault();
     data = await api.saveTracing(traceURL);
     toast.success("Tracing settings saved.");
+  }
+
+  function parseLines(input: string): string[] {
+    return input.split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
+  }
+
+  async function saveForge(e: Event) {
+    e.preventDefault();
+    forgeBusy = true;
+    try {
+      const assigneeMap: Record<string, string> = {};
+      for (const line of forgeAssignees.split("\n")) {
+        const idx = line.indexOf("=");
+        if (idx < 1) continue;
+        const splat = line.slice(0, idx).trim();
+        const login = line.slice(idx + 1).trim();
+        if (splat && login) assigneeMap[splat] = login;
+      }
+      data = await api.saveForgeTemplate({
+        labels: parseLines(forgeLabels),
+        titlePrefix: forgeForm.titlePrefix,
+        footer: forgeForm.footer,
+        assigneeMap,
+      });
+      forgeForm = data.forgeTemplate;
+      toast.success("Forge issue template saved.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not save forge template.");
+    } finally {
+      forgeBusy = false;
+    }
   }
 
   function projectName(pid: number | null): string {
@@ -904,6 +942,23 @@
       <form on:submit={saveTracing} class="space-y-3">
         <Input bind:value={traceURL} placeholder="https://…/&#123;trace_id&#125;" />
         <Button type="submit" size="sm">Save</Button>
+      </form>
+      </CardUI.Content>
+    </CardUI.Root>
+    <CardUI.Root class="gap-0">
+      <CardUI.Header>
+        <CardUI.Title>Forge issue template</CardUI.Title>
+        <CardUI.Description>Defaults applied when Splat files an issue on the linked repository. Projects can override labels (appended), title prefix and description footer (replaced). Bodies carry a backlink and the latest event's exceptions, capped at GitHub's 65,536-character limit.</CardUI.Description>
+      </CardUI.Header>
+      <CardUI.Content>
+      <form on:submit={saveForge} class="space-y-3">
+        <div class="space-y-1"><label class="text-xs">Labels (comma or newline separated)</label><textarea rows="2" bind:value={forgeLabels} placeholder="bug, triage" class="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" /></div>
+        <div class="grid gap-3 md:grid-cols-2">
+          <div class="space-y-1"><label class="text-xs">Title prefix</label><Input bind:value={forgeForm.titlePrefix} placeholder="[Splat]" /></div>
+          <div class="space-y-1"><label class="text-xs">Description footer</label><Input bind:value={forgeForm.footer} placeholder="Filed from Splat" /></div>
+        </div>
+        <div class="space-y-1"><label class="text-xs">Assignee mapping (one Splat username = GitHub login per line)</label><textarea rows="3" bind:value={forgeAssignees} placeholder={"jane=jane-gh"} class="flex w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" /></div>
+        <Button type="submit" size="sm" disabled={forgeBusy}>{forgeBusy ? "Saving…" : "Save"}</Button>
       </form>
       </CardUI.Content>
     </CardUI.Root>

@@ -82,6 +82,11 @@ command.
 - **Repository integration** - link a project to GitHub, GitLab, Gitea, or
   Forgejo and file Splat issues there with one click (title/body
   prefilled, backlink included), then track them as linked external issues.
+  Settings → Forge issue template sets instance-wide labels, title prefix
+  and description footer; each project can append labels and override the
+  prefix/footer. Descriptions carry the latest event's exceptions in a code
+  block, capped at GitHub's body limit, and a configured Splat→GitHub login
+  mapping assigns the issue when the filer names a known assignee.
 - **Notifications on Telegram, Slack, Discord, Microsoft Teams, Google
   Sheets, email, and generic webhooks** - configure any combination; each delivers independently through a durable
   retry queue, so one channel's outage never blocks or duplicates another's

@@ -79,6 +79,7 @@ func TestOpenAPICoversRoutes(t *testing.T) {
 		{"delete", "/api/v1/projects/{id}/sourcemaps/{mapId}"},
 		{"get", "/api/v1/settings"},
 		{"put", "/api/v1/settings/tracing"},
+		{"put", "/api/v1/settings/forge"},
 		{"get", "/api/v1/integrations"},
 		{"post", "/api/v1/integrations"},
 		{"put", "/api/v1/integrations/{id}"},

@@ -2,12 +2,12 @@ package httpserver
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/philippdormann/splat/internal/events"
 	"github.com/philippdormann/splat/internal/forge"
 	"github.com/philippdormann/splat/internal/repolink"
 	"github.com/philippdormann/splat/internal/webhooks"
@@ -30,6 +30,7 @@ func repoJSON(r *repolink.Repo) map[string]any {
 		"provider": r.Provider, "baseUrl": r.BaseURL, "effectiveBaseUrl": effectiveBase,
 		"owner": r.Owner, "repo": r.Repo, "slug": r.Owner + "/" + r.Repo,
 		"hasToken": r.HasToken, "updatedAt": r.UpdatedAt,
+		"labels": r.Labels, "titlePrefix": r.TitlePrefix, "footer": r.Footer,
 	}
 }
 
@@ -71,11 +72,14 @@ func (s *Server) apiProjectRepoSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Provider string `json:"provider"`
-		BaseURL  string `json:"baseUrl"`
-		Owner    string `json:"owner"`
-		Repo     string `json:"repo"`
-		Token    string `json:"token"`
+		Provider    string   `json:"provider"`
+		BaseURL     string   `json:"baseUrl"`
+		Owner       string   `json:"owner"`
+		Repo        string   `json:"repo"`
+		Token       string   `json:"token"`
+		Labels      []string `json:"labels"`
+		TitlePrefix string   `json:"titlePrefix"`
+		Footer      string   `json:"footer"`
 	}
 	if !decodeJSON(r, &input) {
 		writeAPIError(w, http.StatusBadRequest, "invalid JSON")
@@ -89,7 +93,10 @@ func (s *Server) apiProjectRepoSave(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	repo, err := s.RepoLinks.Save(id, input.Provider, input.BaseURL, input.Owner, input.Repo, input.Token)
+	repo, err := s.RepoLinks.Save(id, repolink.RepoInput{
+		Provider: input.Provider, BaseURL: input.BaseURL, Owner: input.Owner, Repo: input.Repo,
+		Token: input.Token, Labels: input.Labels, TitlePrefix: input.TitlePrefix, Footer: input.Footer,
+	})
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, err.Error())
 		return
@@ -117,7 +124,7 @@ func (s *Server) apiProjectRepoTest(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusNotFound, "not found")
 		return
 	}
-	cfg, err := s.RepoLinks.Config(id)
+	cfg, err := s.RepoLinks.Config(id, "")
 	if err != nil {
 		if repolink.ErrNoRepo(err) {
 			writeAPIError(w, http.StatusBadRequest, "no repository linked")
@@ -167,7 +174,16 @@ func (s *Server) apiIssueLinksCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	issueID := issue.ID
-	cfg, err := s.RepoLinks.Config(issue.ProjectID)
+	var input struct {
+		Title    string `json:"title"`
+		Body     string `json:"body"`
+		Assignee string `json:"assignee"` // Splat username, mapped to a forge login when known
+	}
+	if !decodeJSON(r, &input) {
+		writeAPIError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	cfg, err := s.RepoLinks.Config(issue.ProjectID, input.Assignee)
 	if err != nil {
 		if repolink.ErrNoRepo(err) {
 			writeAPIError(w, http.StatusBadRequest, "no repository linked to this project")
@@ -177,26 +193,17 @@ func (s *Server) apiIssueLinksCreate(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	var input struct {
-		Title string `json:"title"`
-		Body  string `json:"body"`
-	}
-	if !decodeJSON(r, &input) {
-		writeAPIError(w, http.StatusBadRequest, "invalid JSON")
-		return
-	}
 	title := strings.TrimSpace(input.Title)
 	if title == "" {
 		title = issue.Title
 	}
 	body := strings.TrimSpace(input.Body)
 	if body == "" {
-		body = fmt.Sprintf("%s: %s\n\nTracked in Splat: %s/issues/%d",
-			issue.ExceptionType, issue.ExceptionValue, s.PublicURL, issue.ID)
-		if strings.TrimSpace(issue.ExceptionType) == "" {
-			body = fmt.Sprintf("%s\n\nTracked in Splat: %s/issues/%d",
-				issue.Title, s.PublicURL, issue.ID)
+		var event *events.Event
+		if s.Events != nil {
+			event, _ = s.Events.Latest(issueID)
 		}
+		body = issueDescription(s.PublicURL, issue, event)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()

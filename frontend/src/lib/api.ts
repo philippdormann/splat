@@ -265,7 +265,7 @@ export const api = {
 
   projectRepo: (id: number | string) =>
     req<RepoConfig | null>(`/api/v1/projects/${id}/repo`),
-  saveProjectRepo: (id: number | string, input: { provider: string; baseUrl?: string; owner: string; repo: string; token?: string }) =>
+  saveProjectRepo: (id: number | string, input: { provider: string; baseUrl?: string; owner: string; repo: string; token?: string; labels?: string[]; titlePrefix?: string; footer?: string }) =>
     req<RepoConfig>(`/api/v1/projects/${id}/repo`, {
       method: "PUT",
       body: JSON.stringify(input),
@@ -279,7 +279,7 @@ export const api = {
     }),
 
   issueLinks: (id: number | string) => req<IssueLink[]>(`/api/v1/issues/${id}/links`),
-  createIssueLink: (id: number | string, input: { title?: string; body?: string }) =>
+  createIssueLink: (id: number | string, input: { title?: string; body?: string; assignee?: string }) =>
     req<IssueLink>(`/api/v1/issues/${id}/links`, {
       method: "POST",
       body: JSON.stringify(input),
@@ -309,6 +309,11 @@ export const api = {
     req<SettingsData>("/api/v1/settings/tracing", {
       method: "PUT",
       body: JSON.stringify({ urlTemplate }),
+    }),
+  saveForgeTemplate: (template: ForgeTemplate) =>
+    req<SettingsData>("/api/v1/settings/forge", {
+      method: "PUT",
+      body: JSON.stringify(template),
     }),
 
   integrations: () => req<Integration[]>("/api/v1/integrations"),
@@ -798,8 +803,17 @@ export interface SourceMapMeta {
   createdAt: string;
 }
 
+export interface ForgeTemplate {
+  labels: string[];
+  titlePrefix: string;
+  footer: string;
+  /** Splat username -> GitHub/forge login. */
+  assigneeMap: Record<string, string>;
+}
+
 export interface SettingsData {
   traceURLTemplate: string;
+  forgeTemplate: ForgeTemplate;
 }
 
 export interface StorageUsage {
@@ -1162,6 +1176,10 @@ export interface RepoConfig {
   slug: string;
   hasToken: boolean;
   updatedAt: string;
+  /** Per-project overrides; blank prefix/footer inherit the instance values. */
+  labels: string[];
+  titlePrefix: string;
+  footer: string;
 }
 
 export interface IssueLink {
