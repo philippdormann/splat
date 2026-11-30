@@ -215,6 +215,8 @@ All configuration is environment variables (see `internal/config/config.go`):
 | `SPLAT_OIDC_NAME` | `SSO` | label shown on the sign-in button |
 | `SPLAT_OIDC_SCOPES` | `openid email profile` | scopes requested from the provider |
 | `SPLAT_OIDC_ADDITIONAL_TRUSTED_AUDIENCES` | - | comma-separated extra `aud` values accepted in ID tokens (alias: `OIDC_ADDITIONAL_TRUSTED_AUDIENCES`); for Zitadel/Keycloak tokens that carry additional audiences |
+| `SPLAT_OIDC_ADMIN_GROUPS` | - | comma/semicolon-separated IdP group names; when set, SSO logins become admins iff a group matches, otherwise members; unset leaves roles untouched (bare `OIDC_ADMIN_GROUPS` also works) |
+| `SPLAT_OIDC_GROUPS_CLAIM` | `groups` | ID-token claim holding the user's groups (bare `OIDC_GROUPS_CLAIM` also works) |
 
 ## Sentry protocol compatibility
 
@@ -436,6 +438,15 @@ mode (refused until a provider is configured, so nobody locks the
 instance out). Only RS256 ID tokens are accepted; the flow uses
 HMAC-bound state, nonce, and PKCE, and every SSO sign-in is
 audit-logged.
+
+To let the IdP decide instance admins, set `SPLAT_OIDC_ADMIN_GROUPS`
+to a comma- or semicolon-separated list of group names. Every SSO login
+then sets the account's global role to admin iff a group from the ID
+token matches, and to member otherwise; role changes are audit-logged.
+The claim defaults to `groups` and can be changed with
+`SPLAT_OIDC_GROUPS_CLAIM`. Leave `SPLAT_OIDC_ADMIN_GROUPS` unset to manage
+roles in the UI instead — role sync is then disabled entirely. The
+break-glass first admin is never demoted by group sync.
 
 **Audit log** (Settings → Audit log, admins only): every sign-in
 (success and failure), 2FA change, user/team/role change, settings

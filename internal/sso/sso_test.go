@@ -259,6 +259,65 @@ func TestUserinfoFallback(t *testing.T) {
 	}
 }
 
+func TestGroupsClaimAndAdminDecision(t *testing.T) {
+	f := newFakeIdP(t)
+	p := NewProvider(Config{
+		Issuer: f.issuer, ClientID: "test-client", ClientSecret: "s3cret",
+		RedirectURL: "http://localhost/cb", AdminGroups: []string{"admins", "ops"},
+	}, "server-secret")
+	ctx := context.Background()
+
+	tok := f.idToken(map[string]any{"groups": []any{"members", "ops", ""}})
+	c, err := p.VerifyIDToken(ctx, tok, "test-nonce")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.AdminGroupsEnabled() || !p.IsAdmin(c) {
+		t.Fatalf("matching group not detected: %+v", c)
+	}
+
+	tok = f.idToken(map[string]any{"groups": []any{"members"}})
+	c, err = p.VerifyIDToken(ctx, tok, "test-nonce")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.IsAdmin(c) {
+		t.Fatal("non-matching group granted admin")
+	}
+
+	// A custom claim name, including the single-string form.
+	q := NewProvider(Config{
+		Issuer: f.issuer, ClientID: "test-client", ClientSecret: "s3cret",
+		RedirectURL: "http://localhost/cb", AdminGroups: []string{"admins"},
+		GroupsClaim: "realm_groups",
+	}, "server-secret")
+	tok = f.idToken(map[string]any{"realm_groups": "admins", "groups": []any{"random"}})
+	c, err = q.VerifyIDToken(ctx, tok, "test-nonce")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !q.IsAdmin(c) {
+		t.Fatalf("custom groups claim ignored: %+v", c)
+	}
+
+	// Wrong claim shape or no claim at all: no groups, no admin.
+	tok = f.idToken(map[string]any{"realm_groups": 42})
+	c, err = q.VerifyIDToken(ctx, tok, "test-nonce")
+	if err != nil || len(c.Groups) != 0 || q.IsAdmin(c) {
+		t.Fatalf("malformed claim: %+v %v", c, err)
+	}
+}
+
+func TestAdminMappingDisabledLeavesDecisionToCaller(t *testing.T) {
+	p := testProvider(t, newFakeIdP(t))
+	if p.AdminGroupsEnabled() {
+		t.Fatal("empty admin groups must disable role sync")
+	}
+	if p.IsAdmin(Claims{Groups: []string{"admins"}}) {
+		t.Fatal("disabled mapping must not claim admin")
+	}
+}
+
 func TestDiscoveryMismatch(t *testing.T) {
 	f := newFakeIdP(t)
 	p := NewProvider(Config{

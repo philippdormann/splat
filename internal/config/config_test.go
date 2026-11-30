@@ -1,6 +1,7 @@
 package config
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -51,5 +52,55 @@ func TestLoadRequiresSessionSecret(t *testing.T) {
 	t.Setenv("SPLAT_SESSION_SECRET", "")
 	if _, err := Load(); err == nil {
 		t.Fatal("missing secret must fail")
+	}
+}
+
+func TestLoadOIDCAdminGroups(t *testing.T) {
+	t.Setenv("SPLAT_SESSION_SECRET", "test-secret-0123456789abcdef01234567")
+	t.Setenv("SPLAT_OIDC_ADMIN_GROUPS", " splat-admins , ops ; on-call ,, ")
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	want := []string{"splat-admins", "ops", "on-call"}
+	if !reflect.DeepEqual(c.OIDCAdminGroups, want) {
+		t.Fatalf("OIDCAdminGroups = %q, want %q", c.OIDCAdminGroups, want)
+	}
+	if c.OIDCGroupsClaim != "groups" {
+		t.Fatalf("OIDCGroupsClaim = %q, want groups", c.OIDCGroupsClaim)
+	}
+}
+
+func TestLoadOIDCAdminGroupsAliases(t *testing.T) {
+	t.Setenv("SPLAT_SESSION_SECRET", "test-secret-0123456789abcdef01234567")
+	t.Setenv("OIDC_ADMIN_GROUPS", "admins;ops")
+	t.Setenv("OIDC_GROUPS_CLAIM", "realm_groups")
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if want := []string{"admins", "ops"}; !reflect.DeepEqual(c.OIDCAdminGroups, want) {
+		t.Fatalf("OIDCAdminGroups = %q, want %q", c.OIDCAdminGroups, want)
+	}
+	if c.OIDCGroupsClaim != "realm_groups" {
+		t.Fatalf("OIDCGroupsClaim = %q", c.OIDCGroupsClaim)
+	}
+}
+
+func TestLoadOIDCAdminGroupsUnset(t *testing.T) {
+	t.Setenv("SPLAT_SESSION_SECRET", "test-secret-0123456789abcdef01234567")
+	t.Setenv("SPLAT_OIDC_ADMIN_GROUPS", "")
+	t.Setenv("OIDC_ADMIN_GROUPS", "")
+	t.Setenv("SPLAT_OIDC_GROUPS_CLAIM", "")
+	t.Setenv("OIDC_GROUPS_CLAIM", "")
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(c.OIDCAdminGroups) != 0 {
+		t.Fatalf("OIDCAdminGroups = %q, want empty", c.OIDCAdminGroups)
+	}
+	if c.OIDCGroupsClaim != "groups" {
+		t.Fatalf("OIDCGroupsClaim = %q, want groups", c.OIDCGroupsClaim)
 	}
 }

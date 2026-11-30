@@ -29,6 +29,10 @@ type Config struct {
 	// OIDCAdditionalTrustedAudiences are extra aud values accepted in ID
 	// tokens (comma-separated in the environment).
 	OIDCAdditionalTrustedAudiences []string
+	// OIDCAdminGroups, when non-empty, makes SSO logins admins iff a
+	// group from OIDCGroupsClaim matches. Empty leaves roles untouched.
+	OIDCAdminGroups []string
+	OIDCGroupsClaim string
 	// CookieSecure marks the session cookie Secure. True by default;
 	// set SPLAT_COOKIE_SECURE=false for plaintext local http dev only.
 	CookieSecure bool
@@ -60,6 +64,8 @@ func Load() (Config, error) {
 		MetricsEnabled:                 getenvBool("SPLAT_METRICS", false),
 		LogLevel:                       getenv("SPLAT_LOG_LEVEL", "info"),
 		CookieSecure:                   getenvBool("SPLAT_COOKIE_SECURE", true),
+		OIDCAdminGroups:                parseGroupList(getenvEither("", "SPLAT_OIDC_ADMIN_GROUPS", "OIDC_ADMIN_GROUPS")),
+		OIDCGroupsClaim:                getenvEither("groups", "SPLAT_OIDC_GROUPS_CLAIM", "OIDC_GROUPS_CLAIM"),
 	}
 	if c.SessionSecret == "" {
 		return c, fmt.Errorf("SPLAT_SESSION_SECRET must be set (random 32+ byte string)")
@@ -105,6 +111,29 @@ func splitCSV(v string) []string {
 	for _, p := range strings.Split(v, ",") {
 		if s := strings.TrimSpace(p); s != "" {
 			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// getenvEither returns the first non-empty variable, so the bare OIDC_*
+// spelling works alongside the canonical SPLAT_OIDC_* one.
+func getenvEither(fallback string, keys ...string) string {
+	for _, key := range keys {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			return v
+		}
+	}
+	return fallback
+}
+
+// parseGroupList splits a semicolon/comma-separated list of group names.
+func parseGroupList(s string) []string {
+	fields := strings.FieldsFunc(s, func(r rune) bool { return r == ';' || r == ',' })
+	out := make([]string, 0, len(fields))
+	for _, f := range fields {
+		if f = strings.TrimSpace(f); f != "" {
+			out = append(out, f)
 		}
 	}
 	return out

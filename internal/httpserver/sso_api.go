@@ -99,6 +99,7 @@ func (s *Server) apiSSOCallback(w http.ResponseWriter, r *http.Request) {
 		s.ssoFail(w, r, "server")
 		return
 	}
+	s.syncSSORole(r, &user, &claims)
 	token, expires, err := s.Auth.CreateSession(user.ID)
 	if err != nil {
 		s.Logger.Error("sso session", "error", err)
@@ -135,6 +136,30 @@ func (s *Server) ssoResolveUser(r *http.Request, claims *sso.Claims) (auth.User,
 	}
 	s.auditAs(u.ID, u.Username, clientIP(r), audit.UserCreated, "user", strconv.FormatInt(u.ID, 10), `{"via":"sso"}`)
 	return u, nil
+}
+
+// syncSSORole reconciles the global role with the IdP groups on every
+// login. With no admin groups configured, roles are left alone; SetRole
+// refuses to demote the break-glass primary admin (or the last admin),
+// so a refused demotion is logged and leaves the current role intact.
+func (s *Server) syncSSORole(r *http.Request, u *auth.User, claims *sso.Claims) {
+	if !s.SSO.AdminGroupsEnabled() {
+		return
+	}
+	role := auth.RoleMember
+	if s.SSO.IsAdmin(*claims) {
+		role = auth.RoleAdmin
+	}
+	if u.Role == role {
+		return
+	}
+	if err := s.Auth.SetRole(u.ID, role); err != nil {
+		s.Logger.Warn("sso role sync", "user", u.ID, "error", err)
+		return
+	}
+	s.auditAs(u.ID, u.Username, clientIP(r), audit.UserRoleChanged, "user",
+		strconv.FormatInt(u.ID, 10), `{"via":"sso","role":"`+role+`"}`)
+	u.Role = role
 }
 
 var ssoUsernameClean = regexp.MustCompile(`[^a-z0-9._-]+`)

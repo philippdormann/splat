@@ -101,6 +101,30 @@ func attachSSO(t *testing.T, f *fakeOIDC, s *Server) {
 	}
 }
 
+// attachSSOWithGroups wires SSO with group-based admin mapping enabled.
+func attachSSOWithGroups(t *testing.T, f *fakeOIDC, s *Server, groups []string, claim string) {
+	t.Helper()
+	s.SSO = sso.NewProvider(sso.Config{
+		Issuer: f.issuer, ClientID: "cid", ClientSecret: "sec",
+		Name: "TestID", Scopes: "openid email profile",
+		RedirectURL: "http://localhost:8080/api/v1/sso/callback",
+		AdminGroups: groups, GroupsClaim: claim,
+	}, "test-session-secret-for-2fa-tests")
+	if err := s.SSO.Discover(context.Background()); err != nil {
+		t.Fatalf("discover: %v", err)
+	}
+}
+
+func ssoRole(t *testing.T, s *Server, cookie string) string {
+	t.Helper()
+	rec := get(t, s, "/api/v1/me", cookie)
+	var me struct {
+		Role string `json:"role"`
+	}
+	jsonUnmarshal(t, rec.Body.Bytes(), &me)
+	return me.Role
+}
+
 // ssoLogin runs login → callback for the currently staged claims. The
 // flow nonce comes from the redirect's own state, so the minted token
 // always matches.
@@ -385,5 +409,105 @@ func TestUnreachableProviderKeepsOtherPathsWorking(t *testing.T) {
 	}
 	if code, _ := postEnvelope(t, s, p.ID, p.PublicKey, "11111111111111111111111111111111"); code != http.StatusOK {
 		t.Fatalf("envelope = %d, want 200", code)
+	}
+}
+
+func TestSSOGroupAdminSync(t *testing.T) {
+	s, a, _, _ := fullTestServer(t)
+	// Keep a separate break-glass admin so the SSO user is not the
+	// protected primary account and can be demoted again.
+	breakglass, err := a.CreateUser("breakglass", "password123", auth.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminCookie := sessionCookie(t, a, breakglass.ID)
+	f := newFakeOIDC(t)
+	attachSSOWithGroups(t, f, s, []string{"splat-admins"}, "")
+
+	// First login: matching group promotes the auto-provisioned member.
+	f.claims["groups"] = []string{"developers", "splat-admins"}
+	cookie, location := ssoLogin(t, s, f)
+	if location != "/" || cookie == "" {
+		t.Fatalf("login = %q cookie=%v", location, cookie != "")
+	}
+	if role := ssoRole(t, s, cookie); role != auth.RoleAdmin {
+		t.Fatalf("role = %q, want admin", role)
+	}
+	total, entries := auditEntries(t, s, adminCookie, "?action=users.role_changed")
+	if total != 1 || entries[0]["detail"] != `{"via":"sso","role":"admin"}` {
+		t.Fatalf("role audit = %d %+v", total, entries)
+	}
+
+	// Next login without the group demotes back to member.
+	f.claims["groups"] = []string{"developers"}
+	cookie2, _ := ssoLogin(t, s, f)
+	if role := ssoRole(t, s, cookie2); role != auth.RoleMember {
+		t.Fatalf("role after group removal = %q, want member", role)
+	}
+	total, _ = auditEntries(t, s, adminCookie, "?action=users.role_changed")
+	if total != 2 {
+		t.Fatalf("role audit after demotion = %d, want 2", total)
+	}
+}
+
+func TestSSOGroupAdminSyncKeepsBreakGlassAdmin(t *testing.T) {
+	s, a, _, _ := fullTestServer(t)
+	// The first user is the break-glass admin and cannot be demoted.
+	first, err := a.CreateUser("breakglass", "password123", auth.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.LinkSSO(first.ID, "sso@example.com", "other-issuer", "other-sub"); err != nil {
+		t.Fatal(err)
+	}
+	f := newFakeOIDC(t)
+	f.claims["groups"] = []string{"developers"}
+	attachSSOWithGroups(t, f, s, []string{"splat-admins"}, "")
+
+	cookie, location := ssoLogin(t, s, f)
+	if location != "/" || cookie == "" {
+		t.Fatalf("login = %q cookie=%v", location, cookie != "")
+	}
+	if role := ssoRole(t, s, cookie); role != auth.RoleAdmin {
+		t.Fatalf("break-glass role = %q, want admin", role)
+	}
+	if role := a.RoleOf(first.ID); role != auth.RoleAdmin {
+		t.Fatalf("stored break-glass role = %q, want admin", role)
+	}
+}
+
+func TestSSOGroupAdminSyncUnsetLeavesRoles(t *testing.T) {
+	s, a, _, _ := fullTestServer(t)
+	first, err := a.CreateUser("breakglass", "password123", auth.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.LinkSSO(first.ID, "sso@example.com", "other-issuer", "other-sub"); err != nil {
+		t.Fatal(err)
+	}
+	f := newFakeOIDC(t)
+	f.claims["groups"] = []string{"developers"} // would demote if mapping were on
+	attachSSO(t, f, s)                          // no admin groups configured
+
+	cookie, _ := ssoLogin(t, s, f)
+	if role := ssoRole(t, s, cookie); role != auth.RoleAdmin {
+		t.Fatalf("role = %q, want untouched admin", role)
+	}
+	total, _ := auditEntries(t, s, cookie, "?action=users.role_changed")
+	if total != 0 {
+		t.Fatalf("unexpected role audit = %d", total)
+	}
+}
+
+func TestSSOGroupAdminSyncCustomClaim(t *testing.T) {
+	s, _, _, _ := fullTestServer(t)
+	f := newFakeOIDC(t)
+	f.claims["realm_groups"] = []string{"splat-admins"}
+	f.claims["groups"] = []string{"unrelated"}
+	attachSSOWithGroups(t, f, s, []string{"splat-admins"}, "realm_groups")
+
+	cookie, _ := ssoLogin(t, s, f)
+	if role := ssoRole(t, s, cookie); role != auth.RoleAdmin {
+		t.Fatalf("role = %q, want admin from custom claim", role)
 	}
 }

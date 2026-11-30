@@ -153,6 +153,8 @@ func main() {
 			Scopes:              cfg.OIDCScopes,
 			RedirectURL:         strings.TrimSuffix(cfg.PublicURL, "/") + "/api/v1/sso/callback",
 			AdditionalAudiences: cfg.OIDCAdditionalTrustedAudiences,
+			AdminGroups:         cfg.OIDCAdminGroups,
+			GroupsClaim:         cfg.OIDCGroupsClaim,
 		}, cfg.SessionSecret)
 		logger.Info("sso configured", "issuer", cfg.OIDCIssuer)
 	}

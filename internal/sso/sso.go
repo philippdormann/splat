@@ -42,6 +42,12 @@ type Config struct {
 	// Providers such as Zitadel/Keycloak may add audiences that are not
 	// the client ID; listing them here keeps those tokens valid.
 	AdditionalAudiences []string
+	// AdminGroups, when non-empty, makes a login an instance admin iff
+	// one of these names is in the configured groups claim. Empty
+	// disables group-based role sync entirely.
+	AdminGroups []string
+	// GroupsClaim names the ID-token claim with the user's groups.
+	GroupsClaim string
 }
 
 // Enabled reports whether SSO is configured.
@@ -69,6 +75,7 @@ type Claims struct {
 	EmailVerified     bool
 	Name              string
 	PreferredUsername string
+	Groups            []string
 }
 
 // Provider caches discovery + signing keys for one issuer.
@@ -175,6 +182,54 @@ func (p *Provider) runDiscovery(ctx context.Context, logger *slog.Logger, min, m
 			delay = max
 		}
 	}
+}
+
+// AdminGroupsEnabled reports whether the IdP decides instance admins.
+func (p *Provider) AdminGroupsEnabled() bool { return len(p.cfg.AdminGroups) > 0 }
+
+// IsAdmin reports whether the login carries one of the configured admin
+// groups. Callers must check AdminGroupsEnabled first: with no groups
+// configured, roles are left untouched rather than reset to member.
+func (p *Provider) IsAdmin(c Claims) bool {
+	for _, group := range c.Groups {
+		for _, admin := range p.cfg.AdminGroups {
+			if group == admin {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (p *Provider) groupsClaim() string {
+	if p.cfg.GroupsClaim != "" {
+		return p.cfg.GroupsClaim
+	}
+	return "groups"
+}
+
+// groupsFromClaim accepts the usual JSON array of strings and the single
+// string some providers emit for a lone group.
+func groupsFromClaim(raw json.RawMessage) []string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(raw, &items); err == nil {
+		out := make([]string, 0, len(items))
+		for _, item := range items {
+			var s string
+			if json.Unmarshal(item, &s) == nil && s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil && s != "" {
+		return []string{s}
+	}
+	return nil
 }
 
 // discovery fetches and caches the provider metadata.
@@ -535,6 +590,10 @@ func (p *Provider) VerifyIDToken(ctx context.Context, raw, nonce string) (Claims
 	if err := json.Unmarshal(pb, &c); err != nil {
 		return Claims{}, errors.New("oidc: malformed claims")
 	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(pb, &fields); err != nil {
+		return Claims{}, errors.New("oidc: malformed claims")
+	}
 	if normIssuer(c.Issuer) != normIssuer(p.cfg.Issuer) {
 		return Claims{}, errors.New("oidc: issuer mismatch")
 	}
@@ -561,6 +620,7 @@ func (p *Provider) VerifyIDToken(ctx context.Context, raw, nonce string) (Claims
 		Subject: c.Subject, Email: strings.TrimSpace(c.Email),
 		Name: c.Name, PreferredUsername: c.PreferredUsername,
 		EmailVerified: true,
+		Groups:        groupsFromClaim(fields[p.groupsClaim()]),
 	}
 	if c.EmailVerified != nil {
 		out.EmailVerified = *c.EmailVerified
