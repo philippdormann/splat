@@ -228,7 +228,13 @@
     try {
       data = await api.settings();
       traceURL = data.traceURLTemplate;
-      forgeForm = data.forgeTemplate ?? forgeForm;
+      const tpl = data.forgeTemplate;
+      forgeForm = {
+        labels: tpl?.labels ?? [],
+        titlePrefix: tpl?.titlePrefix ?? "",
+        footer: tpl?.footer ?? "",
+        assigneeMap: tpl?.assigneeMap ?? {},
+      };
       forgeLabels = forgeForm.labels.join(", ");
       forgeAssignees = Object.entries(forgeForm.assigneeMap).map(([u, gh]) => `${u}=${gh}`).join("\n");
       await loadStorage();
