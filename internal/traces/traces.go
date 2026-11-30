@@ -52,6 +52,14 @@ type Span struct {
 // pathological overflow, keeping the earliest spans.
 const MaxSpans = 500
 
+const (
+	// Descriptions shorter than this stay in the span row: the shared
+	// table would cost more than the text it saves.
+	inlineDescriptionMax = 64
+	// Keep the previous truncation bound for oversized descriptions.
+	maxDescriptionLen = 500
+)
+
 // Insert persists one parsed transaction and its spans. Retried deliveries
 // (same event_id) are deduplicated: the second insert is a no-op.
 func (s *Store) Insert(projectID int64, defaultEnv string, txn *sentryprotocol.Transaction) error {
@@ -137,28 +145,87 @@ func (s *Store) insertSpans(txnID, projectID int64, traceID string, spans []sent
 	}
 	stmt, err := tx.Prepare(`INSERT INTO spans
 		(transaction_id, project_id, trace_id, span_id, parent_span_id, op,
-		 description, status, start_timestamp, timestamp, duration_ms)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		 description, description_id, status, start_timestamp, timestamp, duration_ms)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		tx.Rollback()
 		return err
 	}
 	defer stmt.Close()
+
+	// One batch is one transaction, so track uses per description here: a
+	// value seen only once stays inline instead of leaving a shared row.
+	type descRef struct {
+		id      int64
+		text    string
+		created bool
+		uses    int
+	}
+	refs := map[string]*descRef{}
 	for _, sp := range spans {
 		start, end := sp.StartEnd()
 		desc := sp.Description
-		if len(desc) > 500 {
-			desc = desc[:500] + "…"
+		if len(desc) > maxDescriptionLen {
+			desc = desc[:maxDescriptionLen] + "…"
+		}
+		var descID any // NULL keeps the text inline
+		if len(desc) >= inlineDescriptionMax {
+			ref := refs[desc]
+			if ref == nil {
+				id, created, err := s.descriptionID(tx, projectID, desc)
+				if err != nil {
+					tx.Rollback()
+					return err
+				}
+				ref = &descRef{id: id, text: desc, created: created}
+				refs[desc] = ref
+			}
+			ref.uses++
+			descID = ref.id
+			desc = ""
 		}
 		if _, err := stmt.Exec(txnID, projectID, firstNonEmpty(sp.TraceID, traceID),
-			sp.SpanID, sp.ParentSpanID, sp.Op, desc, sp.Status,
+			sp.SpanID, sp.ParentSpanID, sp.Op, desc, descID, sp.Status,
 			start.UTC().Format(time.RFC3339Nano), end.UTC().Format(time.RFC3339Nano),
 			sp.DurationMS()); err != nil {
 			tx.Rollback()
 			return err
 		}
 	}
+	// A newly created row used by a single span is not worth keeping: its
+	// only reference is that span, so move the text back inline and drop
+	// the row. Rows reused here or created by earlier batches stay shared.
+	for _, ref := range refs {
+		if ref.created && ref.uses == 1 {
+			if _, err := tx.Exec(`UPDATE spans SET description = ?, description_id = NULL WHERE description_id = ?`,
+				ref.text, ref.id); err != nil {
+				tx.Rollback()
+				return err
+			}
+			if _, err := tx.Exec(`DELETE FROM span_descriptions WHERE id = ?`, ref.id); err != nil {
+				tx.Rollback()
+				return err
+			}
+		}
+	}
 	return tx.Commit()
+}
+
+// descriptionID returns the shared row for text, creating it if absent. The
+// boolean reports whether this batch created the row.
+func (s *Store) descriptionID(tx *database.Tx, projectID int64, text string) (int64, bool, error) {
+	res, err := tx.Exec(`INSERT INTO span_descriptions (project_id, description) VALUES (?, ?)
+		ON CONFLICT (project_id, description) DO NOTHING`, projectID, text)
+	if err != nil {
+		return 0, false, err
+	}
+	created, _ := res.RowsAffected()
+	var id int64
+	if err := tx.QueryRow(`SELECT id FROM span_descriptions WHERE project_id = ? AND description = ?`,
+		projectID, text).Scan(&id); err != nil {
+		return 0, false, err
+	}
+	return id, created == 1, nil
 }
 
 // Recent lists the newest transactions of a project.
@@ -219,9 +286,12 @@ func (s *Store) Trace(projectID int64, traceID string) ([]Transaction, []Span, e
 		return nil, nil, err
 	}
 
-	spanRows, err := s.db.Query(`SELECT id, transaction_id, trace_id, span_id, parent_span_id,
-		op, description, status, start_timestamp, timestamp, duration_ms
-		FROM spans WHERE project_id = ? AND trace_id = ? ORDER BY start_timestamp`,
+	// Shared descriptions live in span_descriptions; inline ones stay in
+	// spans.description. COALESCE keeps the API/MCP shape unchanged.
+	spanRows, err := s.db.Query(`SELECT s.id, s.transaction_id, s.trace_id, s.span_id, s.parent_span_id,
+		s.op, COALESCE(d.description, s.description), s.status, s.start_timestamp, s.timestamp, s.duration_ms
+		FROM spans s LEFT JOIN span_descriptions d ON d.id = s.description_id
+		WHERE s.project_id = ? AND s.trace_id = ? ORDER BY s.start_timestamp`,
 		projectID, traceID)
 	if err != nil {
 		return nil, nil, err
@@ -244,11 +314,17 @@ func (s *Store) Trace(projectID int64, traceID string) ([]Transaction, []Span, e
 }
 
 // SweepBefore deletes transactions older than cutoff (spans cascade via
-// FK), returning the transaction count removed.
+// FK), returning the transaction count removed. Descriptions no span
+// references any more are dropped with them.
 func (s *Store) SweepBefore(projectID int64, cutoff time.Time) (int64, error) {
 	res, err := s.db.Exec(`DELETE FROM transactions WHERE project_id = ? AND timestamp < ?`,
 		projectID, cutoff.UTC().Format(time.RFC3339Nano))
 	if err != nil {
+		return 0, err
+	}
+	if _, err := s.db.Exec(`DELETE FROM span_descriptions WHERE project_id = ?
+		AND NOT EXISTS (SELECT 1 FROM spans WHERE spans.description_id = span_descriptions.id)`,
+		projectID); err != nil {
 		return 0, err
 	}
 	return res.RowsAffected()

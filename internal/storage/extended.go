@@ -616,6 +616,10 @@ func (s *Store) enforceRetention(ctx context.Context, rs RetentionSettings, proj
 					removed["transactions"] += n
 				}
 			}
+			// Spans are gone with their transactions, so drop any
+			// description no surviving span references.
+			_, _ = s.db.ExecContext(ctx, `DELETE FROM span_descriptions WHERE project_id = ?
+				AND NOT EXISTS (SELECT 1 FROM spans WHERE spans.description_id = span_descriptions.id)`, pid)
 		}
 		if w.LogsDays != nil {
 			cutoff := now.AddDate(0, 0, -*w.LogsDays).Format(time.RFC3339Nano)

@@ -119,6 +119,13 @@ func (s *Sweeper) SweepNow(ctx context.Context) (deleted int64, byProject map[in
 			deleted += n
 			byProject[p.id] += n
 		}
+		// Spans cascade from their transactions; shared descriptions with
+		// no remaining span are dead weight and must not accumulate.
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM span_descriptions WHERE project_id = ?
+			AND NOT EXISTS (SELECT 1 FROM spans WHERE spans.description_id = span_descriptions.id)`,
+			p.id); err != nil {
+			s.logger.Error("retention: delete unused span descriptions", "error", err, "project_id", p.id)
+		}
 	}
 	return deleted, byProject, firstErr
 }

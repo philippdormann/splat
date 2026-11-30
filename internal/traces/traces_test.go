@@ -1,6 +1,7 @@
 package traces
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -72,6 +73,107 @@ func TestInsertRecentAndTrace(t *testing.T) {
 	}
 	if txns, spans, err := s.Trace(1, "nope"); err != nil || len(txns) != 0 || len(spans) != 0 {
 		t.Fatalf("unknown trace = %d/%d, %v", len(txns), len(spans), err)
+	}
+}
+
+func TestSpanDescriptionDedupe(t *testing.T) {
+	db, err := database.Open(filepath.Join(t.TempDir(), "dedupe.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO projects (name, slug, public_key) VALUES ('t', 't', 'k')`); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(db)
+
+	// A repeated SQL description, a short one, and a one-off long URL.
+	sql := "SELECT id, name, email FROM users WHERE organization_id = 42 AND active = true ORDER BY created_at DESC LIMIT 100"
+	oneOff := "https://example.com/api/orders/9f8e7d6c5b4a39281706/receipt/download"
+	ts := json.RawMessage("1719398400.0")
+	te := json.RawMessage("1719398400.25")
+	txn := &sentryprotocol.Transaction{
+		EventID:        "dedupe-1",
+		Name:           "GET /api/users",
+		StartTimestamp: ts,
+		Timestamp:      te,
+		Contexts:       json.RawMessage(`{"trace":{"trace_id":"t-dedupe","span_id":"s-root"}}`),
+		Spans: []sentryprotocol.Span{
+			{SpanID: "s1", Op: "db", Description: sql, StartTimestamp: ts, Timestamp: te},
+			{SpanID: "s2", Op: "db", Description: sql, StartTimestamp: ts, Timestamp: te},
+			{SpanID: "s3", Op: "cache", Description: "cache get", StartTimestamp: ts, Timestamp: te},
+			{SpanID: "s4", Op: "http", Description: oneOff, StartTimestamp: ts, Timestamp: te},
+		},
+	}
+	if err := s.Insert(1, "production", txn); err != nil {
+		t.Fatal(err)
+	}
+
+	// Only the repeated long description earns a shared row; the short
+	// and single-use long values stay inline.
+	var count int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM span_descriptions`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("description rows = %d, want 1", count)
+	}
+	var stored string
+	if err := db.QueryRow(`SELECT description FROM span_descriptions`).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != sql {
+		t.Fatalf("stored description = %q, want %q", stored, sql)
+	}
+	var shared, inline int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM spans WHERE description_id IS NOT NULL`).Scan(&shared); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM spans WHERE description_id IS NULL AND description <> ''`).Scan(&inline); err != nil {
+		t.Fatal(err)
+	}
+	if shared != 2 || inline != 2 {
+		t.Fatalf("shared/inline spans = %d/%d, want 2/2", shared, inline)
+	}
+
+	// Reuse from a later transaction references the existing row.
+	txn.EventID = "dedupe-2"
+	txn.Spans = []sentryprotocol.Span{
+		{SpanID: "s5", Op: "db", Description: sql, StartTimestamp: ts, Timestamp: te},
+	}
+	if err := s.Insert(1, "production", txn); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM span_descriptions`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("description rows after reuse = %d, want 1", count)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM spans WHERE description_id IS NOT NULL`).Scan(&shared); err != nil {
+		t.Fatal(err)
+	}
+	if shared != 3 {
+		t.Fatalf("shared spans after reuse = %d, want 3", shared)
+	}
+
+	// Readers still see the original descriptions, unchanged.
+	_, spans, err := s.Trace(1, "t-dedupe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"s1": sql, "s2": sql, "s3": "cache get", "s4": oneOff, "s5": sql}
+	if len(spans) != len(want) {
+		t.Fatalf("spans = %d, want %d", len(spans), len(want))
+	}
+	for _, sp := range spans {
+		if got := want[sp.SpanID]; sp.Description != got {
+			t.Fatalf("span %s description = %q, want %q", sp.SpanID, sp.Description, got)
+		}
+		delete(want, sp.SpanID)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing spans: %v", want)
 	}
 }
 
