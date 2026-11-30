@@ -50,11 +50,11 @@ func (t IssueTemplate) Normalize() IssueTemplate {
 func (s *Store) GetTemplate() IssueTemplate {
 	var raw string
 	if err := s.db.QueryRow(`SELECT value FROM instance_settings WHERE key = ?`, templateKey).Scan(&raw); err != nil {
-		return IssueTemplate{}
+		return IssueTemplate{}.Normalize()
 	}
 	var t IssueTemplate
 	if err := json.Unmarshal([]byte(raw), &t); err != nil {
-		return IssueTemplate{}
+		return IssueTemplate{}.Normalize()
 	}
 	return t.Normalize()
 }

@@ -1589,7 +1589,9 @@ func platformsJSON() []map[string]string {
 
 func (s *Server) apiSettingsData() map[string]any {
 	traceTmpl, _ := s.Tracing.GetURLTemplate()
-	var forgeTemplate repolink.IssueTemplate
+	// Keep the JSON shape stable ([] and {} instead of null) so clients can
+	// iterate over labels/assignees even before a template was ever saved.
+	forgeTemplate := repolink.IssueTemplate{}.Normalize()
 	if s.RepoLinks != nil {
 		forgeTemplate = s.RepoLinks.GetTemplate()
 	}

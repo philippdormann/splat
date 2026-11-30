@@ -19,6 +19,22 @@ func TestForgeTemplateSettingsAPI(t *testing.T) {
 	adminCookie := sessionCookie(t, a, admin.ID)
 	memberCookie := sessionCookie(t, a, member.ID)
 
+	// An unconfigured template must serialize as []/{}, not null: the UI
+	// iterates over labels and assignees right after loading settings.
+	defaultRec := get(t, s, "/api/v1/settings", adminCookie)
+	var defaults struct {
+		ForgeTemplate struct {
+			Labels      []string          `json:"labels"`
+			AssigneeMap map[string]string `json:"assigneeMap"`
+		} `json:"forgeTemplate"`
+	}
+	if err := json.Unmarshal(defaultRec.Body.Bytes(), &defaults); err != nil {
+		t.Fatal(err)
+	}
+	if defaults.ForgeTemplate.Labels == nil || defaults.ForgeTemplate.AssigneeMap == nil {
+		t.Fatalf("unconfigured forge template = %s, want empty arrays/objects", defaultRec.Body.String())
+	}
+
 	if rec := postJSON(t, s, http.MethodPut, "/api/v1/settings/forge", memberCookie,
 		`{"labels":["bug"]}`); rec.Code != http.StatusForbidden {
 		t.Fatalf("member forge settings = %d, want 403", rec.Code)
