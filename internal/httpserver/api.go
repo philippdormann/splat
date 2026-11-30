@@ -1038,7 +1038,8 @@ func (s *Server) apiProjectsList(w http.ResponseWriter, r *http.Request) {
 			"id": p.ID, "name": p.Name, "slug": p.Slug,
 			"defaultEnvironment": p.DefaultEnvironment, "enabled": p.Enabled,
 			"retentionDays": p.RetentionDays, "platform": p.Platform,
-			"platformLabel": plat.Label, "createdAt": p.CreatedAt,
+			"autoResolveAfterSeconds": p.AutoResolveAfterSeconds,
+			"platformLabel":           plat.Label, "createdAt": p.CreatedAt,
 		}
 		if statsOn && batch != nil {
 			if st, ok := batch[p.ID]; ok {
@@ -1122,6 +1123,7 @@ func (s *Server) apiProjectDetailByID(w http.ResponseWriter, r *http.Request, id
 			"id": p.ID, "name": p.Name, "slug": p.Slug,
 			"defaultEnvironment": p.DefaultEnvironment, "enabled": p.Enabled,
 			"retentionDays": p.RetentionDays, "platform": p.Platform,
+			"autoResolveAfterSeconds": p.AutoResolveAfterSeconds,
 			"createdAt": p.CreatedAt,
 		},
 		"dsn": dsn, "stats": map[string]any{"events7d": stats.Events7d, "unresolved": stats.Unresolved},
@@ -1142,11 +1144,12 @@ func (s *Server) apiProjectUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Name               *string `json:"name"`
-		DefaultEnvironment *string `json:"defaultEnvironment"`
-		Platform           *string `json:"platform"`
-		RetentionDays      *int    `json:"retentionDays"`
-		Enabled            *bool   `json:"enabled"`
+		Name                    *string `json:"name"`
+		DefaultEnvironment      *string `json:"defaultEnvironment"`
+		Platform                *string `json:"platform"`
+		RetentionDays           *int    `json:"retentionDays"`
+		AutoResolveAfterSeconds *int    `json:"autoResolveAfterSeconds"`
+		Enabled                 *bool   `json:"enabled"`
 	}
 	if !decodeJSON(r, &input) {
 		writeAPIError(w, http.StatusBadRequest, "invalid JSON")
@@ -1173,12 +1176,20 @@ func (s *Server) apiProjectUpdate(w http.ResponseWriter, r *http.Request) {
 	if input.RetentionDays != nil {
 		ret = *input.RetentionDays
 	}
+	auto := p.AutoResolveAfterSeconds
+	if input.AutoResolveAfterSeconds != nil {
+		auto = *input.AutoResolveAfterSeconds
+		if auto < 0 || (auto > 0 && (auto < projects.MinAutoResolveAfterSeconds || auto > projects.MaxAutoResolveAfterSeconds)) {
+			writeAPIError(w, http.StatusBadRequest, "autoResolveAfterSeconds must be 0 (off) or 3600-2592000 (1h-30d)")
+			return
+		}
+	}
 	if input.Enabled != nil {
 		if err := s.Projects.SetEnabled(id, *input.Enabled); err != nil {
 			s.Logger.Error("update project enabled", "error", err)
 		}
 	}
-	if err := s.Projects.UpdateSettings(id, name, defEnv, plat, ret); err != nil {
+	if err := s.Projects.UpdateSettings(id, name, defEnv, plat, ret, auto); err != nil {
 		s.Logger.Error("update project settings", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal error")
 		return

@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestLoadReadsSplatEnv(t *testing.T) {
@@ -18,6 +19,9 @@ func TestLoadReadsSplatEnv(t *testing.T) {
 	}
 	if c.DatabasePath != "data/splat.db" {
 		t.Fatalf("DatabasePath = %q", c.DatabasePath)
+	}
+	if c.AutoResolveSweep != 5*time.Minute {
+		t.Fatalf("AutoResolveSweep = %v, want 5m", c.AutoResolveSweep)
 	}
 }
 

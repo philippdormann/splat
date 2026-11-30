@@ -25,9 +25,37 @@ type Project struct {
 	RetentionDays      int
 	Platform           string
 	CreatedAt          time.Time
+	// AutoResolveAfterSeconds is the inactivity window for automatic issue
+	// resolution. 0 (default) leaves the feature off; non-zero values are
+	// clamped to the supported 1h-30d range.
+	AutoResolveAfterSeconds int
 }
 
+// Automatic resolution is deliberately opt-in and bounded: an hour is the
+// shortest useful quiet period, thirty days the longest before a stale
+// issue is better left to a human.
+const (
+	MinAutoResolveAfterSeconds = 60 * 60
+	MaxAutoResolveAfterSeconds = 30 * 24 * 60 * 60
+)
+
 var ErrNotFound = errors.New("project not found")
+
+// normalizeAutoResolveAfter keeps direct store callers (and old rows) inside
+// the supported range. 0 always means off; a positive value below the floor
+// becomes an hour, one above the ceiling thirty days.
+func normalizeAutoResolveAfter(seconds int) int {
+	if seconds <= 0 {
+		return 0
+	}
+	if seconds < MinAutoResolveAfterSeconds {
+		return MinAutoResolveAfterSeconds
+	}
+	if seconds > MaxAutoResolveAfterSeconds {
+		return MaxAutoResolveAfterSeconds
+	}
+	return seconds
+}
 
 type Store struct{ db *database.DB }
 
@@ -82,7 +110,7 @@ func scanProject(row interface{ Scan(...any) error }) (*Project, error) {
 	var p Project
 	var enabled int
 	var createdAt string
-	if err := row.Scan(&p.ID, &p.Name, &p.Slug, &p.PublicKey, &enabled, &p.DefaultEnvironment, &p.RetentionDays, &p.Platform, &createdAt); err != nil {
+	if err := row.Scan(&p.ID, &p.Name, &p.Slug, &p.PublicKey, &enabled, &p.DefaultEnvironment, &p.RetentionDays, &p.Platform, &createdAt, &p.AutoResolveAfterSeconds); err != nil {
 		return nil, err
 	}
 	p.Enabled = enabled != 0
@@ -109,7 +137,7 @@ func parseCreatedAt(s string) time.Time {
 	return time.Time{}
 }
 
-const selectCols = `id, name, slug, public_key, enabled, default_environment, retention_days, platform, created_at`
+const selectCols = `id, name, slug, public_key, enabled, default_environment, retention_days, platform, created_at, auto_resolve_after_seconds`
 
 func (s *Store) Get(id int64) (*Project, error) {
 	row := s.db.QueryRow(`SELECT `+selectCols+` FROM projects WHERE id = ?`, id)
@@ -167,13 +195,14 @@ func (s *Store) SetEnabled(id int64, enabled bool) error {
 	return err
 }
 
-func (s *Store) UpdateSettings(id int64, name, defaultEnvironment, platform string, retentionDays int) error {
+func (s *Store) UpdateSettings(id int64, name, defaultEnvironment, platform string, retentionDays, autoResolveAfterSeconds int) error {
 	if defaultEnvironment == "" {
 		defaultEnvironment = "production"
 	}
 	if retentionDays < 0 {
 		retentionDays = 0
 	}
+	autoResolveAfterSeconds = normalizeAutoResolveAfter(autoResolveAfterSeconds)
 	if !platforms.Valid(platform) {
 		platform = platforms.DefaultID
 	}
@@ -181,12 +210,12 @@ func (s *Store) UpdateSettings(id int64, name, defaultEnvironment, platform stri
 		// Blank submissions (shouldn't normally happen, the field is
 		// required client-side) keep the existing name rather than
 		// clearing it - a project with no name is worse than a no-op.
-		_, err := s.db.Exec(`UPDATE projects SET default_environment = ?, retention_days = ?, platform = ? WHERE id = ?`,
-			defaultEnvironment, retentionDays, platform, id)
+		_, err := s.db.Exec(`UPDATE projects SET default_environment = ?, retention_days = ?, platform = ?, auto_resolve_after_seconds = ? WHERE id = ?`,
+			defaultEnvironment, retentionDays, platform, autoResolveAfterSeconds, id)
 		return err
 	}
-	_, err := s.db.Exec(`UPDATE projects SET name = ?, default_environment = ?, retention_days = ?, platform = ? WHERE id = ?`,
-		name, defaultEnvironment, retentionDays, platform, id)
+	_, err := s.db.Exec(`UPDATE projects SET name = ?, default_environment = ?, retention_days = ?, platform = ?, auto_resolve_after_seconds = ? WHERE id = ?`,
+		name, defaultEnvironment, retentionDays, platform, autoResolveAfterSeconds, id)
 	return err
 }
 

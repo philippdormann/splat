@@ -66,6 +66,16 @@
     { id: "repository", label: "Repository", icon: GitBranch },
     { id: "access", label: "Access", icon: Users, adminOnly: true },
   ];
+  const autoResolveOptions = [
+    { seconds: 0, label: "Off" },
+    { seconds: 3600, label: "After 1 hour" },
+    { seconds: 6 * 3600, label: "After 6 hours" },
+    { seconds: 24 * 3600, label: "After 1 day" },
+    { seconds: 3 * 24 * 3600, label: "After 3 days" },
+    { seconds: 7 * 24 * 3600, label: "After 7 days" },
+    { seconds: 14 * 24 * 3600, label: "After 14 days" },
+    { seconds: 30 * 24 * 3600, label: "After 30 days" },
+  ];
   const ptabIds = ptabs.map((t) => t.id);
   const urlTab = queryParam(window.location.search, "tab");
   // Deep routes (/projects/6/logs) win over ?tab=, which wins over the
@@ -314,6 +324,7 @@
       defaultEnvironment: data.project.defaultEnvironment,
       platform: data.project.platform,
       retentionDays: data.project.retentionDays,
+      autoResolveAfterSeconds: data.project.autoResolveAfterSeconds,
       enabled: data.project.enabled,
     });
     data = updated;
@@ -515,6 +526,13 @@
             <select class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" bind:value={data.project.platform}>
               {#each data.platforms as p}<option value={p.id}>{p.label}</option>{/each}
             </select>
+          </div>
+          <div class="space-y-1">
+            <label class="text-xs">Auto-resolve quiet issues</label>
+            <select class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" bind:value={data.project.autoResolveAfterSeconds}>
+              {#each autoResolveOptions as opt}<option value={opt.seconds}>{opt.label}</option>{/each}
+            </select>
+            <p class="text-xs text-muted-foreground">Resolve issues after this long with no new events. Reopening one by hand leaves it alone for the same window.</p>
           </div>
         </div>
         <label class="flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={data.project.enabled} /> Enabled</label>

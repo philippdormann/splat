@@ -205,6 +205,7 @@ export const api = {
       defaultEnvironment?: string;
       platform?: string;
       retentionDays?: number;
+      autoResolveAfterSeconds?: number;
       enabled?: boolean;
     },
   ) =>
@@ -691,6 +692,7 @@ export interface ProjectListItem {
   defaultEnvironment: string;
   enabled: boolean;
   retentionDays: number;
+  autoResolveAfterSeconds: number;
   platformLabel: string;
   events7d: number;
   unresolved: number;
@@ -704,6 +706,7 @@ export interface ProjectDetail {
     defaultEnvironment: string;
     enabled: boolean;
     retentionDays: number;
+    autoResolveAfterSeconds: number;
     platform: string;
     createdAt: string;
   };

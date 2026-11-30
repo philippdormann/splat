@@ -10,16 +10,17 @@ import (
 )
 
 type Config struct {
-	Addr            string
-	DatabasePath    string
-	DatabaseURL     string
-	DBDriver        string // "sqlite" (default) or "postgres"
-	PublicURL       string // used to build DSNs and notification links, e.g. https://errors.example.com
-	AdminUsername   string
-	AdminPassword   string // only used to bootstrap the first admin user if none exists
-	SessionSecret   string
-	RetentionSweep  time.Duration
-	ShutdownTimeout time.Duration
+	Addr             string
+	DatabasePath     string
+	DatabaseURL      string
+	DBDriver         string // "sqlite" (default) or "postgres"
+	PublicURL        string // used to build DSNs and notification links, e.g. https://errors.example.com
+	AdminUsername    string
+	AdminPassword    string // only used to bootstrap the first admin user if none exists
+	SessionSecret    string
+	RetentionSweep   time.Duration
+	AutoResolveSweep time.Duration
+	ShutdownTimeout  time.Duration
 	// OIDC SSO (generic provider via discovery). Empty issuer disables SSO.
 	OIDCIssuer       string
 	OIDCClientID     string
@@ -54,6 +55,7 @@ func Load() (Config, error) {
 		AdminPassword:                  getenv("SPLAT_ADMIN_PASSWORD", ""),
 		SessionSecret:                  getenv("SPLAT_SESSION_SECRET", ""),
 		RetentionSweep:                 getenvDuration("SPLAT_RETENTION_SWEEP", time.Hour),
+		AutoResolveSweep:               getenvDuration("SPLAT_AUTO_RESOLVE_SWEEP", 5*time.Minute),
 		OIDCIssuer:                     getenv("SPLAT_OIDC_ISSUER", ""),
 		OIDCClientID:                   getenv("SPLAT_OIDC_CLIENT_ID", ""),
 		OIDCClientSecret:               getenv("SPLAT_OIDC_CLIENT_SECRET", ""),
@@ -65,8 +67,7 @@ func Load() (Config, error) {
 		LogLevel:                       getenv("SPLAT_LOG_LEVEL", "info"),
 		CookieSecure:                   getenvBool("SPLAT_COOKIE_SECURE", true),
 		OIDCAdminGroups:                parseGroupList(getenvEither("", "SPLAT_OIDC_ADMIN_GROUPS", "OIDC_ADMIN_GROUPS")),
-		OIDCGroupsClaim:                getenvEither("groups", "SPLAT_OIDC_GROUPS_CLAIM", "OIDC_GROUPS_CLAIM"),
-	}
+		OIDCGroupsClaim:                getenvEither("groups", "SPLAT_OIDC_GROUPS_CLAIM", "OIDC_GROUPS_CLAIM")}
 	if c.SessionSecret == "" {
 		return c, fmt.Errorf("SPLAT_SESSION_SECRET must be set (random 32+ byte string)")
 	}

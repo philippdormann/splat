@@ -37,6 +37,7 @@ const (
 	ProjectDeleted    = "projects.deleted"
 	SettingsSaved     = "settings.saved"
 	RuleChanged       = "rules.changed"
+	IssueAutoResolved = "issues.auto_resolved"
 	APIKeyChanged     = "api_keys.changed"
 	SecurityChanged   = "security.policy_changed"
 	QuotaChanged      = "projects.quota_changed"

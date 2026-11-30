@@ -603,6 +603,10 @@
             "type": "integer",
             "description": "0 keeps events forever (the default)."
           },
+          "autoResolveAfterSeconds": {
+            "type": "integer",
+            "description": "Seconds of inactivity before an issue is auto-resolved; 0 (default) is off, otherwise 3600-2592000 (1h-30d)."
+          },
           "platform": {
             "type": "string"
           },
@@ -2072,6 +2076,10 @@
                   "retentionDays": {
                     "type": "integer",
                     "description": "0 keeps events forever (the default)."
+                  },
+                  "autoResolveAfterSeconds": {
+                    "type": "integer",
+                    "description": "0 (default) disables auto-resolution; otherwise 3600-2592000 seconds (1h-30d)."
                   },
                   "enabled": {
                     "type": "boolean"

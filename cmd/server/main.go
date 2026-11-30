@@ -15,6 +15,7 @@ import (
 	"github.com/philippdormann/splat/internal/apikeys"
 	"github.com/philippdormann/splat/internal/audit"
 	"github.com/philippdormann/splat/internal/auth"
+	"github.com/philippdormann/splat/internal/autoresolve"
 	"github.com/philippdormann/splat/internal/config"
 	"github.com/philippdormann/splat/internal/dashboard"
 	"github.com/philippdormann/splat/internal/database"
@@ -161,6 +162,7 @@ func main() {
 	}
 
 	sweeper := retention.NewSweeper(db, logger)
+	autoResolver := autoresolve.NewSweeper(db, logger)
 
 	var reg *metrics.Registry
 	if cfg.MetricsEnabled {
@@ -225,6 +227,8 @@ func main() {
 	go notif.RunWorker(ctx, 5*time.Second)
 
 	go sweeper.Run(ctx, cfg.RetentionSweep)
+
+	go autoResolver.Run(ctx, cfg.AutoResolveSweep)
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Addr,

@@ -244,6 +244,7 @@ func (s *Store) upsertPostgres(ctx context.Context, projectID int64, fingerprint
 			event_count = event_count + 1,
 			last_seen = ?,
 			status = ?,
+			manually_reopened_at = '',
 			muted_until = ?,
 			muted_until_count = ?,
 			resolved_in_release = ?,
@@ -313,6 +314,7 @@ func (s *Store) upsertTx(ctx context.Context, conn *database.Conn, projectID int
 			event_count = event_count + 1,
 			last_seen = ?,
 			status = ?,
+			manually_reopened_at = '',
 			muted_until = ?,
 			muted_until_count = ?,
 			resolved_in_release = ?,
@@ -539,8 +541,15 @@ func (s *Store) SetStatus(id int64, status Status) error {
 	}
 	// Leaving muted clears the mute timestamp and any countdown; resolving
 	// plainly clears any release pin (see ResolveInNextRelease). Any other
-	// transition leaves the rest alone.
-	_, err := s.db.Exec(`UPDATE issues SET status = ?, muted_until = '', muted_until_count = 0, resolved_in_release = '' WHERE id = ?`, status, id)
+	// transition leaves the rest alone. A manual reopen is timestamped so
+	// the auto-resolver can leave a freshly triaged issue alone for one
+	// inactivity window; ingested events clear the marker instead.
+	q := `UPDATE issues SET status = ?, muted_until = '', muted_until_count = 0, resolved_in_release = ''`
+	if status == StatusUnresolved {
+		_, err := s.db.Exec(q+`, manually_reopened_at = ? WHERE id = ?`, status, time.Now().UTC().Format(time.RFC3339Nano), id)
+		return err
+	}
+	_, err := s.db.Exec(q+` WHERE id = ?`, status, id)
 	return err
 }
 
@@ -631,14 +640,20 @@ func (s *Store) bulkSet(ids []int64, status Status, mutedUntil string, mutedCoun
 	}
 	// Any bulk transition clears a possibly lingering mute timestamp,
 	// countdown, or release pin, then applies the new mute parameters.
-	stmt, err := tx.Prepare(`UPDATE issues SET status = ?, muted_until = ?, muted_until_count = ?, resolved_in_release = '' WHERE id = ?`)
+	q := `UPDATE issues SET status = ?, muted_until = ?, muted_until_count = ?, resolved_in_release = ''`
+	args := []any{status, mutedUntil, mutedCount}
+	if status == StatusUnresolved {
+		q += `, manually_reopened_at = ?`
+		args = append(args, time.Now().UTC().Format(time.RFC3339Nano))
+	}
+	stmt, err := tx.Prepare(q + ` WHERE id = ?`)
 	if err != nil {
 		tx.Rollback()
 		return err
 	}
 	defer stmt.Close()
 	for _, id := range ids {
-		if _, err := stmt.Exec(status, mutedUntil, mutedCount, id); err != nil {
+		if _, err := stmt.Exec(append(args, id)...); err != nil {
 			tx.Rollback()
 			return err
 		}

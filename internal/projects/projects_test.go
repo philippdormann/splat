@@ -51,7 +51,7 @@ func TestUpdateSettingsRenamesProject(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 
-	if err := store.UpdateSettings(p.ID, "New Name", "staging", "", 30); err != nil {
+	if err := store.UpdateSettings(p.ID, "New Name", "staging", "", 30, 0); err != nil {
 		t.Fatalf("update settings: %v", err)
 	}
 	got, err := store.Get(p.ID)
@@ -65,7 +65,7 @@ func TestUpdateSettingsRenamesProject(t *testing.T) {
 	// A blank name on the form must not wipe out the existing one - the
 	// field is required client-side, but a direct/malformed POST shouldn't
 	// be able to leave the project unnamed.
-	if err := store.UpdateSettings(p.ID, "", "staging", "", 30); err != nil {
+	if err := store.UpdateSettings(p.ID, "", "staging", "", 30, 0); err != nil {
 		t.Fatalf("update settings with blank name: %v", err)
 	}
 	got, err = store.Get(p.ID)
@@ -110,6 +110,41 @@ func TestCreatedAtIsRecent(t *testing.T) {
 		}
 		if got.Year() != 2026 || got.Month() != time.October || got.Day() != 28 {
 			t.Fatalf("parseCreatedAt(%q) = %v, want 2026-10-28", raw, got)
+		}
+	}
+}
+
+func TestAutoResolveSettingDefaultsOffAndClamps(t *testing.T) {
+	db, err := database.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	store := NewStore(db)
+	p, err := store.Create("P", "p", "production", "", 90)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if p.AutoResolveAfterSeconds != 0 {
+		t.Fatalf("new project auto-resolve = %d, want 0 (off)", p.AutoResolveAfterSeconds)
+	}
+
+	for _, tc := range []struct{ input, want int }{
+		{24 * 3600, 24 * 3600},
+		{10, MinAutoResolveAfterSeconds},
+		{MaxAutoResolveAfterSeconds + 1, MaxAutoResolveAfterSeconds},
+		{-1, 0},
+	} {
+		if err := store.UpdateSettings(p.ID, p.Name, p.DefaultEnvironment, p.Platform, p.RetentionDays, tc.input); err != nil {
+			t.Fatalf("update settings: %v", err)
+		}
+		got, err := store.Get(p.ID)
+		if err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		if got.AutoResolveAfterSeconds != tc.want {
+			t.Fatalf("auto-resolve = %d for input %d, want %d", got.AutoResolveAfterSeconds, tc.input, tc.want)
 		}
 	}
 }

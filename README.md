@@ -207,6 +207,7 @@ All configuration is environment variables (see `internal/config/config.go`):
 | `SPLAT_ADMIN_USERNAME` / `SPLAT_ADMIN_PASSWORD` | - | bootstraps the first admin user when no users exist yet; ignored afterwards (manage users in the UI) |
 | `SPLAT_SESSION_SECRET` | - | **required**; any random 32+ byte string |
 | `SPLAT_RETENTION_SWEEP` | `1h` | how often the retention sweeper runs |
+| `SPLAT_AUTO_RESOLVE_SWEEP` | `5m` | how often the auto-resolve sweeper checks for quiet issues |
 | `SPLAT_SHUTDOWN_TIMEOUT` | `10s` | graceful shutdown grace period |
 | `SPLAT_COOKIE_SECURE` | `true` | set `false` for plaintext local HTTP dev only; `https://` public URL implies `Secure` |
 | `SPLAT_METRICS` | off | `1`/`true` exposes Prometheus metrics at `GET /metrics` |
@@ -329,6 +330,17 @@ forever). A background sweeper
 ingestion. **Issue summaries (title, counts, first/last seen) are a
 separate table and are never deleted by retention** - only the individual
 event rows backing them age out.
+
+## Automatic resolution
+
+Projects can opt into auto-resolving issues that stop happening: set
+`auto_resolve_after_seconds` (1h-30d, `0` = off by default) in project
+settings. The background sweeper (`internal/autoresolve`) resolves
+unresolved issues whose last event is older than that window, leaves an
+activity note and an `issues.auto_resolved` audit entry, and uses a plain
+resolve - the next event regresses the issue as usual. Reopening an issue by
+hand suppresses auto-resolution for one window, so a human triage decision
+is not immediately undone.
 
 ## Storage
 
