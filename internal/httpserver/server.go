@@ -291,7 +291,7 @@ func (s *Server) routes() {
 	dist := web.Sub()
 	assets, _ := fs.Sub(dist, "assets")
 	if assets != nil {
-		s.mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServerFS(assets)))
+		s.mux.Handle("GET /assets/", http.StripPrefix("/assets/", newAssetsHandler(assets)))
 	}
 
 	// SPA entry points: every UI route serves the built index.html and lets

@@ -7,6 +7,7 @@
     "dev": "vite dev",
     "build": "vite build && touch ../web/dist/.gitkeep",
     "preview": "vite preview",
+    "test": "bun test",
     "check": "svelte-check --tsconfig ./tsconfig.json"
   },
   "dependencies": {

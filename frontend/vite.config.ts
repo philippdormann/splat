@@ -2,9 +2,10 @@ import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
+import { precompressAssets } from "./precompress";
 
 export default defineConfig({
-  plugins: [svelte(), tailwindcss()],
+  plugins: [svelte(), tailwindcss(), precompressAssets()],
   resolve: {
     alias: {
       $lib: path.resolve("./src/lib"),
