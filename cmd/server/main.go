@@ -29,6 +29,7 @@ import (
 	"github.com/philippdormann/splat/internal/quotas"
 	"github.com/philippdormann/splat/internal/repolink"
 	"github.com/philippdormann/splat/internal/retention"
+	"github.com/philippdormann/splat/internal/savedviews"
 	"github.com/philippdormann/splat/internal/sessions"
 	"github.com/philippdormann/splat/internal/sourcemaps"
 	"github.com/philippdormann/splat/internal/sso"
@@ -198,6 +199,7 @@ func main() {
 		Quotas:        quotaStore,
 		Invites:       invites.NewStore(db),
 		SSO:           ssoProvider,
+		SavedViews:    savedviews.NewStore(db),
 		Logs:          logs.NewStore(db),
 		Traces:        traces.NewStore(db),
 		RepoLinks:     repoLinks,

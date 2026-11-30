@@ -18,6 +18,7 @@
   import Button from "$lib/components/button.svelte";
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import Dialog from "$lib/components/Dialog.svelte";
+  import SavedViews from "$lib/components/SavedViews.svelte";
   import { toast } from "svelte-sonner";
 
   export let navigate: (path: string) => void;
@@ -66,6 +67,33 @@
 
   $: selectedRows = data ? data.issues.filter((i) => selected.has(i.id)) : [];
   $: mergeable = selectedRows.length >= 2 && selectedRows.every((i) => i.projectId === selectedRows[0].projectId);
+
+  // Saved views keep only non-default filters, so a newly saved view is
+  // identical to the current list and "Clear filters" really clears it.
+  function viewFilters(): Record<string, string> {
+    const f: Record<string, string> = {};
+    if (q) f.q = q;
+    if (project) f.project = project;
+    if (environment) f.environment = environment;
+    if (status) f.status = status;
+    if (sort) f.sort = sort;
+    if (perPage !== 50) f.per_page = String(perPage);
+    return f;
+  }
+
+  function applyView(filters: Record<string, string>) {
+    q = filters.q ?? "";
+    project = filters.project ?? "";
+    environment = filters.environment ?? "";
+    status = filters.status ?? "";
+    sort = filters.sort ?? "";
+    const size = Number(filters.per_page);
+    perPage = [25, 50, 100].includes(size) ? size : 50;
+    page = 1;
+    load();
+  }
+
+  $: currentFilters = viewFilters();
 
   function params() {
     const p = new URLSearchParams();
@@ -384,6 +412,8 @@
       </div>
     </Dialog>
   {/if}
+
+  <SavedViews scope="issues" filters={currentFilters} apply={applyView} />
 
   <Card.Root class="gap-0">
     <Card.Content class="flex flex-wrap gap-2 pt-6">

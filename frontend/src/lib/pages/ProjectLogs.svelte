@@ -10,6 +10,7 @@
   import Button from "$lib/components/button.svelte";
   import DateTime from "$lib/components/DateTime.svelte";
   import { TriangleAlert, ScrollText } from "lucide-svelte";
+  import SavedViews from "$lib/components/SavedViews.svelte";
 
   export let projectId: string;
   export let navigate: (path: string) => void;
@@ -57,6 +58,12 @@
     load();
   }
 
+  function applyView(filters: Record<string, string>) {
+    level = filters.level ?? "";
+    query = filters.q ?? "";
+    load();
+  }
+
   function levelClass(lvl: string): string {
     switch (lvl) {
       case "error":
@@ -82,6 +89,7 @@
   </Card.Header>
   <Card.Content>
   <div class="space-y-3">
+    <SavedViews scope="logs" projectId={Number(projectId)} filters={{ level, q: query.trim() }} apply={applyView} />
     <form on:submit={search} class="flex flex-wrap gap-2">
       <select class="h-9 rounded-md border border-input bg-background px-2 text-sm" bind:value={level} on:change={load} aria-label="Log level filter">
         <option value="">All levels</option>

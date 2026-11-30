@@ -28,6 +28,7 @@ import (
 	"github.com/philippdormann/splat/internal/quotas"
 	"github.com/philippdormann/splat/internal/repolink"
 	"github.com/philippdormann/splat/internal/retention"
+	"github.com/philippdormann/splat/internal/savedviews"
 	"github.com/philippdormann/splat/internal/sessions"
 	"github.com/philippdormann/splat/internal/sourcemaps"
 	"github.com/philippdormann/splat/internal/sso"
@@ -57,6 +58,7 @@ type Server struct {
 	Invites       *invites.Store
 	Cleanup       *storage.CleanupJob
 	SSO           *sso.Provider // nil disables single sign-on
+	SavedViews    *savedviews.Store
 	Logs          *logs.Store
 	Traces        *traces.Store
 	RepoLinks     *repolink.Store
@@ -179,6 +181,12 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PUT /api/v1/settings/quotas", s.requireInstance(s.apiQuotasDefaultsSave))
 
 	s.mux.HandleFunc("GET /api/v1/dashboard", s.requireScope(s.apiDashboard))
+
+	// Named personal/shared list presets (session users only).
+	s.mux.HandleFunc("GET /api/v1/saved-views", s.requireViewUser(s.apiSavedViewsList))
+	s.mux.HandleFunc("POST /api/v1/saved-views", s.requireViewUser(s.apiSavedViewsCreate))
+	s.mux.HandleFunc("PUT /api/v1/saved-views/{id}", s.requireViewUser(s.apiSavedViewsUpdate))
+	s.mux.HandleFunc("DELETE /api/v1/saved-views/{id}", s.requireViewUser(s.apiSavedViewsDelete))
 
 	s.mux.HandleFunc("GET /api/v1/issues", s.requireScope(s.apiIssuesList))
 	s.mux.HandleFunc("POST /api/v1/issues/bulk", s.requireScope(s.apiIssuesBulk))

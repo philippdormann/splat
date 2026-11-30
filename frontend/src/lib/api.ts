@@ -146,6 +146,25 @@ export const api = {
       body: JSON.stringify({ winnerId, loserIds }),
     }),
 
+  savedViews: (scope: SavedViewScope, projectId?: number | null) => {
+    const qs = new URLSearchParams();
+    qs.set("scope", scope);
+    if (projectId) qs.set("projectId", String(projectId));
+    return req<{ views: SavedView[] }>(`/api/v1/saved-views?${qs.toString()}`);
+  },
+  createSavedView: (input: SavedViewInput) =>
+    req<SavedView>("/api/v1/saved-views", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  updateSavedView: (id: number, input: SavedViewInput) =>
+    req<SavedView>(`/api/v1/saved-views/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+  deleteSavedView: (id: number) =>
+    req<{ ok: boolean }>(`/api/v1/saved-views/${id}`, { method: "DELETE" }),
+
   projects: ((params?: { page?: number; perPage?: number; query?: string; statsPeriod?: string }) => {
     const qs = new URLSearchParams();
     if (params?.page) qs.set("page", String(params.page));
@@ -531,6 +550,29 @@ export interface IssuesData {
   perPage: number;
   projects: { id: number; name: string }[];
   environments: string[];
+}
+
+export type SavedViewScope = "issues" | "logs";
+
+export interface SavedView {
+  id: number;
+  scope: SavedViewScope;
+  projectId: number;
+  name: string;
+  filters: Record<string, string>;
+  shared: boolean;
+  owner: string;
+  canEdit: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SavedViewInput {
+  scope: SavedViewScope;
+  projectId?: number | null;
+  name: string;
+  filters?: Record<string, string>;
+  shared?: boolean;
 }
 
 export interface KeyValue {

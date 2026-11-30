@@ -25,6 +25,7 @@ import (
 	"github.com/philippdormann/splat/internal/quotas"
 	"github.com/philippdormann/splat/internal/repolink"
 	"github.com/philippdormann/splat/internal/retention"
+	"github.com/philippdormann/splat/internal/savedviews"
 	"github.com/philippdormann/splat/internal/sessions"
 	"github.com/philippdormann/splat/internal/sourcemaps"
 	"github.com/philippdormann/splat/internal/storage"
@@ -61,6 +62,7 @@ func fullTestServer(t *testing.T) (*Server, *auth.Store, *teams.Store, *projects
 		Audit:         audit.NewStore(db),
 		Quotas:        quotas.NewStore(db),
 		RepoLinks:     repolink.NewStore(db, "test-session-secret-32-bytes-minimum!!"),
+		SavedViews:    savedviews.NewStore(db),
 		DB:            db,
 		Logger:        logger,
 		PublicURL:     "http://localhost:8080",
