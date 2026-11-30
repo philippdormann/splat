@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -88,12 +89,16 @@ func (f *fakeOIDC) mint() string {
 
 // attachSSO wires SSO against the fake IdP (same session secret as the
 // test auth store so flow state verifies).
-func attachSSO(f *fakeOIDC, s *Server) {
+func attachSSO(t *testing.T, f *fakeOIDC, s *Server) {
+	t.Helper()
 	s.SSO = sso.NewProvider(sso.Config{
 		Issuer: f.issuer, ClientID: "cid", ClientSecret: "sec",
 		Name: "TestID", Scopes: "openid email profile",
 		RedirectURL: "http://localhost:8080/api/v1/sso/callback",
 	}, "test-session-secret-for-2fa-tests")
+	if err := s.SSO.Discover(context.Background()); err != nil {
+		t.Fatalf("discover: %v", err)
+	}
 }
 
 // ssoLogin runs login → callback for the currently staged claims. The
@@ -136,7 +141,7 @@ func ssoLogin(t *testing.T, s *Server, f *fakeOIDC) (cookie string, location str
 func TestSSOProvisionAndRelogin(t *testing.T) {
 	s, a, _, _ := fullTestServer(t)
 	f := newFakeOIDC(t)
-	attachSSO(f, s)
+	attachSSO(t, f, s)
 	admin, _ := a.CreateUser("admin", "password123", auth.RoleAdmin)
 	adminCookie := sessionCookie(t, a, admin.ID)
 
@@ -212,7 +217,7 @@ func TestSSOProvisionAndRelogin(t *testing.T) {
 func TestSSOLinksExistingEmail(t *testing.T) {
 	s, a, _, _ := fullTestServer(t)
 	f := newFakeOIDC(t)
-	attachSSO(f, s)
+	attachSSO(t, f, s)
 
 	pre, _ := a.CreateUser("jane", "password123", auth.RoleMember)
 	// Email-only link under another issuer (simulates a pre-created account).
@@ -237,7 +242,7 @@ func TestSSOLinksExistingEmail(t *testing.T) {
 func TestSSORejects(t *testing.T) {
 	s, a, _, _ := fullTestServer(t)
 	f := newFakeOIDC(t)
-	attachSSO(f, s)
+	attachSSO(t, f, s)
 	admin, _ := a.CreateUser("admin", "password123", auth.RoleAdmin)
 	adminCookie := sessionCookie(t, a, admin.ID)
 
@@ -278,7 +283,7 @@ func TestSSOPasswordDisable(t *testing.T) {
 		t.Fatalf("disable without sso = %d, want 400", rec.Code)
 	}
 	f := newFakeOIDC(t)
-	attachSSO(f, s)
+	attachSSO(t, f, s)
 	rec = postJSON(t, s, http.MethodPut, "/api/v1/settings/sso", adminCookie, `{"passwordLoginDisabled":true}`)
 	if rec.Code != 200 {
 		t.Fatalf("disable = %d %s", rec.Code, rec.Body.String())
@@ -303,7 +308,7 @@ func TestSSOPasswordDisable(t *testing.T) {
 func TestSSOBypassesLocalTOTP(t *testing.T) {
 	s, a, _, _ := fullTestServer(t)
 	f := newFakeOIDC(t)
-	attachSSO(f, s)
+	attachSSO(t, f, s)
 
 	cookie, _ := ssoLogin(t, s, f)
 	users, _ := a.ListUsers()
@@ -323,5 +328,62 @@ func TestSSOBypassesLocalTOTP(t *testing.T) {
 	cookie2, _ := ssoLogin(t, s, f)
 	if cookie2 == "" || cookie2 == cookie {
 		t.Fatal("sso login with local 2FA enabled must still issue a fresh session")
+	}
+}
+
+func TestUnreachableProviderKeepsOtherPathsWorking(t *testing.T) {
+	s, a, _, ps := fullTestServer(t)
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	issuer := down.URL
+	down.Close() // connections are refused from here on
+
+	s.SSO = sso.NewProvider(sso.Config{
+		Issuer: issuer, ClientID: "cid", Name: "DownID",
+		RedirectURL: "http://localhost:8080/api/v1/sso/callback",
+	}, "test-session-secret-for-2fa-tests")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		s.SSO.RunDiscovery(ctx, s.Logger)
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Error("discovery loop blocked shutdown")
+		}
+	})
+
+	// SSO stays hidden until discovery succeeds.
+	rec := get(t, s, "/api/v1/sso/config", "")
+	var cfg struct {
+		Enabled bool `json:"enabled"`
+	}
+	jsonUnmarshal(t, rec.Body.Bytes(), &cfg)
+	if cfg.Enabled {
+		t.Fatalf("config = %s, want sso disabled", rec.Body.String())
+	}
+	if rec := get(t, s, "/api/v1/sso/login", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("sso login = %d, want 404", rec.Code)
+	}
+
+	// Password login is unaffected.
+	if _, err := a.CreateUser("admin", "password123", auth.RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	rec = postJSON(t, s, http.MethodPost, "/api/v1/login", "", `{"username":"admin","password":"password123"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("password login = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Ingestion is unaffected.
+	p, err := ps.Create("Down", "down", "production", "go", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := postEnvelope(t, s, p.ID, p.PublicKey, "11111111111111111111111111111111"); code != http.StatusOK {
+		t.Fatalf("envelope = %d, want 200", code)
 	}
 }

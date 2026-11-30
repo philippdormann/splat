@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -120,6 +121,61 @@ func (p *Provider) Name() string {
 func (p *Provider) Issuer() string { return normIssuer(p.cfg.Issuer) }
 
 func normIssuer(s string) string { return strings.TrimSuffix(strings.TrimSpace(s), "/") }
+
+const (
+	discoveryBackoffMin = time.Second
+	discoveryBackoffMax = 30 * time.Second
+)
+
+// Discover fetches provider metadata once. Successful discovery is cached
+// and is what makes the provider usable for logins.
+func (p *Provider) Discover(ctx context.Context) error {
+	_, err := p.discovery(ctx)
+	return err
+}
+
+// Discovered reports whether provider metadata was fetched successfully.
+func (p *Provider) Discovered() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.disco != nil
+}
+
+// RunDiscovery retries discovery in the background until it succeeds or
+// ctx is cancelled. Backoff doubles from 1s up to 30s; cancellation
+// interrupts both the wait and any in-flight request so shutdown never
+// waits on an unreachable provider.
+func (p *Provider) RunDiscovery(ctx context.Context, logger *slog.Logger) {
+	p.runDiscovery(ctx, logger, discoveryBackoffMin, discoveryBackoffMax)
+}
+
+func (p *Provider) runDiscovery(ctx context.Context, logger *slog.Logger, min, max time.Duration) {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	delay := min
+	for ctx.Err() == nil {
+		err := p.Discover(ctx)
+		if err == nil {
+			logger.Info("sso discovery succeeded", "issuer", p.cfg.Issuer)
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		logger.Warn("sso discovery failed; retrying", "issuer", p.cfg.Issuer, "error", err, "retry_in", delay)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		if delay < max/2 {
+			delay *= 2
+		} else {
+			delay = max
+		}
+	}
+}
 
 // discovery fetches and caches the provider metadata.
 func (p *Provider) discovery(ctx context.Context) (*discoveryDoc, error) {

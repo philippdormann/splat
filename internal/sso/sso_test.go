@@ -8,13 +8,18 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func quietLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 // fakeIdP is a minimal OIDC provider: discovery, JWKS, token and
 // userinfo endpoints backed by one generated RSA key.
@@ -271,5 +276,103 @@ func TestDiscoveryMismatch(t *testing.T) {
 	p.cfg.Issuer = evil.URL
 	if _, err := p.discovery(context.Background()); err == nil {
 		t.Fatal("issuer mismatch tolerated")
+	}
+}
+
+func TestRunDiscoveryRetriesUntilReachable(t *testing.T) {
+	var issuer string
+	var attempts atomic.Int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if attempts.Add(1) < 3 {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{
+			"issuer": issuer, "authorization_endpoint": issuer + "/auth",
+			"token_endpoint": issuer + "/token", "jwks_uri": issuer + "/jwks",
+		})
+	}))
+	srv.Start()
+	issuer = srv.URL
+	defer srv.Close()
+
+	p := NewProvider(Config{Issuer: issuer, ClientID: "test-client"}, "secret")
+	if p.Discovered() {
+		t.Fatal("provider discovered without a request")
+	}
+	done := make(chan struct{})
+	go func() {
+		p.runDiscovery(context.Background(), quietLogger(), time.Millisecond, 2*time.Millisecond)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("discovery loop did not converge")
+	}
+	if !p.Discovered() {
+		t.Fatal("reachable provider not exposed")
+	}
+	if n := attempts.Load(); n < 3 {
+		t.Fatalf("attempts = %d, want retries after failures", n)
+	}
+}
+
+func TestRunDiscoveryCancelDuringBackoff(t *testing.T) {
+	attempted := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case attempted <- struct{}{}:
+		default:
+		}
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	p := NewProvider(Config{Issuer: srv.URL, ClientID: "test-client"}, "secret")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		p.runDiscovery(ctx, quietLogger(), time.Hour, time.Hour)
+		close(done)
+	}()
+	select {
+	case <-attempted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no discovery attempt")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("backoff blocked shutdown")
+	}
+}
+
+func TestRunDiscoveryCancelDuringRequest(t *testing.T) {
+	started := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	p := NewProvider(Config{Issuer: srv.URL, ClientID: "test-client"}, "secret")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		p.runDiscovery(ctx, quietLogger(), time.Hour, time.Hour)
+		close(done)
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no discovery request")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("in-flight discovery blocked shutdown")
 	}
 }

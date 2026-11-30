@@ -154,7 +154,7 @@ func main() {
 			RedirectURL:         strings.TrimSuffix(cfg.PublicURL, "/") + "/api/v1/sso/callback",
 			AdditionalAudiences: cfg.OIDCAdditionalTrustedAudiences,
 		}, cfg.SessionSecret)
-		logger.Info("sso enabled", "issuer", cfg.OIDCIssuer)
+		logger.Info("sso configured", "issuer", cfg.OIDCIssuer)
 	}
 
 	sweeper := retention.NewSweeper(db, logger)
@@ -213,6 +213,10 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	if ssoProvider != nil {
+		go ssoProvider.RunDiscovery(ctx, logger)
+	}
 
 	go notif.RunWorker(ctx, 5*time.Second)
 

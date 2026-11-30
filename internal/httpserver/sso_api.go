@@ -22,7 +22,9 @@ import (
 // fresh member is created. Local TOTP is bypassed for SSO sessions —
 // MFA, if any, lives at the identity provider.
 
-func (s *Server) ssoEnabled() bool { return s.SSO != nil }
+// ssoEnabled reports whether SSO can actually be used: a configured
+// provider is only exposed after its metadata has been discovered.
+func (s *Server) ssoEnabled() bool { return s.SSO != nil && s.SSO.Discovered() }
 
 func (s *Server) apiSSOConfig(w http.ResponseWriter, r *http.Request) {
 	name := ""
