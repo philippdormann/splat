@@ -94,6 +94,110 @@ func TestAggregatesFeedSessions(t *testing.T) {
 	// Sentry's at-least-once aggregate semantics.)
 }
 
+func TestNormalizeStatus(t *testing.T) {
+	cases := map[string]string{
+		"ok":            "ok",
+		" EXITED ":      "exited",
+		"Errored":       "errored",
+		"crashed":       "crashed",
+		"abnormal":      "abnormal",
+		"unhandled":     "errored",
+		" Unhandled ":   "errored",
+		"something-new": "errored",
+		"":              "ok", // session init has no status yet
+	}
+	for in, want := range cases {
+		if got := normalizeStatus(in); got != want {
+			t.Errorf("normalizeStatus(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestHealthyCountClamped(t *testing.T) {
+	if got := healthyCount(5, 3); got != 2 {
+		t.Fatalf("healthyCount(5, 3) = %d, want 2", got)
+	}
+	// A resend of a terminal update can push errors past total.
+	if got := healthyCount(3, 5); got != 0 {
+		t.Fatalf("healthyCount(3, 5) = %d, want 0", got)
+	}
+}
+
+func TestUnhandledAndUnknownSessionsAreErroredNotCrashed(t *testing.T) {
+	s, pid := setup(t)
+	started := "2026-10-27T10:00:00Z"
+	updates := []string{
+		`{"sid":"a","did":"u1","status":"unhandled","errors":1,"started":"` + started + `"}`,
+		`{"sid":"b","did":"u1","status":"something-new","errors":0,"started":"` + started + `"}`,
+		`{"sid":"c","did":"u2","status":"ok","errors":2,"started":"` + started + `"}`,
+		`{"sid":"d","did":"u2","status":"exited","errors":0,"started":"` + started + `"}`,
+		`{"sid":"e","did":"u3","status":"crashed","errors":1,"started":"` + started + `"}`,
+		`{"sid":"f","did":"u4","status":"abnormal","errors":0,"started":"` + started + `"}`,
+	}
+	for _, u := range updates {
+		if err := s.UpsertSession(pid, []byte(u)); err != nil {
+			t.Fatalf("upsert: %v", err)
+		}
+	}
+
+	since := time.Date(2026, 10, 27, 0, 0, 0, 0, time.UTC)
+	pts, err := s.HealthTimeseries(pid, since)
+	if err != nil {
+		t.Fatalf("timeseries: %v", err)
+	}
+	// Only "d" is healthy; unhandled, unknown and handled errors are errored.
+	// Only crashed/abnormal are fatal, each counted once.
+	if len(pts) != 1 || pts[0].Healthy != 1 || pts[0].Crashed != 2 {
+		t.Fatalf("points = %+v", pts)
+	}
+
+	sum, err := s.CrashFree(pid, "", since)
+	if err != nil {
+		t.Fatalf("crashfree: %v", err)
+	}
+	if sum.TotalSessions != 6 || sum.TotalUsers != 4 {
+		t.Fatalf("totals = %+v", sum)
+	}
+	if diff := sum.CrashFreeSessions - 100*4.0/6.0; diff < -0.001 || diff > 0.001 {
+		t.Fatalf("crash-free sessions = %v, want 66.67", sum.CrashFreeSessions)
+	}
+	if sum.CrashFreeUsers != 50 {
+		t.Fatalf("crash-free users = %v, want 50", sum.CrashFreeUsers)
+	}
+}
+
+func TestUnhandledAggregatesFoldIntoErrored(t *testing.T) {
+	s, pid := setup(t)
+	started := "2026-10-27T10:00:00Z"
+	body := `{"attrs":{"release":"2.0","environment":"prod"},"aggregates":[
+		{"started":"` + started + `","exited":4,"errored":2,"unhandled":3,"crashed":1,"abnormal":1}
+	]}`
+	if err := s.AddAggregates(pid, []byte(body)); err != nil {
+		t.Fatalf("aggregates: %v", err)
+	}
+
+	since := time.Date(2026, 10, 27, 0, 0, 0, 0, time.UTC)
+	pts, err := s.HealthTimeseries(pid, since)
+	if err != nil {
+		t.Fatalf("timeseries: %v", err)
+	}
+	// 4 healthy; the 3 unhandled are errored, never crashed.
+	if len(pts) != 1 || pts[0].Healthy != 4 || pts[0].Crashed != 2 {
+		t.Fatalf("points = %+v", pts)
+	}
+
+	sum, err := s.CrashFree(pid, "2.0", since)
+	if err != nil {
+		t.Fatalf("crashfree: %v", err)
+	}
+	if sum.TotalSessions != 11 {
+		t.Fatalf("sessions = %d, want 11", sum.TotalSessions)
+	}
+	if diff := sum.CrashFreeSessions - 100*9.0/11.0; diff < -0.001 || diff > 0.001 {
+		t.Fatalf("crash-free = %v, want 81.82", sum.CrashFreeSessions)
+	}
+}
+
 func TestHealthTimeseriesAndReleases(t *testing.T) {
 	s, pid := setup(t)
 	if err := s.UpsertSession(pid, []byte(`{"sid":"a","did":"u1","release":"1.0","started":"2026-10-27T10:00:00Z","status":"ok"}`)); err != nil {

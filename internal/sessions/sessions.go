@@ -38,11 +38,14 @@ type SessionUpdate struct {
 
 // AggregateBucket is one entry of a "sessions" envelope item.
 type AggregateBucket struct {
-	Started     string `json:"started"`
-	Exited      int    `json:"exited"`
-	Errored     int    `json:"errored"`
-	Crashed     int    `json:"crashed"`
-	Abnormal    int    `json:"abnormal"`
+	Started  string `json:"started"`
+	Exited   int    `json:"exited"`
+	Errored  int    `json:"errored"`
+	Crashed  int    `json:"crashed"`
+	Abnormal int    `json:"abnormal"`
+	// Unhandled is protocol 1.6.0: uncaught errors the process survived.
+	// Like Relay, we fold it into errored rather than crashed.
+	Unhandled   int    `json:"unhandled"`
 	Release     string `json:"release"`
 	Environment string `json:"environment"`
 }
@@ -84,14 +87,39 @@ var knownStatuses = map[string]bool{
 	"ok": true, "exited": true, "errored": true, "crashed": true, "abnormal": true,
 }
 
+// A session with errors, or in any state other than ok/exited, is errored.
+// Crashed and abnormal sessions are included in that tally, but counted only
+// once: they are also the fatal ones below.
+const erroredExpr = `(errors > 0 OR status NOT IN ('ok','exited'))`
+
+const fatalExpr = `status IN ('crashed','abnormal')`
+
 func normalizeStatus(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "" {
+		// A session init has no status yet and is healthy until told otherwise.
+		return "ok"
+	}
+	if s == "unhandled" {
+		// Protocol 1.6.0: the JS SDKs send this instead of crashed since v11
+		// for an unhandled error the process survived. Relay counts it as
+		// errored, never crashed.
+		return "errored"
+	}
 	if knownStatuses[s] {
 		return s
 	}
-	// Empty (session init) and unknown statuses count as healthy rather
-	// than crashing the math.
-	return "ok"
+	// Unknown future statuses must not read as healthy: that inflates health.
+	return "errored"
+}
+
+// healthyCount clamps at zero. An SDK resending a terminal update can push
+// the errored tally past total, but a negative healthy count is meaningless.
+func healthyCount(total, errored int64) int64 {
+	if healthy := total - errored; healthy > 0 {
+		return healthy
+	}
+	return 0
 }
 
 type Store struct{ db *database.DB }
@@ -151,6 +179,8 @@ func (s *Store) AddAggregates(projectID int64, raw []byte) error {
 			env = defEnv
 		}
 		day := bucketDay(b.Started)
+		// Unhandled sessions survived, so they belong in errored, not crashed.
+		errored := b.Errored + b.Unhandled
 		_, err := s.db.Exec(`
 			INSERT INTO sdk_session_buckets (day, project_id, release, environment, exited, errored, crashed, abnormal)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -159,7 +189,7 @@ func (s *Store) AddAggregates(projectID int64, raw []byte) error {
 				errored = sdk_session_buckets.errored + excluded.errored,
 				crashed = sdk_session_buckets.crashed + excluded.crashed,
 				abnormal = sdk_session_buckets.abnormal + excluded.abnormal`,
-			day, projectID, release, env, b.Exited, b.Errored, b.Crashed, b.Abnormal)
+			day, projectID, release, env, b.Exited, errored, b.Crashed, b.Abnormal)
 		if err != nil {
 			return err
 		}
@@ -185,12 +215,13 @@ func fmtTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 // all releases; the zero time means all-time.
 func (s *Store) CrashFree(projectID int64, release string, since time.Time) (Summary, error) {
 	var out Summary
-	// Individual sessions: healthy = anything but crashed/abnormal.
+	// Individual sessions: only crashed/abnormal are fatal. Errored sessions
+	// (including unhandled and unknown statuses) are not crashes.
 	var total, bad int64
 	var totalUsers, badUsers int64
-	q := `SELECT COUNT(*), SUM(CASE WHEN status IN ('crashed','abnormal') THEN 1 ELSE 0 END),
+	q := `SELECT COUNT(*), SUM(CASE WHEN ` + fatalExpr + ` THEN 1 ELSE 0 END),
 		COUNT(DISTINCT CASE WHEN distinct_id != '' THEN distinct_id END),
-		COUNT(DISTINCT CASE WHEN distinct_id != '' AND status IN ('crashed','abnormal') THEN distinct_id END)
+		COUNT(DISTINCT CASE WHEN distinct_id != '' AND ` + fatalExpr + ` THEN distinct_id END)
 		FROM sdk_sessions WHERE project_id = ? AND updated_at >= ?`
 	qargs := []any{projectID, fmtTime(since)}
 	if release != "" {
@@ -227,10 +258,10 @@ func (s *Store) CrashFree(projectID int64, release string, since time.Time) (Sum
 	out.TotalSessions = total
 	out.TotalUsers = totalUsers
 	if total > 0 {
-		out.CrashFreeSessions = float64(total-bad) / float64(total) * 100
+		out.CrashFreeSessions = float64(healthyCount(total, bad)) / float64(total) * 100
 	}
 	if totalUsers > 0 {
-		out.CrashFreeUsers = float64(totalUsers-badUsers) / float64(totalUsers) * 100
+		out.CrashFreeUsers = float64(healthyCount(totalUsers, badUsers)) / float64(totalUsers) * 100
 	}
 	return out, nil
 }
@@ -268,9 +299,9 @@ func (s *Store) HealthTimeseries(projectID int64, since time.Time) ([]HealthPoin
 	}
 
 	rows, err := s.db.Query(`
-		SELECT substr(started, 1, 10) AS day,
-			SUM(CASE WHEN status IN ('crashed','abnormal') THEN 0 ELSE 1 END),
-			SUM(CASE WHEN status IN ('crashed','abnormal') THEN 1 ELSE 0 END)
+		SELECT substr(started, 1, 10) AS day, COUNT(*),
+			SUM(CASE WHEN `+erroredExpr+` THEN 1 ELSE 0 END),
+			SUM(CASE WHEN `+fatalExpr+` THEN 1 ELSE 0 END)
 		FROM sdk_sessions WHERE project_id = ? AND updated_at >= ?
 		GROUP BY day ORDER BY day`, projectID, fmtTime(since))
 	if err != nil {
@@ -278,23 +309,29 @@ func (s *Store) HealthTimeseries(projectID int64, since time.Time) ([]HealthPoin
 	}
 	for rows.Next() {
 		var day string
-		var h, c sql.NullInt64
-		if err := rows.Scan(&day, &h, &c); err != nil {
+		var total, errored, fatal sql.NullInt64
+		if err := rows.Scan(&day, &total, &errored, &fatal); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		if day == "" {
 			day = since.UTC().Format("2006-01-02")
 		}
-		add(day, h.Int64, c.Int64)
+		add(day, healthyCount(total.Int64, errored.Int64), fatal.Int64)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 
+	// A bucket's errored column already includes unhandled sessions; add the
+	// fatal ones to get the full errored tally, but never count them as
+	// healthy.
 	brows, err := s.db.Query(`
-		SELECT day, SUM(exited + errored), SUM(crashed + abnormal)
+		SELECT day,
+			SUM(exited + errored + crashed + abnormal),
+			SUM(errored + crashed + abnormal),
+			SUM(crashed + abnormal)
 		FROM sdk_session_buckets WHERE project_id = ? AND day >= ?
 		GROUP BY day ORDER BY day`, projectID, since.UTC().Format("2006-01-02"))
 	if err != nil {
@@ -303,11 +340,11 @@ func (s *Store) HealthTimeseries(projectID int64, since time.Time) ([]HealthPoin
 	defer brows.Close()
 	for brows.Next() {
 		var day string
-		var h, c sql.NullInt64
-		if err := brows.Scan(&day, &h, &c); err != nil {
+		var total, errored, fatal sql.NullInt64
+		if err := brows.Scan(&day, &total, &errored, &fatal); err != nil {
 			return nil, err
 		}
-		add(day, h.Int64, c.Int64)
+		add(day, healthyCount(total.Int64, errored.Int64), fatal.Int64)
 	}
 	if err := brows.Err(); err != nil {
 		return nil, err
