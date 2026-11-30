@@ -1,17 +1,22 @@
 package httpserver
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
 	"golang.org/x/time/rate"
 )
 
-// ipRateLimiter gives each client IP its own token bucket so one noisy
-// Django process can't starve ingestion for the others. Idle entries are
-// swept periodically so the map can't grow without bound.
+// ipRateLimiter gives each key (a client IP, or a login identifier) its own
+// token bucket so one noisy Django process can't starve ingestion for the
+// others. Idle entries are swept periodically so the map can't grow without
+// bound.
 type ipRateLimiter struct {
 	mu       sync.Mutex
 	limiters map[string]*entry
@@ -58,13 +63,55 @@ func (l *ipRateLimiter) sweep() {
 
 func rateLimit(l *ipRateLimiter, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ip := clientIP(r)
-		if !l.allow(ip) {
-			http.Error(w, `{"error":"rate limited"}`, http.StatusTooManyRequests)
+		if !l.allow(clientIP(r)) {
+			tooManyRequests(w)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// loginRateLimit stacks a per-identifier bucket on top of the per-IP one.
+// The IP bucket alone lets an attacker distribute guesses over many
+// addresses; the identifier bucket (an email/username) alone lets one
+// address spray many accounts. Both must allow the attempt.
+func loginRateLimit(ipLimiter, identifierLimiter *ipRateLimiter, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !ipLimiter.allow(clientIP(r)) {
+			tooManyRequests(w)
+			return
+		}
+		if key := loginIdentifier(r); key != "" && !identifierLimiter.allow(key) {
+			tooManyRequests(w)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// loginIdentifier reads the claimed account from the request body without
+// consuming it for the handler. Unknown claims are left to the per-IP
+// bucket so malformed requests can't fill a shared identifier bucket.
+func loginIdentifier(r *http.Request) string {
+	if r.Body == nil {
+		return ""
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxAPIBodyBytes))
+	if err != nil {
+		return ""
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	var input struct {
+		Username string `json:"username"`
+	}
+	if json.Unmarshal(body, &input) != nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(input.Username))
+}
+
+func tooManyRequests(w http.ResponseWriter) {
+	http.Error(w, `{"error":"rate limited"}`, http.StatusTooManyRequests)
 }
 
 func clientIP(r *http.Request) string {

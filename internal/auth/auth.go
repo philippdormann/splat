@@ -21,6 +21,12 @@ import (
 
 var ErrInvalidCredentials = errors.New("invalid username or password")
 
+// dummyPasswordHash is a real cost-10 bcrypt hash. A lookup miss compares
+// against it so an unknown username costs the same as a wrong password;
+// an invalid hash would return from CompareHashAndPassword before hashing
+// and leak which accounts exist through response timing.
+const dummyPasswordHash = "$2a$10$3bNLFgmnJzMZsETX3BY.0u0nAW3gc2c2c5.RkfMQj0WnKCGSMXx7m"
+
 // Instance roles: admins bypass every access check; members only see
 // projects granted to them directly or through a team.
 const (
@@ -84,8 +90,7 @@ func (s *Store) Authenticate(username, password string) (int64, error) {
 	var hash string
 	err := s.db.QueryRow(`SELECT id, password_hash FROM users WHERE username = ?`, username).Scan(&id, &hash)
 	if errors.Is(err, sql.ErrNoRows) {
-		// Still run bcrypt to keep timing similar whether or not the username exists.
-		bcrypt.CompareHashAndPassword([]byte("$2a$10$........................................................"), []byte(password))
+		_ = bcrypt.CompareHashAndPassword([]byte(dummyPasswordHash), []byte(password))
 		return 0, ErrInvalidCredentials
 	}
 	if err != nil {

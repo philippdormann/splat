@@ -103,6 +103,10 @@ func (s *Server) apiLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	userID, err := s.Auth.Authenticate(input.Username, input.Password)
 	if err != nil {
+		// One generic failure for every rejected login: unknown account,
+		// wrong password, or an account whose password cannot be used (e.g.
+		// SSO-only). None of those states may be revealed before a correct
+		// password, and even then the response stays the same.
 		s.auditAs(0, input.Username, clientIP(r), audit.LoginFailed, "user", "", `{"via":"password"}`)
 		writeAPIError(w, http.StatusUnauthorized, "invalid username or password")
 		return
