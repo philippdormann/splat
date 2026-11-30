@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import {
     LayoutDashboard,
     TriangleAlert,
@@ -12,10 +12,12 @@
     Menu,
     ChevronDown,
     Plus,
+    Download,
+    Search,
   } from "lucide-svelte";
   import { api, onUnauthorized } from "$lib/api";
   import logoUrl from "$lib/assets/splat-long.png";
-  import { Toaster } from "svelte-sonner";
+  import { Toaster, toast } from "svelte-sonner";
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
   import Login from "$lib/pages/Login.svelte";
   import Dashboard from "$lib/pages/Dashboard.svelte";
@@ -33,6 +35,12 @@
   import SecurityPage from "$lib/pages/Security.svelte";
   import CommandPalette from "$lib/components/CommandPalette.svelte";
   import ShortcutsHelp from "$lib/components/ShortcutsHelp.svelte";
+
+  // beforeinstallprompt is not in the DOM typings yet.
+  interface BeforeInstallPromptEvent extends Event {
+    prompt(): Promise<void>;
+    readonly userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+  }
 
   // Project context for the palette (releases group): /projects/:id…,
   // excluding /projects/new.
@@ -57,6 +65,48 @@
   let gPending = false;
   let gTimer: ReturnType<typeof setTimeout>;
   let navProjects: { id: number; name: string }[] = [];
+  let deferredInstall: BeforeInstallPromptEvent | null = null;
+  let installAvailable = false;
+  let installPending = false;
+
+  function isStandalone(): boolean {
+    return (
+      window.matchMedia("(display-mode: standalone)").matches ||
+      (navigator as Navigator & { standalone?: boolean }).standalone === true
+    );
+  }
+
+  function onBeforeInstallPrompt(e: Event) {
+    if (isStandalone()) return;
+    e.preventDefault();
+    deferredInstall = e as BeforeInstallPromptEvent;
+    installAvailable = true;
+  }
+
+  function onAppInstalled() {
+    deferredInstall = null;
+    installAvailable = false;
+    installPending = false;
+  }
+
+  async function installApp() {
+    if (!deferredInstall || installPending) return;
+    const promptEvent = deferredInstall;
+    deferredInstall = null;
+    installAvailable = false;
+    installPending = true;
+    try {
+      await promptEvent.prompt();
+      const choice = await promptEvent.userChoice;
+      if (choice.outcome === "accepted") {
+        toast.success("Splat installed. Launch it from your home screen.");
+      }
+    } catch {
+      toast.error("Could not install Splat. Try again from the browser menu.");
+    } finally {
+      installPending = false;
+    }
+  }
 
   async function loadNavProjects() {
     try {
@@ -87,6 +137,8 @@
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const onChange = (e: MediaQueryListEvent) => applyTheme(e);
     mq.addEventListener("change", onChange);
+    window.addEventListener("beforeinstallprompt", onBeforeInstallPrompt);
+    window.addEventListener("appinstalled", onAppInstalled);
     window.addEventListener("popstate", () => {
       path = cleanPath(window.location.pathname);
       search = window.location.search;
@@ -99,6 +151,12 @@
     } catch {
       authed = false;
     }
+  });
+
+  onDestroy(() => {
+    clearTimeout(gTimer);
+    window.removeEventListener("beforeinstallprompt", onBeforeInstallPrompt);
+    window.removeEventListener("appinstalled", onAppInstalled);
   });
 
   export function navigate(to: string) {
@@ -173,6 +231,13 @@
         : "text-zinc-400 hover:bg-white/10 hover:text-white")
     );
   }
+
+  function tabClass(active: boolean) {
+    return (
+      "flex flex-1 flex-col items-center gap-1 py-2 text-[11px] font-medium transition-colors " +
+      (active ? "text-primary" : "text-muted-foreground")
+    );
+  }
 </script>
 
 <svelte:window onkeydown={onGlobalKeydown} />
@@ -231,7 +296,12 @@
         {/if}
         <a href="/security" class={navClass(path === "/security")} on:click|preventDefault={() => navigate("/security")}><ShieldCheck class="h-4 w-4" /> Security</a>
       </nav>
-      <div class="mt-auto shrink-0 border-t border-zinc-800 pt-4">
+      <div class="mt-auto shrink-0 space-y-1 border-t border-zinc-800 pt-4">
+        {#if installAvailable}
+          <button class={`${navClass(false)} disabled:opacity-60`} disabled={installPending} on:click={installApp}>
+            <Download class="h-4 w-4" /> {installPending ? "Installing…" : "Install app"}
+          </button>
+        {/if}
         <button class={navClass(false)} on:click={logout}><LogOut class="h-4 w-4" /> Log out</button>
       </div>
     </aside>
@@ -244,7 +314,7 @@
           <kbd class="rounded bg-muted px-1 font-mono">⌘K</kbd>
         </button>
       </header>
-      <main class="mx-auto w-full max-w-6xl flex-1 p-4 md:p-6">
+      <main class="mx-auto w-full max-w-6xl flex-1 p-4 pb-24 md:p-6">
         {#key path + search}
         {#if path === "/"}
           <Dashboard {navigate} />
@@ -286,6 +356,21 @@
         {/key}
       </main>
     </div>
+
+    <nav class="fixed inset-x-0 bottom-0 z-30 flex border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden" aria-label="Primary">
+      <button class={tabClass(path.startsWith("/issues"))} on:click={() => navigate("/issues")} aria-label="Issues">
+        <TriangleAlert class="h-5 w-5" /> <span>Issues</span>
+      </button>
+      <button class={tabClass(path.startsWith("/projects"))} on:click={() => navigate("/projects")} aria-label="Projects">
+        <Folder class="h-5 w-5" /> <span>Projects</span>
+      </button>
+      <button class={tabClass(paletteOpen)} on:click={() => (paletteOpen = true)} aria-label="Search">
+        <Search class="h-5 w-5" /> <span>Search</span>
+      </button>
+      <button class={tabClass(path === "/settings")} on:click={() => navigate("/settings")} aria-label="Settings">
+        <Settings class="h-5 w-5" /> <span>Settings</span>
+      </button>
+    </nav>
   </div>
 {/if}
-<Toaster richColors closeButton position="bottom-right" />
+<Toaster richColors closeButton position="top-right" />

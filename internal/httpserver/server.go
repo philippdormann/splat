@@ -119,6 +119,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/meta", s.apiMeta)
 	s.mux.HandleFunc("GET /favicon.png", s.serveFavicon)
 	s.mux.HandleFunc("GET /favicon.svg", s.serveFavicon)
+	s.mux.HandleFunc("GET /manifest.webmanifest", s.serveManifest)
+	s.mux.HandleFunc("GET /offline.html", s.serveOffline)
+	s.mux.HandleFunc("GET /sw.js", s.serveServiceWorker)
+	s.mux.HandleFunc("GET /icon-192.png", s.serveIcon)
+	s.mux.HandleFunc("GET /icon-512.png", s.serveIcon)
 
 	if s.Metrics != nil {
 		m := s.Metrics
@@ -301,7 +306,7 @@ func (s *Server) routes() {
 	dist := web.Sub()
 	assets, _ := fs.Sub(dist, "assets")
 	if assets != nil {
-		s.mux.Handle("GET /assets/", http.StripPrefix("/assets/", newAssetsHandler(assets)))
+		s.mux.Handle("GET /assets/", immutableAssets(http.StripPrefix("/assets/", newAssetsHandler(assets))))
 	}
 
 	// SPA entry points: every UI route serves the built index.html and lets
@@ -329,6 +334,9 @@ func (s *Server) serveSPA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	// Navigations in the service worker are network-first: never let the
+	// HTTP cache serve an old shell (and its old asset hashes) either.
+	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(index)
 }
