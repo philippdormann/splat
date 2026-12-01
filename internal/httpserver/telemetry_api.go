@@ -48,13 +48,15 @@ func (s *Server) apiProjectLogs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	offset, _ := strconv.Atoi(q.Get("offset"))
+	attrFilter := collectAttrFilter(q)
 	entries, err := s.Logs.List(id, logs.Filter{
-		Level:       strings.ToLower(strings.TrimSpace(q.Get("level"))),
-		Environment: strings.TrimSpace(q.Get("environment")),
-		Query:       strings.TrimSpace(q.Get("q")),
-		TraceID:     strings.TrimSpace(q.Get("trace")),
-		Limit:       limit,
-		Offset:      offset,
+		Level:             strings.ToLower(strings.TrimSpace(q.Get("level"))),
+		Environment:       strings.TrimSpace(q.Get("environment")),
+		Query:             strings.TrimSpace(q.Get("q")),
+		TraceID:           strings.TrimSpace(q.Get("trace")),
+		Attributes:        attrFilter,
+		Limit:             limit,
+		Offset:            offset,
 	})
 	if err != nil {
 		s.Logger.Error("project logs", "error", err)
@@ -66,6 +68,33 @@ func (s *Server) apiProjectLogs(w http.ResponseWriter, r *http.Request) {
 		out = append(out, logJSON(e))
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// collectAttrFilter gathers an attribute filter expression from any of the
+// accepted query parameter names.
+func collectAttrFilter(q interface{ Get(string) string }) string {
+	names := []string{
+		"attr", "attrs", "attribute", "attributes",
+		"attr_filter", "attrs_filter", "attribute_filter", "attributes_filter",
+		"attr_filters", "attrs_filters", "attribute_filters", "attributes_filters",
+		"attr_query", "attrs_query", "attribute_query", "attributes_query",
+		"attr_expression", "attrs_expression", "attribute_expression", "attributes_expression",
+		"filter",
+	}
+	parts := []string{}
+	for _, name := range names {
+		if v := strings.TrimSpace(q.Get(name)); v != "" {
+			parts = append(parts, v)
+		}
+	}
+	// Also accept camelCase variants by checking lowercased keys is not
+	// possible via Values.Get (case-sensitive); try common ones explicitly.
+	for _, name := range []string{"attrFilter", "attributeFilter", "attributesFilter"} {
+		if v := strings.TrimSpace(q.Get(name)); v != "" {
+			parts = append(parts, v)
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 func traceTxnJSON(t traces.Transaction) map[string]any {

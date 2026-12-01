@@ -401,7 +401,8 @@ var mcpTools = []mcpTool{
 		Method: http.MethodGet, Path: "/api/v1/projects/{id}/logs",
 		Schema: mcpObject(map[string]any{
 			"id": mcpInteger("Project id."), "level": mcpString("Level filter."), "q": mcpString("Message search."),
-			"trace": mcpString("Trace id filter."), "limit": mcpInteger("Max entries."), "offset": mcpInteger("Offset."),
+			"trace": mcpString("Trace id filter."), "attributes": mcpString("Attribute filter expression."),
+			"limit": mcpInteger("Max entries."), "offset": mcpInteger("Offset."),
 		}, "id"),
 	},
 	{

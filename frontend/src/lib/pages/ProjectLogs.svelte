@@ -19,13 +19,24 @@
   let level = loadPersisted<string>("splat.projectLogs.level", "", isString);
   let environment = loadPersisted<string>("splat.projectLogs.environment", "", isString);
   let query = loadPersisted<string>("splat.projectLogs.query", "", isString);
+  let attributes = loadPersisted<string>("splat.projectLogs.attributes", "", isString);
   $: savePersisted("splat.projectLogs.level", level);
   $: savePersisted("splat.projectLogs.environment", environment);
   $: savePersisted("splat.projectLogs.query", query);
+  $: savePersisted("splat.projectLogs.attributes", attributes);
   let entries: LogEntry[] | null = null;
   let environments: string[] = [];
   let error = "";
   let busy = false;
+  let expanded = new Set<string>();
+  function attrText(v: unknown): string {
+    return typeof v === "string" ? v : JSON.stringify(v);
+  }
+  function toggleAttr(key: string) {
+    if (expanded.has(key)) expanded.delete(key);
+    else expanded.add(key);
+    expanded = new Set(expanded);
+  }
 
   // Remember environments seen in any load so the dropdown keeps its options
   // while an environment filter is active.
@@ -43,6 +54,7 @@
         level: level || undefined,
         environment: environment || undefined,
         q: query.trim() || undefined,
+        attributes: attributes.trim() || undefined,
         limit: 100,
       });
       rememberEnvironments(entries);
@@ -61,6 +73,7 @@
   function applyView(filters: Record<string, string>) {
     level = filters.level ?? "";
     query = filters.q ?? "";
+    attributes = filters.attributes ?? filters.attr ?? "";
     load();
   }
 
@@ -89,7 +102,7 @@
   </Card.Header>
   <Card.Content>
   <div class="space-y-3">
-    <SavedViews scope="logs" projectId={Number(projectId)} filters={{ level, q: query.trim() }} apply={applyView} />
+    <SavedViews scope="logs" projectId={Number(projectId)} filters={{ level, q: query.trim(), attributes: attributes.trim() }} apply={applyView} />
     <form on:submit={search} class="flex flex-wrap gap-2">
       <select class="h-9 rounded-md border border-input bg-background px-2 text-sm" bind:value={level} on:change={load} aria-label="Log level filter">
         <option value="">All levels</option>
@@ -101,6 +114,7 @@
         {#each environments as env}<option value={env}>{env}</option>{/each}
       </select>
       <Input bind:value={query} placeholder="Search messages…" class="min-w-0 flex-1" />
+      <Input bind:value={attributes} placeholder="Attribute filter (e.g. service:api status>400)" class="min-w-0 flex-1" />
       <Button type="submit" size="sm" disabled={busy}>Search</Button>
     </form>
     {#if error}
@@ -132,6 +146,23 @@
             <span class="shrink-0 text-muted-foreground"><DateTime iso={e.timestamp} /></span>
             <span class="shrink-0 font-semibold uppercase {levelClass(e.level)}">{e.level}</span>
             <span class="min-w-0 flex-1 break-words font-sans">{e.message || "(empty)"}</span>
+            {#if e.attributes && Object.keys(e.attributes).length}
+              <div class="basis-full mt-1 flex flex-wrap gap-1">
+                {#each Object.entries(e.attributes) as [k, v]}
+                  {@const txt = attrText(v)}
+                  {@const long = txt.length > 80}
+                  {@const key = `${e.id}:${k}`}
+                  {@const isExpanded = expanded.has(key)}
+                  <span class="rounded bg-muted px-1.5 py-0.5 text-[11px]">
+                    <span class="font-semibold">{k}:</span>
+                    <span class="break-all">{long && !isExpanded ? txt.slice(0, 80) + "…" : txt}</span>
+                    {#if long}
+                      <button class="ml-1 text-primary hover:underline" on:click={() => toggleAttr(key)}>{isExpanded ? "show less" : "show more"}</button>
+                    {/if}
+                  </span>
+                {/each}
+              </div>
+            {/if}
             {#if e.traceId}
               <button class="shrink-0 text-primary hover:underline" on:click={() => navigate(`/projects/${projectId}/traces/${encodeURIComponent(e.traceId)}`)} title="Open trace">trace:{e.traceId.slice(0, 8)}</button>
             {/if}

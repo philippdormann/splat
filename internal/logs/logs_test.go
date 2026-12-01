@@ -178,3 +178,51 @@ func TestListFilterByEnvironment(t *testing.T) {
 		t.Fatalf("combined filters = %v, %v", combined, err)
 	}
 }
+
+func TestListFilterByAttributes(t *testing.T) {
+	db, err := database.Open(filepath.Join(t.TempDir(), "logs-attr.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO projects (name, slug, public_key) VALUES ('t', 't', 'k')`); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(db)
+
+	batch, err := sentryprotocol.ParseLogBatch([]byte(`{"items": [
+		{"timestamp": 1719398400, "severity_number": 9, "body": "a", "attributes": {"service": "api", "status": 200, "dur": 12.5}},
+		{"timestamp": 1719398401, "severity_number": 9, "body": "b", "attributes": {"service": "web", "status": 404, "dur": 50}},
+		{"timestamp": 1719398402, "severity_number": 9, "body": "c", "attributes": {"service": "api", "status": 500, "tags": ["x","y"]}}
+	]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertBatch(1, "production", batch); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		expr string
+		want int
+	}{
+		{"service:api", 2},
+		{"status>400", 2},
+		{"status>=404", 2},
+		{"status<300", 1},
+		{"status<=200", 1},
+		{"dur:10..20", 1},
+		{"status:404,500", 2},
+		{"status:[404,500]", 2},
+		{"service:web status:404", 1},
+	}
+	for _, tc := range cases {
+		got, err := s.List(1, Filter{Attributes: tc.expr})
+		if err != nil {
+			t.Fatalf("expr %q: %v", tc.expr, err)
+		}
+		if len(got) != tc.want {
+			t.Fatalf("expr %q: got %d want %d", tc.expr, len(got), tc.want)
+		}
+	}
+}
