@@ -256,7 +256,7 @@
     if (confirmDeleteNote === null || !data) return;
     try {
       await api.deleteIssueNote(id, confirmDeleteNote);
-      data = { ...data, notes: data.notes.filter((n) => n.id !== confirmDeleteNote) };
+      data = { ...data, notes: (data.notes ?? []).filter((n) => n.id !== confirmDeleteNote) };
       toast.success("Note deleted.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to delete note.");
@@ -334,7 +334,7 @@
   // ←/→ walk occurrences. Skipped while typing, while any dialog is up,
   // and while an overlay (palette, help) owns the keyboard.
   function onIssueKeydown(e: KeyboardEvent) {
-    if (!data || data.events.length < 2) return;
+    if (!data || (data.events ?? []).length < 2) return;
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -528,13 +528,13 @@
     {/if}
 
     <nav aria-label="Issue sections" class="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-      {#if exceptionChain.length}<a class="text-primary hover:underline" href="#section-stacktrace">Stacktrace</a>{/if}
-      {#if data.events.length > 1}<a class="text-primary hover:underline" href="#section-events">Events ({data.events.length})</a>{/if}
-      <a class="text-primary hover:underline" href="#section-notes">Notes ({data.notes.length})</a>
+      {#if (exceptionChain ?? []).length}<a class="text-primary hover:underline" href="#section-stacktrace">Stacktrace</a>{/if}
+      {#if (data.events ?? []).length > 1}<a class="text-primary hover:underline" href="#section-events">Events ({(data.events ?? []).length})</a>{/if}
+      <a class="text-primary hover:underline" href="#section-notes">Notes ({(data.notes ?? []).length})</a>
       <a class="text-primary hover:underline" href="#section-links">External issues ({links.length})</a>
     </nav>
 
-    {#if exceptionChain.length}
+    {#if (exceptionChain ?? []).length}
       <div id="section-stacktrace" class="scroll-mt-4">
       <CardUI.Root class="gap-0">
         <CardUI.Header class="flex-row items-center justify-between">
@@ -545,30 +545,30 @@
           <div class="space-y-4">
             {#each exceptionChain as ex, i}
               <div class="space-y-2">
-                {#if exceptionChain.length > 1}
+                {#if (exceptionChain ?? []).length > 1}
                   <p class="font-mono text-xs font-semibold">{ex.type}{ex.value ? `: ${ex.value}` : ""}</p>
                 {/if}
                 <div class="space-y-3">
-                  {#each ex.frames as f}
+                  {#each (ex.frames ?? []) as f}
                     <div class="rounded-md bg-muted p-2 font-mono text-xs">
                       <p>{f.module ? `${f.module}.` : ""}{f.function} — {f.file}:{f.line}</p>
                       {#if f.original}
                         <p class="mt-0.5 text-green-600 dark:text-green-400">
                           ↳ {f.original.function ? `${f.original.function} — ` : ""}{f.original.source}:{f.original.line}{f.original.column ? `:${f.original.column}` : ""} <span class="text-muted-foreground">(via source map)</span>
                         </p>
-                        {#if f.original.context?.length}
-                          <pre class="mt-1 overflow-x-auto whitespace-pre-wrap text-muted-foreground">{f.original.context.join("\n")}</pre>
+                        {#if (f.original?.context ?? []).length}
+                          <pre class="mt-1 overflow-x-auto whitespace-pre-wrap text-muted-foreground">{(f.original?.context ?? []).join("\n")}</pre>
                         {/if}
                       {/if}
                       {#if f.contextLine}<pre class="mt-1 overflow-x-auto whitespace-pre-wrap">{f.contextLine}</pre>{/if}
-                      {#if f.vars.length}
+                      {#if (f.vars ?? []).length}
                         <div class="mt-1 space-y-0.5">
-                          {#each f.vars as v}<p><span class="text-muted-foreground">{v.key}:</span> {v.value}</p>{/each}
+                          {#each (f.vars ?? []) as v}<p><span class="text-muted-foreground">{v.key}:</span> {v.value}</p>{/each}
                         </div>
                       {/if}
                     </div>
                   {/each}
-                  {#if ex.frames.length === 0}
+                  {#if (ex.frames ?? []).length === 0}
                     <p class="font-mono text-xs text-muted-foreground">{ex.type}{ex.value ? `: ${ex.value}` : ""}</p>
                   {/if}
                 </div>
@@ -582,30 +582,30 @@
     {/if}
 
     <div class="grid gap-4 lg:grid-cols-2">
-      {#if data.tags.length}
+      {#if (data.tags ?? []).length}
         <CardUI.Root class="gap-0">
           <CardUI.Header><CardUI.Title>Tags</CardUI.Title></CardUI.Header>
           <CardUI.Content>
-            {#each data.tags as t}<p class="flex justify-between gap-2 font-mono text-xs"><span class="text-muted-foreground">{t.key}</span><span class="truncate">{t.value}</span></p>{/each}
+            {#each (data.tags ?? []) as t}<p class="flex justify-between gap-2 font-mono text-xs"><span class="text-muted-foreground">{t.key}</span><span class="truncate">{t.value}</span></p>{/each}
           </CardUI.Content>
         </CardUI.Root>
       {/if}
-      {#if data.contexts.length}
+      {#if (data.contexts ?? []).length}
         <CardUI.Root class="gap-0">
           <CardUI.Header><CardUI.Title>Contexts</CardUI.Title></CardUI.Header>
           <CardUI.Content>
-            {#each data.contexts as c}
+            {#each (data.contexts ?? []) as c}
               <p class="mt-2 text-xs font-semibold first:mt-0">{c.name}</p>
-              {#each c.fields as f}<p class="flex justify-between gap-2 font-mono text-xs"><span class="text-muted-foreground">{f.key}</span><span class="truncate">{f.value}</span></p>{/each}
+              {#each (c.fields ?? []) as f}<p class="flex justify-between gap-2 font-mono text-xs"><span class="text-muted-foreground">{f.key}</span><span class="truncate">{f.value}</span></p>{/each}
             {/each}
           </CardUI.Content>
         </CardUI.Root>
       {/if}
-      {#if data.breadcrumbs.length}
+      {#if (data.breadcrumbs ?? []).length}
         <CardUI.Root class="gap-0">
           <CardUI.Header><CardUI.Title>Breadcrumbs</CardUI.Title></CardUI.Header>
           <CardUI.Content>
-            {#each data.breadcrumbs as b}<p class="font-mono text-xs">[{b.timestamp}] {b.type}/{b.level}: {b.message}</p>{/each}
+            {#each (data.breadcrumbs ?? []) as b}<p class="font-mono text-xs">[{b.timestamp}] {b.type}/{b.level}: {b.message}</p>{/each}
           </CardUI.Content>
         </CardUI.Root>
       {/if}
@@ -614,19 +614,19 @@
           <CardUI.Header><CardUI.Title>User</CardUI.Title></CardUI.Header>
           <CardUI.Content>
             <p class="font-mono text-xs">{data.user.username}</p>
-            {#each data.user.extra as e}<p class="flex justify-between gap-2 font-mono text-xs"><span class="text-muted-foreground">{e.key}</span><span class="truncate">{e.value}</span></p>{/each}
+            {#each (data.user?.extra ?? []) as e}<p class="flex justify-between gap-2 font-mono text-xs"><span class="text-muted-foreground">{e.key}</span><span class="truncate">{e.value}</span></p>{/each}
           </CardUI.Content>
         </CardUI.Root>
       {/if}
     </div>
 
-    {#if data.events.length > 1}
+    {#if (data.events ?? []).length > 1}
       {@const prevId = data.prevEventId}
       {@const nextId = data.nextEventId}
       <div id="section-events" class="scroll-mt-4">
       <CardUI.Root class="gap-0">
         <CardUI.Header class="flex-row items-center justify-between">
-          <button class="text-sm font-medium hover:underline" on:click={() => (showEvents = !showEvents)}>{showEvents ? "▾" : "▸"} Events ({data.events.length})</button>
+          <button class="text-sm font-medium hover:underline" on:click={() => (showEvents = !showEvents)}>{showEvents ? "▾" : "▸"} Events ({(data.events ?? []).length})</button>
           <div class="flex items-center gap-1 text-xs">
             <Button size="sm" variant="outline" disabled={!prevId} on:click={() => prevId && showEvent(prevId)}>← Older</Button>
             <Button size="sm" variant="outline" disabled={!nextId} on:click={() => nextId && showEvent(nextId)}>Newer →</Button>
@@ -638,7 +638,7 @@
             <p class="mb-2 font-mono text-xs text-muted-foreground">Showing event <span class="text-foreground">{data.currentEventId}</span>{data.latestEventId && data.currentEventId !== data.latestEventId ? " (not the latest)" : ""}</p>
           {/if}
           <div class="max-h-64 space-y-1 overflow-y-auto">
-            {#each data.events as e}
+            {#each (data.events ?? []) as e}
               <button class="block w-full truncate text-left font-mono text-xs hover:underline {e.eventId === data.currentEventId ? 'text-foreground' : 'text-muted-foreground'}" on:click={() => showEvent(e.eventId)}><DateTime iso={e.timestamp} /> — {e.eventId}</button>
             {/each}
           </div>
@@ -672,13 +672,13 @@
     <div id="section-notes" class="scroll-mt-4">
     <CardUI.Root class="gap-0">
       <CardUI.Header class="flex-row items-center justify-between">
-        <button class="text-sm font-medium hover:underline" on:click={() => (showNotes = !showNotes)}>{showNotes ? "▾" : "▸"} Notes ({data.notes.length})</button>
+        <button class="text-sm font-medium hover:underline" on:click={() => (showNotes = !showNotes)}>{showNotes ? "▾" : "▸"} Notes ({(data.notes ?? []).length})</button>
       </CardUI.Header>
       {#if showNotes}
       <CardUI.Content>
-        {#if data.notes.length}
+        {#if (data.notes ?? []).length}
           <div class="mb-3 space-y-2">
-            {#each data.notes as n}
+            {#each (data.notes ?? []) as n}
               <div class="rounded-md bg-muted p-2">
                 <p class="whitespace-pre-wrap text-sm">{n.body}</p>
                 <div class="mt-1 flex items-center justify-between gap-2">

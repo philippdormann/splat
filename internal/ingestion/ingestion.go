@@ -560,7 +560,8 @@ func marshalOrNil(v any) []byte {
 }
 
 func orEmptyObject(b []byte) string {
-	if len(b) == 0 {
+	trimmed := strings.TrimSpace(string(b))
+	if len(trimmed) == 0 || trimmed == "null" {
 		return "{}"
 	}
 	return string(b)

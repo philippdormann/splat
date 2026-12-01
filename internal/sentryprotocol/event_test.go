@@ -81,3 +81,36 @@ func TestParseEventPayloadSkipsBadAndStaleBreadcrumbs(t *testing.T) {
 		t.Fatalf("bare breadcrumbs = %+v", ev.Breadcrumbs)
 	}
 }
+
+func TestParseEventPayloadHandlesNullFields(t *testing.T) {
+	raw := `{
+		"message": null,
+		"level": null,
+		"exception": null,
+		"breadcrumbs": null,
+		"tags": null,
+		"user": null,
+		"sdk": null,
+		"request": null,
+		"extra": null,
+		"contexts": null,
+		"exception": {"values": [null, {"type": null, "value": null, "stacktrace": null}]},
+		"breadcrumbs": {"values": [null, {"timestamp": null, "type": null, "category": null, "level": null, "message": null, "data": null}]}
+	}`
+	ev, err := ParseEventPayload([]byte(raw))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if ev == nil {
+		t.Fatal("nil event")
+	}
+	if ev.Message.Text != "" {
+		t.Fatalf("message = %q", ev.Message.Text)
+	}
+	if ev.Exception == nil || len(ev.Exception.Values) != 1 {
+		t.Fatalf("exception values = %+v", ev.Exception)
+	}
+	if ev.Breadcrumbs == nil || len(ev.Breadcrumbs.Values) != 1 {
+		t.Fatalf("breadcrumbs = %+v", ev.Breadcrumbs)
+	}
+}

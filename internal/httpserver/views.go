@@ -95,6 +95,11 @@ func displayVars(vars map[string]json.RawMessage) map[string]string {
 	}
 	out := make(map[string]string, len(vars))
 	for k, raw := range vars {
+		trimmed := strings.TrimSpace(string(raw))
+		if trimmed == "null" {
+			out[k] = "null"
+			continue
+		}
 		var s string
 		if err := json.Unmarshal(raw, &s); err == nil {
 			out[k] = s

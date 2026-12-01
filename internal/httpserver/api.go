@@ -426,8 +426,13 @@ func (s *Server) apiIssueDetail(w http.ResponseWriter, r *http.Request) {
 		// Issue with no events yet (possible right after grouping edge
 		// cases): return the issue without event detail.
 		writeJSON(w, http.StatusOK, map[string]any{
-			"issue":   issueJSON(issue),
-			"project": map[string]any{"id": project.ID, "name": project.Name},
+			"issue":        issueJSON(issue),
+			"project":      map[string]any{"id": project.ID, "name": project.Name},
+			"tags":         []map[string]string{},
+			"contexts":     []map[string]any{},
+			"breadcrumbs":  []map[string]any{},
+			"stacktrace":   []map[string]any{},
+			"events":       []map[string]any{},
 		})
 		return
 	}
@@ -946,7 +951,8 @@ func framesJSON(frames []frameView, resolve func(file string, line, col int) (so
 	out := make([]map[string]any, 0, len(frames))
 	for _, f := range frames {
 		var contextLine string
-		var pre, post []string
+		pre := []string{}
+		post := []string{}
 		for _, l := range f.Lines {
 			if l.Current {
 				contextLine = l.Text

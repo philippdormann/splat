@@ -154,12 +154,12 @@
         </div>
         <h2 class="text-lg font-semibold tracking-tight">{detail.issue.title}</h2>
         <p class="font-mono text-xs text-muted-foreground">{detail.issue.exceptionType}: {detail.issue.exceptionValue}</p>
-        {#if detail.stacktrace.length}
+        {#if (detail.stacktrace ?? []).length}
           <div class="space-y-1 rounded-md bg-muted p-2 font-mono text-xs">
-            {#each detail.stacktrace.slice(0, 6) as f}
+            {#each (detail.stacktrace ?? []).slice(0, 6) as f}
               <p class="truncate">{f.module ? `${f.module}.` : ""}{f.function} — {f.file}:{f.line}</p>
             {/each}
-            {#if detail.stacktrace.length > 6}<p class="text-muted-foreground">+ {detail.stacktrace.length - 6} more frames</p>{/if}
+            {#if (detail.stacktrace ?? []).length > 6}<p class="text-muted-foreground">+ {detail.stacktrace.length - 6} more frames</p>{/if}
           </div>
         {/if}
         <p class="font-mono text-xs text-muted-foreground">Last seen <DateTime iso={detail.issue.lastSeen} /></p>

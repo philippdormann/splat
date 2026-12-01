@@ -715,3 +715,47 @@ func TestEnvelopeAssemblesStreamedSpans(t *testing.T) {
 		t.Fatalf("trace after late span = %d spans, %v", len(spans), err)
 	}
 }
+
+func TestEnvelopeAcceptsNullFields(t *testing.T) {
+	h, p := newTestHandler(t)
+	srv := httptest.NewServer(mux(h))
+	defer srv.Close()
+
+	eventID := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	header := map[string]any{"event_id": eventID}
+	item := map[string]any{"type": "event"}
+	event := map[string]any{
+		"event_id": eventID, "timestamp": float64(time.Now().Unix()), "level": "error",
+		"platform": "ruby", "message": nil,
+		"exception": map[string]any{"values": []map[string]any{{
+			"type": "NoMethodError", "value": nil,
+			"stacktrace": map[string]any{"frames": []map[string]any{
+				{"filename": nil, "function": nil, "module": nil, "lineno": nil, "colno": nil,
+					"context_line": nil, "pre_context": nil, "post_context": nil, "vars": nil, "in_app": nil},
+			}},
+		}}},
+		"tags": nil, "user": nil, "sdk": nil, "request": nil,
+		"breadcrumbs": map[string]any{"values": []map[string]any{
+			{"timestamp": nil, "type": nil, "category": nil, "level": nil, "message": nil, "data": nil},
+		}},
+		"extra": nil, "contexts": nil,
+	}
+	hb, _ := json.Marshal(header)
+	ib, _ := json.Marshal(item)
+	eb, _ := json.Marshal(event)
+	body := strings.Join([]string{string(hb), string(ib), string(eb), ""}, "\n")
+
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/"+strconv.FormatInt(p.ID, 10)+"/envelope/", strings.NewReader(body))
+	req.Header.Set("X-Sentry-Auth", "Sentry sentry_version=7, sentry_key="+p.PublicKey)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("post envelope: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if _, err := h.Events.Get(eventID); err != nil {
+		t.Fatalf("event with null fields was dropped: %v", err)
+	}
+}

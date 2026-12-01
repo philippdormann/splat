@@ -112,6 +112,9 @@ func (b *LogBatch) UnmarshalJSON(raw []byte) error {
 	}
 	b.Items = nil
 	for _, rawItem := range obj.Items {
+		if strings.TrimSpace(string(rawItem)) == "" || strings.TrimSpace(string(rawItem)) == "null" {
+			continue
+		}
 		var rec LogRecord
 		if err := json.Unmarshal(rawItem, &rec); err != nil {
 			continue
@@ -180,6 +183,10 @@ func (s *Spans) UnmarshalJSON(raw []byte) error {
 	}
 	out := make(Spans, 0, len(list))
 	for _, rawSpan := range list {
+		// Skip null slots so they don't become zero-value spans.
+		if strings.TrimSpace(string(rawSpan)) == "" || strings.TrimSpace(string(rawSpan)) == "null" {
+			continue
+		}
 		var sp Span
 		if err := json.Unmarshal(rawSpan, &sp); err != nil {
 			continue

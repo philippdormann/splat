@@ -91,6 +91,29 @@ type ExceptionValues struct {
 	Values []ExceptionValue `json:"values"`
 }
 
+// UnmarshalJSON skips null slots in the values array so a sentry-ruby
+// payload carrying one doesn't materialize an empty exception entry.
+func (e *ExceptionValues) UnmarshalJSON(raw []byte) error {
+	var obj struct {
+		Values []json.RawMessage `json:"values"`
+	}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return err
+	}
+	e.Values = nil
+	for _, rv := range obj.Values {
+		if strings.TrimSpace(string(rv)) == "" || strings.TrimSpace(string(rv)) == "null" {
+			continue
+		}
+		var v ExceptionValue
+		if err := json.Unmarshal(rv, &v); err != nil {
+			continue
+		}
+		e.Values = append(e.Values, v)
+	}
+	return nil
+}
+
 type ExceptionValue struct {
 	Type       string      `json:"type"`
 	Value      string      `json:"value"`
@@ -148,6 +171,13 @@ func (b *BreadcrumbValues) UnmarshalJSON(raw []byte) error {
 
 func (b *BreadcrumbValues) appendValid(list []json.RawMessage) {
 	for _, raw := range list {
+		// A null entry (or a blank one) is not a breadcrumb; skip it
+		// instead of materializing a zero-value crumb that would render
+		// as an empty row. Real SDKs never send one, but sentry-ruby
+		// payloads have been observed with null slots in these arrays.
+		if strings.TrimSpace(string(raw)) == "" || strings.TrimSpace(string(raw)) == "null" {
+			continue
+		}
 		var crumb Breadcrumb
 		if err := json.Unmarshal(raw, &crumb); err != nil || IsStale(crumb.Timestamp) {
 			continue
