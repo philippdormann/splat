@@ -7,6 +7,7 @@
   import DateTime from "$lib/components/DateTime.svelte";
   import Breadcrumb from "$lib/components/Breadcrumb.svelte";
   import { TriangleAlert } from "lucide-svelte";
+  import { formatDuration as fmtDuration } from "$lib/time";
 
   export let id: string;
   export let traceId: string;
@@ -25,12 +26,6 @@
       error = e instanceof Error ? e.message : "Failed to load trace.";
     }
   });
-
-  function fmtDuration(ms: number): string {
-    if (ms < 1) return `${ms.toFixed(2)} ms`;
-    if (ms < 1000) return `${ms.toFixed(1)} ms`;
-    return `${(ms / 1000).toFixed(2)} s`;
-  }
 
   // Depth of a span in the parent chain, for label indentation. Guards
   // against parent cycles with a visited set.

@@ -5,6 +5,7 @@
   import { api, type ProjectOverview, type SessionSummary, type LatencySummary } from "$lib/api";
   import { loadPersisted, savePersisted } from "$lib/persisted";
   import { normalizePerformancePeriod } from "$lib/period";
+  import { formatDuration as fmtDuration } from "$lib/time";
   import * as Card from "$lib/components/ui/card/index.js";
   import * as Tabs from "$lib/components/ui/tabs/index.js";
   import * as Alert from "$lib/components/ui/alert/index.js";
@@ -119,13 +120,6 @@
     } catch (e) {
       error = e instanceof Error ? e.message : "Failed to load overview.";
     }
-  }
-
-  function fmtDuration(ms: number | null | undefined): string {
-    if (ms === null || ms === undefined) return "—";
-    if (ms < 1) return `${ms.toFixed(2)} ms`;
-    if (ms < 1000) return `${ms.toFixed(1)} ms`;
-    return `${(ms / 1000).toFixed(2)} s`;
   }
 
   onMount(load);
