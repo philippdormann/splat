@@ -36,6 +36,7 @@ type Alert struct {
 	Environment   string
 	ExceptionType string
 	Message       string
+	Level         string
 	IsNew         bool
 	Reopened      bool
 	EventCount    int64
@@ -72,6 +73,9 @@ func orDash(s string) string {
 func FormatSlack(a Alert) []byte {
 	text := fmt.Sprintf("*%s* · %s\n*%s*\n%s\nOccurrences: %d · %s",
 		kind(a), a.ProjectName, a.ExceptionType, truncate(a.Message, 300), a.EventCount, a.Timestamp.Format("2006-01-02 15:04 MST"))
+	if a.Level != "" {
+		text = "Level: " + a.Level + "\n" + text
+	}
 
 	blocks := []map[string]any{
 		{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": text}},

@@ -457,6 +457,7 @@ func (h *Handler) ingestEvent(ctx context.Context, project *projects.Project, ev
 		Environment:   environment,
 		ExceptionType: excType,
 		Message:       firstNonEmpty(excValue, ev.Message.Text),
+		Level:         result.Issue.Level,
 		EventCount:    result.Issue.EventCount,
 		IsNew:         result.IsNew,
 		Reopened:      result.Reopened,

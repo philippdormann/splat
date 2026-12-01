@@ -825,6 +825,7 @@ type AlertEvent struct {
 	Environment   string
 	ExceptionType string
 	Message       string
+	Level         string
 	EventCount    int64
 	IsNew         bool
 	Reopened      bool
@@ -1026,7 +1027,7 @@ func (s *Store) sendToIntegration(ctx context.Context, integrationID int64, prov
 func (s *Store) deliver(ctx context.Context, in Integration, override RoutingOverride, e AlertEvent) (bool, error) {
 	alert := webhooks.Alert{
 		ProjectName: e.ProjectName, Environment: e.Environment, ExceptionType: e.ExceptionType, Message: e.Message,
-		IsNew: e.IsNew, Reopened: e.Reopened, EventCount: e.EventCount, Timestamp: e.Timestamp, IssueURL: e.IssueURL,
+		Level: e.Level, IsNew: e.IsNew, Reopened: e.Reopened, EventCount: e.EventCount, Timestamp: e.Timestamp, IssueURL: e.IssueURL,
 	}
 	switch in.Provider {
 	case "telegram":

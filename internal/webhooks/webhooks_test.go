@@ -28,6 +28,19 @@ func TestFormatSlackIsValidJSONWithText(t *testing.T) {
 	}
 }
 
+func TestFormatSlackIncludesLevel(t *testing.T) {
+	a := sampleAlert()
+	a.Level = "warning"
+	var out map[string]any
+	if err := json.Unmarshal(FormatSlack(a), &out); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+	text, _ := out["text"].(string)
+	if !strings.Contains(text, "warning") {
+		t.Fatalf("text missing level: %q", text)
+	}
+}
+
 func TestFormatDiscordIsValidJSONWithEmbed(t *testing.T) {
 	var out map[string]any
 	if err := json.Unmarshal(FormatDiscord(sampleAlert()), &out); err != nil {
