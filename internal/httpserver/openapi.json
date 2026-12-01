@@ -785,6 +785,7 @@
                 "discord",
                 "teams",
                 "sheets",
+                "mattermost",
                 "email"
               ]
             },

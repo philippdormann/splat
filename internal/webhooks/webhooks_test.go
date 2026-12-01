@@ -62,6 +62,17 @@ func TestFormatTeamsIsValidMessageCard(t *testing.T) {
 	}
 }
 
+func TestFormatMattermostIsValidJSONWithText(t *testing.T) {
+	var out map[string]any
+	if err := json.Unmarshal(FormatMattermost(sampleAlert()), &out); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+	text, _ := out["text"].(string)
+	if !strings.Contains(text, "ValueError") || !strings.Contains(text, "Demo") {
+		t.Fatalf("text missing expected content: %q", text)
+	}
+}
+
 func TestFormatSheetsIsValidJSONWithFields(t *testing.T) {
 	var out map[string]any
 	if err := json.Unmarshal(FormatSheets(sampleAlert()), &out); err != nil {

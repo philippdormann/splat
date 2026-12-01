@@ -174,7 +174,7 @@ func validateIntegrationURL(provider string, creds map[string]any, override noti
 	if u, _ := creds["url"].(string); u != "" {
 		candidates = append(candidates, u)
 	}
-	if provider == "slack" || provider == "discord" || provider == "teams" || provider == "sheets" || provider == "generic" {
+	if provider == "slack" || provider == "discord" || provider == "teams" || provider == "sheets" || provider == "mattermost" || provider == "generic" {
 		for _, u := range candidates {
 			if err := webhooks.ValidateURL(u); err != nil {
 				return err

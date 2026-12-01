@@ -3,7 +3,7 @@
 CREATE TABLE IF NOT EXISTS integrations (
     id BIGSERIAL PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
-    provider TEXT NOT NULL CHECK (provider IN ('telegram','slack','discord','teams','sheets','smtp','generic')),
+    provider TEXT NOT NULL CHECK (provider IN ('telegram','slack','discord','teams','sheets','smtp','generic','mattermost')),
     credentials TEXT NOT NULL DEFAULT '{}',
     is_enabled INTEGER NOT NULL DEFAULT 1,
     failure_count INTEGER NOT NULL DEFAULT 0,

@@ -108,13 +108,13 @@
   }
 
   const allScopes = ["ingest", "read", "write"];
-  const providers = ["telegram", "slack", "discord", "teams", "sheets", "smtp", "generic"];
+  const providers = ["telegram", "slack", "discord", "teams", "sheets", "smtp", "generic", "mattermost"];
 
   function credSummary(i: Integration): string {
     const c = (i.credentials ?? {}) as Record<string, any>;
     switch (i.provider) {
       case "telegram": return String(c.default_chat_id ?? "");
-      case "slack": case "discord": case "teams": case "sheets": case "generic": return String(c.url ?? "");
+      case "slack": case "discord": case "teams": case "sheets": case "generic": case "mattermost": return String(c.url ?? "");
       case "smtp": return String(c.host ?? "");
       default: return "";
     }

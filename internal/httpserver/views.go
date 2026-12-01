@@ -213,7 +213,7 @@ func isUniqueConstraintErr(err error) bool {
 
 // --- settings ---
 
-var webhookChannels = []string{"slack", "discord", "teams", "sheets"}
+var webhookChannels = []string{"slack", "discord", "teams", "sheets", "mattermost"}
 
 func isWebhookChannel(channel string) bool {
 	for _, c := range webhookChannels {

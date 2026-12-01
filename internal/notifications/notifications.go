@@ -27,7 +27,7 @@ import (
 )
 
 // Providers.
-var allProviders = []string{"telegram", "slack", "discord", "teams", "sheets", "smtp", "generic"}
+var allProviders = []string{"telegram", "slack", "discord", "teams", "sheets", "smtp", "generic", "mattermost"}
 
 // ValidProvider reports whether p names a supported integration provider.
 func ValidProvider(p string) bool {
@@ -175,7 +175,7 @@ func ValidateCredentials(provider string, creds map[string]any) error {
 		if credsString(creds, "bot_token") == "" {
 			return fmt.Errorf("bot_token is required")
 		}
-	case "slack", "discord", "teams", "sheets":
+	case "slack", "discord", "teams", "sheets", "mattermost":
 		u := credsString(creds, "url")
 		if u == "" {
 			return fmt.Errorf("url is required")
@@ -216,7 +216,7 @@ func ValidateRoutingOverride(provider string, creds map[string]any, o RoutingOve
 		if chat == "" {
 			return fmt.Errorf("chat_id is required (no default configured)")
 		}
-	case "slack", "discord", "teams", "sheets":
+	case "slack", "discord", "teams", "sheets", "mattermost":
 		u := strings.TrimSpace(o.URL)
 		if u == "" {
 			u = credsString(creds, "url")
@@ -1044,7 +1044,7 @@ func (s *Store) deliver(ctx context.Context, in Integration, override RoutingOve
 			IsNew: e.IsNew, Reopened: e.Reopened, EventCount: e.EventCount, Timestamp: e.Timestamp, IssueURL: e.IssueURL,
 		})
 		return false, s.telegram.Send(ctx, botToken, chatID, text)
-	case "slack", "discord", "teams", "sheets":
+	case "slack", "discord", "teams", "sheets", "mattermost":
 		u := strings.TrimSpace(override.URL)
 		if u == "" {
 			u = credsString(in.Credentials, "url")
@@ -1060,6 +1060,8 @@ func (s *Store) deliver(ctx context.Context, in Integration, override RoutingOve
 			body = webhooks.FormatDiscord(alert)
 		case "teams":
 			body = webhooks.FormatTeams(alert)
+		case "mattermost":
+			body = webhooks.FormatMattermost(alert)
 		default:
 			body = webhooks.FormatSheets(alert)
 		}
@@ -1191,6 +1193,8 @@ func formatForChannel(channel string, a webhooks.Alert) []byte {
 		return webhooks.FormatTeams(a)
 	case "sheets":
 		return webhooks.FormatSheets(a)
+	case "mattermost":
+		return webhooks.FormatMattermost(a)
 	default:
 		return nil
 	}

@@ -141,6 +141,19 @@ func FormatTeams(a Alert) []byte {
 	return b
 }
 
+// FormatMattermost builds a Mattermost incoming webhook payload. Mattermost
+// incoming webhooks accept a JSON object with a "text" field containing
+// Markdown, so we render the alert as a single Markdown message.
+func FormatMattermost(a Alert) []byte {
+	text := fmt.Sprintf("**%s** · %s\n\n**%s**\n%s\n\nEnvironment: %s · Occurrences: %d · %s",
+		kind(a), a.ProjectName, a.ExceptionType, truncate(a.Message, 300), orDash(a.Environment), a.EventCount, a.Timestamp.Format("2006-01-02 15:04 MST"))
+	if a.IssueURL != "" {
+		text += fmt.Sprintf("\n\n[View issue](%s)", a.IssueURL)
+	}
+	b, _ := json.Marshal(map[string]any{"text": text})
+	return b
+}
+
 // FormatSheets builds a flat JSON object for a Google Apps Script Web App
 // deployed as the webhook target - there's no fixed schema to match like
 // Slack/Discord/Teams have, this is just the row data; the paired Apps
