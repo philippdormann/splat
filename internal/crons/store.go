@@ -581,6 +581,7 @@ func (s *Store) reportIssue(ctx context.Context, m Monitor, state *EnvState, rea
 	s.alerts.Notifications.Evaluate(ctx, notifications.AlertEvent{
 		IssueID: result.Issue.ID, ProjectID: m.ProjectID, ProjectName: projectName,
 		Environment: state.Environment, ExceptionType: "CronMonitor", Message: message,
+		Level: result.Issue.Level,
 		EventCount: result.Issue.EventCount, IsNew: result.IsNew, Reopened: result.Reopened,
 		Status: string(result.Issue.Status), Timestamp: at, IssueURL: issueURL,
 	})
