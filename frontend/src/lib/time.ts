@@ -80,3 +80,29 @@ export function formatUTC(iso: string): string {
   if (Number.isNaN(d.getTime())) return iso;
   return d.toISOString().replace(/\.\d{3}Z$/, "Z");
 }
+
+// Duration in the reader's locale, e.g. "12.34 ms" or "1,23 s" for de-DE.
+export function formatDuration(
+  ms: number | null | undefined,
+  prefOrLocale?: boolean | null | string,
+  locale?: string,
+): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return "—";
+  let loc = locale;
+  if (typeof prefOrLocale === "string") {
+    loc = prefOrLocale;
+  }
+  const resolvedLocale =
+    loc ?? (typeof navigator !== "undefined" ? navigator.language : undefined);
+  const fmt = (value: number, digits: number) =>
+    new Intl.NumberFormat(resolvedLocale, {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    }).format(value);
+  if (ms < 1) return `${fmt(ms, 2)} ms`;
+  if (ms < 1000) return `${fmt(ms, 1)} ms`;
+  return `${fmt(ms / 1000, 2)} s`;
+}
+
+// Alias matching the historical in-component name.
+export const fmtDuration = formatDuration;

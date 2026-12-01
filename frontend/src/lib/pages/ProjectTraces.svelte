@@ -12,6 +12,7 @@
   import { loadPersisted, savePersisted } from "$lib/persisted";
   import { queryParam, replaceQuery } from "$lib/urlquery";
   import { normalizePerformancePeriod } from "$lib/period";
+  import { formatDuration as fmtDuration } from "$lib/time";
 
   export let projectId: string;
   export let navigate: (path: string) => void;
@@ -64,11 +65,6 @@
       : Math.max(1, Math.ceil(data.total_count / perPage))
     : 1;
 
-  function fmtDuration(ms: number): string {
-    if (ms < 1) return `${ms.toFixed(2)} ms`;
-    if (ms < 1000) return `${ms.toFixed(1)} ms`;
-    return `${(ms / 1000).toFixed(2)} s`;
-  }
 </script>
 
 <Card.Root class="gap-0">
