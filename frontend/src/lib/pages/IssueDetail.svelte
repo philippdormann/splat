@@ -58,6 +58,85 @@
   let showNotes = true;
   let showLinks = true;
 
+  interface RawFrame {
+    filename?: string;
+    abs_path?: string;
+    absPath?: string;
+    function?: string;
+    module?: string;
+    lineno?: number;
+    lineNo?: number;
+    colno?: number;
+    colNo?: number;
+    context_line?: string;
+    contextLine?: string;
+    in_app?: boolean;
+    inApp?: boolean;
+    vars?: Record<string, unknown>;
+  }
+  interface ExceptionValue {
+    type?: string;
+    value?: string;
+    module?: string;
+    stacktrace?: { frames?: RawFrame[] };
+  }
+  interface ExceptionValues {
+    values?: ExceptionValue[];
+  }
+
+  function mapRawFrame(f: RawFrame): IssueDetail["stacktrace"][number] {
+    const varsObj = f?.vars && typeof f.vars === "object" ? (f.vars as Record<string, unknown>) : {};
+    const vars = Object.entries(varsObj).map(([k, v]) => ({
+      key: k,
+      value: typeof v === "string" ? v : JSON.stringify(v),
+    }));
+    return {
+      file: f?.filename || f?.abs_path || f?.absPath || f?.module || "",
+      line: f?.lineno ?? f?.lineNo ?? 0,
+      col: f?.colno ?? f?.colNo ?? 0,
+      function: f?.function ?? "",
+      module: f?.module ?? "",
+      contextLine: f?.context_line ?? f?.contextLine ?? "",
+      preContext: [],
+      postContext: [],
+      vars,
+      inApp: !!(f?.in_app ?? f?.inApp),
+      original: null,
+    };
+  }
+
+  function parseExceptionChain(d: IssueDetail | null): { type: string; value: string; module: string; frames: IssueDetail["stacktrace"] }[] {
+    if (!d) return [];
+    let raw: ExceptionValues | null = null;
+    if (d.stacktraceJSON) {
+      try {
+        raw = JSON.parse(d.stacktraceJSON) as ExceptionValues;
+      } catch {
+        raw = null;
+      }
+    }
+    if (!raw && d.exception && typeof d.exception === "object") {
+      raw = d.exception as ExceptionValues;
+    }
+    if (!raw && d.rawEvent && typeof d.rawEvent === "object") {
+      const ex = (d.rawEvent as Record<string, unknown>).exception;
+      if (ex && typeof ex === "object") raw = ex as ExceptionValues;
+    }
+    const values: ExceptionValue[] = Array.isArray(raw?.values) ? (raw.values as ExceptionValue[]) : [];
+    const out = values.map((v) => ({
+      type: v?.type ?? "",
+      value: v?.value ?? "",
+      module: v?.module ?? "",
+      frames: Array.isArray(v?.stacktrace?.frames) ? v.stacktrace!.frames!.map(mapRawFrame) : [],
+    }));
+    if (out.length === 0 && (d.stacktrace?.length ?? 0) > 0) {
+      out.push({ type: d.issue.exceptionType, value: d.issue.exceptionValue, module: "", frames: d.stacktrace });
+    }
+    return out;
+  }
+
+  $: exceptionChain = parseExceptionChain(data);
+
   async function load() {
     try {
       data = await api.issue(id, selectedEvent ?? undefined);
@@ -449,13 +528,13 @@
     {/if}
 
     <nav aria-label="Issue sections" class="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-      {#if data.stacktrace.length}<a class="text-primary hover:underline" href="#section-stacktrace">Stacktrace</a>{/if}
+      {#if exceptionChain.length}<a class="text-primary hover:underline" href="#section-stacktrace">Stacktrace</a>{/if}
       {#if data.events.length > 1}<a class="text-primary hover:underline" href="#section-events">Events ({data.events.length})</a>{/if}
       <a class="text-primary hover:underline" href="#section-notes">Notes ({data.notes.length})</a>
       <a class="text-primary hover:underline" href="#section-links">External issues ({links.length})</a>
     </nav>
 
-    {#if data.stacktrace.length}
+    {#if exceptionChain.length}
       <div id="section-stacktrace" class="scroll-mt-4">
       <CardUI.Root class="gap-0">
         <CardUI.Header class="flex-row items-center justify-between">
@@ -463,24 +542,36 @@
         </CardUI.Header>
         {#if showStacktrace}
         <CardUI.Content>
-          <div class="space-y-3">
-            {#each data.stacktrace as f}
-              <div class="rounded-md bg-muted p-2 font-mono text-xs">
-                <p>{f.module ? `${f.module}.` : ""}{f.function} — {f.file}:{f.line}</p>
-                {#if f.original}
-                  <p class="mt-0.5 text-green-600 dark:text-green-400">
-                    ↳ {f.original.function ? `${f.original.function} — ` : ""}{f.original.source}:{f.original.line}{f.original.column ? `:${f.original.column}` : ""} <span class="text-muted-foreground">(via source map)</span>
-                  </p>
-                  {#if f.original.context?.length}
-                    <pre class="mt-1 overflow-x-auto whitespace-pre-wrap text-muted-foreground">{f.original.context.join("\n")}</pre>
+          <div class="space-y-4">
+            {#each exceptionChain as ex, i}
+              <div class="space-y-2">
+                {#if exceptionChain.length > 1}
+                  <p class="font-mono text-xs font-semibold">{ex.type}{ex.value ? `: ${ex.value}` : ""}</p>
+                {/if}
+                <div class="space-y-3">
+                  {#each ex.frames as f}
+                    <div class="rounded-md bg-muted p-2 font-mono text-xs">
+                      <p>{f.module ? `${f.module}.` : ""}{f.function} — {f.file}:{f.line}</p>
+                      {#if f.original}
+                        <p class="mt-0.5 text-green-600 dark:text-green-400">
+                          ↳ {f.original.function ? `${f.original.function} — ` : ""}{f.original.source}:{f.original.line}{f.original.column ? `:${f.original.column}` : ""} <span class="text-muted-foreground">(via source map)</span>
+                        </p>
+                        {#if f.original.context?.length}
+                          <pre class="mt-1 overflow-x-auto whitespace-pre-wrap text-muted-foreground">{f.original.context.join("\n")}</pre>
+                        {/if}
+                      {/if}
+                      {#if f.contextLine}<pre class="mt-1 overflow-x-auto whitespace-pre-wrap">{f.contextLine}</pre>{/if}
+                      {#if f.vars.length}
+                        <div class="mt-1 space-y-0.5">
+                          {#each f.vars as v}<p><span class="text-muted-foreground">{v.key}:</span> {v.value}</p>{/each}
+                        </div>
+                      {/if}
+                    </div>
+                  {/each}
+                  {#if ex.frames.length === 0}
+                    <p class="font-mono text-xs text-muted-foreground">{ex.type}{ex.value ? `: ${ex.value}` : ""}</p>
                   {/if}
-                {/if}
-                {#if f.contextLine}<pre class="mt-1 overflow-x-auto whitespace-pre-wrap">{f.contextLine}</pre>{/if}
-                {#if f.vars.length}
-                  <div class="mt-1 space-y-0.5">
-                    {#each f.vars as v}<p><span class="text-muted-foreground">{v.key}:</span> {v.value}</p>{/each}
-                  </div>
-                {/if}
+                </div>
               </div>
             {/each}
           </div>

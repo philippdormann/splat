@@ -713,6 +713,8 @@ export interface IssueDetail {
       context?: string[];
     } | null;
   }[];
+  stacktraceJSON?: string | null;
+  exception?: unknown;
   events: { eventId: string; timestamp: string; message: string }[];
   latestEventId: string | null;
   currentEventId: string | null;

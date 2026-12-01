@@ -500,6 +500,23 @@ func (s *Server) apiIssueDetail(w http.ResponseWriter, r *http.Request) {
 			}
 			return s.SourceMaps.Resolve(issue.ProjectID, event.Release, file, line, col)
 		}),
+		"stacktraceJSON": event.StacktraceJSON,
+		"exception": func() any {
+			raw := strings.TrimSpace(event.StacktraceJSON)
+			if raw == "" || raw == "[]" || raw == "{}" {
+				if event.ExceptionType == "" && event.ExceptionValue == "" {
+					return nil
+				}
+				return map[string]any{
+					"values": []any{map[string]any{"type": event.ExceptionType, "value": event.ExceptionValue}},
+				}
+			}
+			var v any
+			if err := json.Unmarshal([]byte(raw), &v); err != nil {
+				return nil
+			}
+			return v
+		}(),
 		"events": evJSON,
 		"latestEventId": func() any {
 			if latest, err := s.Events.Latest(issue.ID); err == nil {

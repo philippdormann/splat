@@ -530,6 +530,20 @@
               "$ref": "#/components/schemas/StackFrame"
             }
           },
+          "stacktraceJSON": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Full exception JSON as stored (Sentry exception interface)."
+          },
+          "exception": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Parsed exception interface."
+          },
           "events": {
             "type": "array",
             "items": {
