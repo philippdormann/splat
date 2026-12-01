@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"database/sql"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -30,6 +31,17 @@ func integrationJSON(in notifications.Integration) map[string]any {
 		if sec, _ := creds["secret"].(string); sec != "" {
 			creds["secret"] = maskToken(sec)
 		}
+		if hs, ok := creds["headers"].(map[string]any); ok {
+			masked := map[string]any{}
+			for k, v := range hs {
+				if s, _ := v.(string); s != "" {
+					masked[k] = maskToken(s)
+				} else {
+					masked[k] = v
+				}
+			}
+			creds["headers"] = masked
+		}
 	}
 	return map[string]any{
 		"id": in.ID, "name": in.Name, "provider": in.Provider,
@@ -39,17 +51,47 @@ func integrationJSON(in notifications.Integration) map[string]any {
 }
 
 // mergeSecret keeps the stored secret when the client sends blank or a
-// masked placeholder (mirrors the old bot-token convention).
-func mergeSecret(input, stored string) string {
-	if input == "" || strings.Contains(input, "•") {
-		return stored
+// masked placeholder (mirrors the old bot-token convention). A mask sent
+// with nothing stored behind it is rejected rather than being saved.
+func mergeSecret(input, stored string) (string, error) {
+	if input == "" {
+		return stored, nil
 	}
-	return input
+	if strings.Contains(input, "•") {
+		if stored == "" {
+			return "", fmt.Errorf("secret mask with no stored value")
+		}
+		return stored, nil
+	}
+	return input, nil
 }
 
-func mergeCredentials(provider string, input map[string]any, stored map[string]any) map[string]any {
+func toStringMap(v any) map[string]string {
+	out := map[string]string{}
+	if v == nil {
+		return out
+	}
+	switch m := v.(type) {
+	case map[string]string:
+		for k, val := range m {
+			out[k] = val
+		}
+	case map[string]any:
+		for k, val := range m {
+			if s, ok := val.(string); ok {
+				out[k] = s
+			}
+		}
+	}
+	return out
+}
+
+func mergeCredentials(provider string, input map[string]any, stored map[string]any) (map[string]any, error) {
 	if input == nil {
 		input = map[string]any{}
+	}
+	if stored == nil {
+		stored = map[string]any{}
 	}
 	out := map[string]any{}
 	for k, v := range input {
@@ -64,17 +106,64 @@ func mergeCredentials(provider string, input map[string]any, stored map[string]a
 	case "telegram":
 		inStr, _ := input["bot_token"].(string)
 		stStr, _ := stored["bot_token"].(string)
-		out["bot_token"] = mergeSecret(inStr, stStr)
+		v, err := mergeSecret(inStr, stStr)
+		if err != nil {
+			return nil, err
+		}
+		out["bot_token"] = v
 	case "smtp":
 		inStr, _ := input["password"].(string)
 		stStr, _ := stored["password"].(string)
-		out["password"] = mergeSecret(inStr, stStr)
+		v, err := mergeSecret(inStr, stStr)
+		if err != nil {
+			return nil, err
+		}
+		out["password"] = v
 	case "generic":
 		inStr, _ := input["secret"].(string)
 		stStr, _ := stored["secret"].(string)
-		out["secret"] = mergeSecret(inStr, stStr)
+		v, err := mergeSecret(inStr, stStr)
+		if err != nil {
+			return nil, err
+		}
+		out["secret"] = v
+		// Headers: keep stored values when the client sends blank or a mask;
+		// a mask with nothing stored behind it is rejected.
+		inHeaders := toStringMap(input["headers"])
+		stHeaders := toStringMap(stored["headers"])
+		merged := map[string]string{}
+		for k, val := range stHeaders {
+			merged[k] = val
+		}
+		for k, val := range inHeaders {
+			if val == "" {
+				// leave stored value in place (already seeded)
+				if _, ok := merged[k]; !ok {
+					// nothing stored; drop empty
+				}
+				continue
+			}
+			if strings.Contains(val, "•") {
+				if st, ok := stHeaders[k]; ok {
+					if st == "" {
+						return nil, fmt.Errorf("header mask with no stored value")
+					}
+					merged[k] = st
+				} else {
+					return nil, fmt.Errorf("header mask with no stored value")
+				}
+				continue
+			}
+			merged[k] = val
+		}
+		// Remove headers that were explicitly cleared? Keep stored for missing.
+		out["headers"] = merged
+		// If no headers at all, keep as map.
+		if len(merged) == 0 {
+			out["headers"] = map[string]string{}
+		}
 	}
-	return out
+	return out, nil
 }
 
 func validateIntegrationURL(provider string, creds map[string]any, override notifications.RoutingOverride) error {
@@ -120,12 +209,17 @@ func (s *Server) apiIntegrationsCreate(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	if err := validateIntegrationURL(input.Provider, input.Credentials, notifications.RoutingOverride{}); err != nil {
+	merged, err := mergeCredentials(input.Provider, input.Credentials, nil)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "Not saved: "+err.Error())
+		return
+	}
+	if err := validateIntegrationURL(input.Provider, merged, notifications.RoutingOverride{}); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "Not saved: "+err.Error())
 		return
 	}
 	in, err := s.Notifications.CreateIntegration(notifications.Integration{
-		Name: input.Name, Provider: input.Provider, Credentials: input.Credentials, IsEnabled: input.Enabled,
+		Name: input.Name, Provider: input.Provider, Credentials: merged, IsEnabled: input.Enabled,
 	})
 	if err != nil {
 		s.Logger.Error("create integration", "error", err)
@@ -161,7 +255,11 @@ func (s *Server) apiIntegrationsUpdate(w http.ResponseWriter, r *http.Request) {
 	if provider == "" {
 		provider = stored.Provider
 	}
-	merged := mergeCredentials(provider, input.Credentials, stored.Credentials)
+	merged, err := mergeCredentials(provider, input.Credentials, stored.Credentials)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "Not saved: "+err.Error())
+		return
+	}
 	if err := validateIntegrationURL(provider, merged, notifications.RoutingOverride{}); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "Not saved: "+err.Error())
 		return
@@ -222,10 +320,22 @@ func ruleJSON(r notifications.Rule) map[string]any {
 	}
 	links := make([]map[string]any, 0, len(r.Integrations))
 	for _, l := range r.Integrations {
+		override := l.Override
+		if override.ExtraHeaders != nil {
+			masked := map[string]string{}
+			for k, v := range override.ExtraHeaders {
+				if v != "" {
+					masked[k] = maskToken(v)
+				} else {
+					masked[k] = v
+				}
+			}
+			override.ExtraHeaders = masked
+		}
 		links = append(links, map[string]any{
 			"integrationId": l.IntegrationID, "provider": l.Provider,
 			"integrationName": l.IntegrationName, "isEnabled": l.IsEnabled,
-			"routingOverride": l.Override,
+			"routingOverride": override,
 		})
 	}
 	return map[string]any{
@@ -275,6 +385,50 @@ type ruleInput struct {
 	Channels []string `json:"channels"`
 }
 
+// mergeRoutingOverride keeps stored secret header values when the client
+// sends blank or a masked placeholder, and rejects a mask with nothing
+// stored behind it.
+func mergeRoutingOverride(input, stored notifications.RoutingOverride) (notifications.RoutingOverride, error) {
+	out := input
+	if out.ExtraHeaders == nil {
+		out.ExtraHeaders = map[string]string{}
+	}
+	// seed stored headers not present in input
+	for k, v := range stored.ExtraHeaders {
+		if _, ok := out.ExtraHeaders[k]; !ok {
+			out.ExtraHeaders[k] = v
+		}
+	}
+	for k, v := range input.ExtraHeaders {
+		if v == "" {
+			if st, ok := stored.ExtraHeaders[k]; ok {
+				out.ExtraHeaders[k] = st
+			} else {
+				delete(out.ExtraHeaders, k)
+			}
+			continue
+		}
+		if strings.Contains(v, "•") {
+			st, ok := stored.ExtraHeaders[k]
+			if !ok || st == "" {
+				return notifications.RoutingOverride{}, fmt.Errorf("header mask with no stored value")
+			}
+			out.ExtraHeaders[k] = st
+		}
+	}
+	// other fields pass through
+	if input.URL == "" {
+		out.URL = stored.URL
+	}
+	if len(input.To) == 0 {
+		out.To = stored.To
+	}
+	if input.ChatID == "" {
+		out.ChatID = stored.ChatID
+	}
+	return out, nil
+}
+
 func (s *Server) apiRulesList(w http.ResponseWriter, r *http.Request) {
 	rules, err := s.Notifications.Rules()
 	if err != nil {
@@ -306,12 +460,19 @@ func (s *Server) apiRulesCreate(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	for _, l := range input.Integrations {
+	for i := range input.Integrations {
+		l := &input.Integrations[i]
 		in, err := s.Notifications.GetIntegration(l.IntegrationID)
 		if err != nil {
 			writeAPIError(w, http.StatusBadRequest, "integration not found")
 			return
 		}
+		mergedOverride, err := mergeRoutingOverride(l.RoutingOverride, notifications.RoutingOverride{})
+		if err != nil {
+			writeAPIError(w, http.StatusBadRequest, "Not saved: "+err.Error())
+			return
+		}
+		l.RoutingOverride = mergedOverride
 		if err := validateIntegrationURL(in.Provider, in.Credentials, l.RoutingOverride); err != nil {
 			writeAPIError(w, http.StatusBadRequest, "Not saved: "+err.Error())
 			return
@@ -338,12 +499,30 @@ func (s *Server) apiRulesUpdate(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	for _, l := range input.Integrations {
+	storedRule, _ := s.Notifications.GetRule(id)
+	storedByIntegration := map[int64]notifications.RoutingOverride{}
+	if storedRule.ID != 0 {
+		for _, l := range storedRule.Integrations {
+			storedByIntegration[l.IntegrationID] = l.Override
+		}
+	}
+	for i := range input.Integrations {
+		l := &input.Integrations[i]
 		in, err := s.Notifications.GetIntegration(l.IntegrationID)
 		if err != nil {
 			writeAPIError(w, http.StatusBadRequest, "integration not found")
 			return
 		}
+		storedOverride := notifications.RoutingOverride{}
+		if v, ok := storedByIntegration[l.IntegrationID]; ok {
+			storedOverride = v
+		}
+		mergedOverride, err := mergeRoutingOverride(l.RoutingOverride, storedOverride)
+		if err != nil {
+			writeAPIError(w, http.StatusBadRequest, "Not saved: "+err.Error())
+			return
+		}
+		l.RoutingOverride = mergedOverride
 		if err := validateIntegrationURL(in.Provider, in.Credentials, l.RoutingOverride); err != nil {
 			writeAPIError(w, http.StatusBadRequest, "Not saved: "+err.Error())
 			return
