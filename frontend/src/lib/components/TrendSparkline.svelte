@@ -17,7 +17,7 @@
   $: max = Math.max(minScale, ...trend);
 </script>
 
-<svg viewBox={`0 0 ${Math.max(1, trend.length) * 10} 36`} class="h-9 w-full" role="img" aria-label={label}>
+<svg viewBox={`0 0 ${Math.max(1, trend.length) * 10} 36`} class="h-9 w-full" role="img" aria-label={`${label}: ${trend.join(", ")}`}>
   {#each trend as v, i}
     {@const h = Math.max(2, Math.round((v / max) * 34))}
     <rect x={i * 10 + 2} y={36 - h} width="6" height={h} rx="1" class={barClass} />

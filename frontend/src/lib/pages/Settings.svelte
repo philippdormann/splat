@@ -1505,7 +1505,7 @@
         <CardUI.Root><CardUI.Content class="space-y-4 pt-6">
           <div><p class="text-xs font-bold uppercase tracking-widest text-muted-foreground">Total</p>
           <p class="mt-1 text-3xl font-bold">{formatBytes(storageSummary.bytes)}</p></div>
-          <div class="flex h-3 w-full gap-0.5 overflow-hidden rounded-full bg-muted" role="img" aria-label="storage breakdown">
+          <div class="flex h-3 w-full gap-0.5 overflow-hidden rounded-full bg-muted" role="img" aria-label={`Storage breakdown: ${storageSummary.events_rows.toLocaleString()} events, ${storageSummary.transactions_rows.toLocaleString()} transactions, ${storageSummary.logs_rows.toLocaleString()} logs, ${storageSummary.source_maps.file_count.toLocaleString()} source maps`}>
             {#each [{ k: "events", v: storageSummary.events_rows, c: "bg-chart-1" }, { k: "transactions", v: storageSummary.transactions_rows, c: "bg-chart-2" }, { k: "logs", v: storageSummary.logs_rows, c: "bg-chart-3" }, { k: "sourceMaps", v: storageSummary.source_maps.file_count, c: "bg-chart-4" }] as s}
               {#if s.v > 0}<div class={s.c} style={`width: ${(s.v / Math.max(1, storageSummary.events_rows + storageSummary.transactions_rows + storageSummary.logs_rows + storageSummary.source_maps.file_count)) * 100}%`}></div>{/if}
             {/each}

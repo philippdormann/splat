@@ -272,6 +272,7 @@
             <Card.Description>Volume for {rangeLabel.toLowerCase()}</Card.Description>
           </Card.Header>
           <Card.Content>
+            <p class="sr-only">Events over time: {data.charts.eventsOverTime.map((p) => `${p.label}: ${p.value}`).join(", ")}</p>
             <Chart.Container config={eventsConfig} class="min-h-[200px] aspect-[2/1]">
               <AreaChart
                 data={data.charts.eventsOverTime}
@@ -327,6 +328,7 @@
             <Card.Description>Event volume per project</Card.Description>
           </Card.Header>
           <Card.Content>
+            <p class="sr-only">Events by project: {data.charts.byProject.map((p) => `${p.label}: ${p.value}`).join(", ")}</p>
             <Chart.Container config={projectConfig} class="min-h-[220px]">
               <BarChart
                 data={data.charts.byProject}
