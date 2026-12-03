@@ -86,6 +86,7 @@
           bind:value={code}
           required
           placeholder="123456"
+          autocomplete="one-time-code"
         />
       </div>
       {#if error}

@@ -155,7 +155,7 @@
         <form on:submit={submitCode} class="space-y-4">
           <div class="space-y-2">
             <label class="text-sm font-medium" for="code">Authenticator or recovery code</label>
-            <Input name="code" bind:value={code} required placeholder="123456" />
+            <Input name="code" bind:value={code} required placeholder="123456" autocomplete="one-time-code" />
             <p class="text-xs text-muted-foreground">Signed in as {username} — enter the 6-digit code from your authenticator app, or a recovery code.</p>
           </div>
           {#if error}
@@ -185,11 +185,11 @@
         <form on:submit={submit} class="space-y-4">
           <div class="space-y-2">
             <label class="text-sm font-medium" for="username">Username</label>
-            <Input name="username" bind:value={username} required placeholder="admin" />
+            <Input name="username" bind:value={username} required placeholder="admin" autocomplete="username" />
           </div>
           <div class="space-y-2">
             <label class="text-sm font-medium" for="password">Password</label>
-            <Input name="password" type="password" bind:value={password} required placeholder="••••••••" />
+            <Input name="password" type="password" bind:value={password} required placeholder="••••••••" autocomplete="current-password" />
           </div>
           {#if error}
             <Alert.Root variant="destructive">

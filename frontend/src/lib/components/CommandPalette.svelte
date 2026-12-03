@@ -125,7 +125,7 @@
       aria-label="Command palette"
     >
       <Command.Root loop>
-        <Command.Input bind:value={query} placeholder="Type a command or search…" />
+        <Command.Input bind:value={query} placeholder="Type a command or search…" aria-label="Search commands" />
         <Command.List>
           <Command.Empty>No results found.</Command.Empty>
           {#if contextActions.length}

@@ -528,18 +528,18 @@
       <CardUI.Content>
       <form on:submit={save} class="space-y-3">
         <div class="grid grid-cols-2 gap-3">
-          <div class="space-y-1"><label class="text-xs">Name</label><Input bind:value={data.project.name} /></div>
-          <div class="space-y-1"><label class="text-xs">Default environment</label><Input bind:value={data.project.defaultEnvironment} /></div>
-          <div class="space-y-1"><label class="text-xs">Retention (days, 0 = keep forever)</label><Input type="number" min="0" bind:value={data.project.retentionDays} /></div>
+          <div class="space-y-1"><label class="text-xs" for="name-1">Name</label><Input id="name-1" bind:value={data.project.name} /></div>
+          <div class="space-y-1"><label class="text-xs" for="default-environment-2">Default environment</label><Input id="default-environment-2" bind:value={data.project.defaultEnvironment} /></div>
+          <div class="space-y-1"><label class="text-xs" for="retention-days-0-keep-foreve-3">Retention (days, 0 = keep forever)</label><Input id="retention-days-0-keep-foreve-3" type="number" min="0" bind:value={data.project.retentionDays} /></div>
           <div class="space-y-1">
-            <label class="text-xs">Platform</label>
-            <select class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" bind:value={data.project.platform}>
+            <label class="text-xs" for="project-platform">Platform</label>
+            <select id="project-platform" class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" bind:value={data.project.platform}>
               {#each data.platforms as p}<option value={p.id}>{p.label}</option>{/each}
             </select>
           </div>
           <div class="space-y-1">
-            <label class="text-xs">Auto-resolve quiet issues</label>
-            <select class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" bind:value={data.project.autoResolveAfterSeconds}>
+            <label class="text-xs" for="project-auto-resolve">Auto-resolve quiet issues</label>
+            <select id="project-auto-resolve" class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" bind:value={data.project.autoResolveAfterSeconds}>
               {#each autoResolveOptions as opt}<option value={opt.seconds}>{opt.label}</option>{/each}
             </select>
             <p class="text-xs text-muted-foreground">Resolve issues after this long with no new events. Reopening one by hand leaves it alone for the same window.</p>
@@ -566,13 +566,13 @@
           <form on:submit={saveQuota} class="space-y-3 border-t border-border pt-3">
             <div class="grid grid-cols-2 gap-3">
               <div class="space-y-1">
-                <label class="text-xs">Hourly limit (0 = unlimited)</label>
-                <Input type="number" min="0" bind:value={quotaForm.hourly} disabled={quotaForm.inheritHourly} placeholder="inherit" />
+                <label class="text-xs" for="hourly-limit-0-unlimited-4">Hourly limit (0 = unlimited)</label>
+                <Input id="hourly-limit-0-unlimited-4" type="number" min="0" bind:value={quotaForm.hourly} disabled={quotaForm.inheritHourly} placeholder="inherit" />
                 <label class="flex items-center gap-1 text-xs text-muted-foreground"><input type="checkbox" bind:checked={quotaForm.inheritHourly} /> Inherit instance default</label>
               </div>
               <div class="space-y-1">
-                <label class="text-xs">Daily limit (0 = unlimited)</label>
-                <Input type="number" min="0" bind:value={quotaForm.daily} disabled={quotaForm.inheritDaily} placeholder="inherit" />
+                <label class="text-xs" for="daily-limit-0-unlimited-5">Daily limit (0 = unlimited)</label>
+                <Input id="daily-limit-0-unlimited-5" type="number" min="0" bind:value={quotaForm.daily} disabled={quotaForm.inheritDaily} placeholder="inherit" />
                 <label class="flex items-center gap-1 text-xs text-muted-foreground"><input type="checkbox" bind:checked={quotaForm.inheritDaily} /> Inherit instance default</label>
               </div>
             </div>
@@ -620,10 +620,10 @@
           <Dialog open={true} title={editingAlertRule.id ? "Edit alert rule" : "New alert rule"} onClose={() => (editingAlertRule = null)}>
             <form on:submit={saveAlertRule} class="space-y-3">
               <div class="grid grid-cols-2 gap-3">
-                <div class="space-y-1"><label class="text-xs">Name</label><Input bind:value={editingAlertRule.name} placeholder="Production alerts" /></div>
-                <div class="space-y-1"><label class="text-xs">Environment (blank = all)</label><Input bind:value={editingAlertRule.environment} placeholder="production" /></div>
-                <div class="space-y-1"><label class="text-xs">Cooldown (seconds)</label><Input type="number" bind:value={editingAlertRule.cooldownSeconds} /></div>
-                <div class="space-y-1"><label class="text-xs">Alert at event count (0 = off)</label><Input type="number" bind:value={editingAlertRule.notifyThreshold} /></div>
+                <div class="space-y-1"><label class="text-xs" for="name-6">Name</label><Input id="name-6" bind:value={editingAlertRule.name} placeholder="Production alerts" /></div>
+                <div class="space-y-1"><label class="text-xs" for="environment-blank-all-7">Environment (blank = all)</label><Input id="environment-blank-all-7" bind:value={editingAlertRule.environment} placeholder="production" /></div>
+                <div class="space-y-1"><label class="text-xs" for="cooldown-seconds-8">Cooldown (seconds)</label><Input id="cooldown-seconds-8" type="number" bind:value={editingAlertRule.cooldownSeconds} /></div>
+                <div class="space-y-1"><label class="text-xs" for="alert-at-event-count-0-off-9">Alert at event count (0 = off)</label><Input id="alert-at-event-count-0-off-9" type="number" bind:value={editingAlertRule.notifyThreshold} /></div>
               </div>
               <div class="flex gap-4 text-sm">
                 <label class="flex items-center gap-2"><input type="checkbox" bind:checked={editingAlertRule.notifyNewIssue} /> New issues</label>
@@ -665,8 +665,8 @@
       <CardUI.Content>
       <div class="space-y-3">
         <form on:submit={uploadMap} class="grid grid-cols-2 gap-3">
-          <div class="space-y-1"><label class="text-xs">Release (optional)</label><Input bind:value={mapRelease} placeholder="1.2.3" /></div>
-          <div class="space-y-1"><label class="text-xs">Bundle URL</label><Input bind:value={mapBundleUrl} placeholder="https://example.com/static/app.min.js" /></div>
+          <div class="space-y-1"><label class="text-xs" for="release-optional-10">Release (optional)</label><Input id="release-optional-10" bind:value={mapRelease} placeholder="1.2.3" /></div>
+          <div class="space-y-1"><label class="text-xs" for="bundle-url-11">Bundle URL</label><Input id="bundle-url-11" bind:value={mapBundleUrl} placeholder="https://example.com/static/app.min.js" /></div>
           <div class="col-span-2"><input id="sourcemap-file" type="file" accept=".map,application/json" class="text-xs" /></div>
           <div class="col-span-2"><Button type="submit" size="sm" disabled={mapBusy}><Upload class="h-4 w-4" /> {mapBusy ? "Uploading…" : "Upload source map"}</Button></div>
         </form>
@@ -702,21 +702,21 @@
         {#if isAdmin}
           <form on:submit={saveRepo} class="space-y-3">
             <div class="grid grid-cols-2 gap-3">
-              <div class="space-y-1"><label class="text-xs">Provider</label>
-                <select class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" bind:value={repoForm.provider}>
+              <div class="space-y-1"><label class="text-xs" for="repo-provider">Provider</label>
+                <select id="repo-provider" class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" bind:value={repoForm.provider}>
                   <option value="github">GitHub</option>
                   <option value="gitlab">GitLab</option>
                   <option value="gitea">Gitea</option>
                   <option value="forgejo">Forgejo</option>
                 </select>
               </div>
-              <div class="space-y-1"><label class="text-xs">Base URL (blank = provider default)</label><Input bind:value={repoForm.baseUrl} placeholder="https://git.example.com" autocomplete="off" /></div>
-              <div class="space-y-1"><label class="text-xs">Owner / org</label><Input bind:value={repoForm.owner} placeholder="acme" autocomplete="off" /></div>
-              <div class="space-y-1"><label class="text-xs">Repository</label><Input bind:value={repoForm.repo} placeholder="webapp" autocomplete="off" /></div>
-              <div class="space-y-1"><label class="text-xs">API token {repo?.hasToken ? "(set — blank keeps it)" : ""}</label><Input type="password" bind:value={repoForm.token} placeholder={repo?.hasToken ? "leave blank to keep" : "token with issue write scope"} autocomplete="off" /></div>
-              <div class="space-y-1 col-span-2"><label class="text-xs">Extra labels (comma separated; added to the instance labels)</label><Input bind:value={repoForm.labels} placeholder="frontend, regression" autocomplete="off" /></div>
-              <div class="space-y-1"><label class="text-xs">Title prefix override (blank = instance default)</label><Input bind:value={repoForm.titlePrefix} placeholder="[Web]" autocomplete="off" /></div>
-              <div class="space-y-1"><label class="text-xs">Description footer override (blank = instance default)</label><Input bind:value={repoForm.footer} placeholder="Filed from the web app" autocomplete="off" /></div>
+              <div class="space-y-1"><label class="text-xs" for="base-url-blank-provider-defa-12">Base URL (blank = provider default)</label><Input id="base-url-blank-provider-defa-12" bind:value={repoForm.baseUrl} placeholder="https://git.example.com" autocomplete="off" /></div>
+              <div class="space-y-1"><label class="text-xs" for="owner-org-13">Owner / org</label><Input id="owner-org-13" bind:value={repoForm.owner} placeholder="acme" autocomplete="off" /></div>
+              <div class="space-y-1"><label class="text-xs" for="repository-14">Repository</label><Input id="repository-14" bind:value={repoForm.repo} placeholder="webapp" autocomplete="off" /></div>
+              <div class="space-y-1"><label class="text-xs" for="api-token-repo-hastoken-set--15">API token {repo?.hasToken ? "(set — blank keeps it)" : ""}</label><Input id="api-token-repo-hastoken-set--15" type="password" bind:value={repoForm.token} placeholder={repo?.hasToken ? "leave blank to keep" : "token with issue write scope"} autocomplete="off" /></div>
+              <div class="space-y-1 col-span-2"><label class="text-xs" for="extra-labels-comma-separated-16">Extra labels (comma separated; added to the instance labels)</label><Input id="extra-labels-comma-separated-16" bind:value={repoForm.labels} placeholder="frontend, regression" autocomplete="off" /></div>
+              <div class="space-y-1"><label class="text-xs" for="title-prefix-override-blank--17">Title prefix override (blank = instance default)</label><Input id="title-prefix-override-blank--17" bind:value={repoForm.titlePrefix} placeholder="[Web]" autocomplete="off" /></div>
+              <div class="space-y-1"><label class="text-xs" for="description-footer-override--18">Description footer override (blank = instance default)</label><Input id="description-footer-override--18" bind:value={repoForm.footer} placeholder="Filed from the web app" autocomplete="off" /></div>
             </div>
             <div class="flex gap-2">
               <Button type="submit" size="sm" disabled={repoBusy}>Save</Button>
@@ -774,8 +774,8 @@
                 <div class="space-y-3">
                   <p class="text-xs text-muted-foreground">The user sees this project's dashboard, issues, and events. Admins already have access everywhere; team grants are managed under Settings → Users & Teams.</p>
                   <div class="space-y-1">
-                    <label class="text-xs">User</label>
-                    <select class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" bind:value={grantUserId}>
+                    <label class="text-xs" for="grant-user">User</label>
+                    <select id="grant-user" class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" bind:value={grantUserId}>
                       <option value={null}>Pick a user…</option>
                       {#each accessUsers.filter((u) => u.role !== "admin" && !(access?.memberIds ?? []).includes(u.id)) as u}<option value={u.id}>{u.username}</option>{/each}
                     </select>

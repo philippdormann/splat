@@ -154,7 +154,7 @@
           {/each}
         </Tabs.List>
       </Tabs.Root>
-      <div class="mb-3"><Input bind:value={query} placeholder="Search platforms… (e.g. django, nextjs, go)" autocomplete="off" /></div>
+      <div class="mb-3"><Input bind:value={query} aria-label="Search platforms" placeholder="Search platforms… (e.g. django, nextjs, go)" autocomplete="off" /></div>
       {#if !platforms.length && !error}
         <div class="grid grid-cols-2 gap-2 sm:grid-cols-3" aria-label="Loading platforms">
           <Skeleton class="h-24 w-full" />

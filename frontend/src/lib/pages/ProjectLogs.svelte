@@ -113,8 +113,8 @@
         {#if environment && !environments.includes(environment)}<option value={environment}>{environment}</option>{/if}
         {#each environments as env}<option value={env}>{env}</option>{/each}
       </select>
-      <Input bind:value={query} placeholder="Search messages…" class="min-w-0 flex-1" />
-      <Input bind:value={attributes} placeholder="Attribute filter (e.g. service:api status>400)" class="min-w-0 flex-1" />
+      <Input bind:value={query} aria-label="Search messages" placeholder="Search messages…" class="min-w-0 flex-1" />
+      <Input bind:value={attributes} aria-label="Filter log attributes" placeholder="Attribute filter (e.g. service:api status>400)" class="min-w-0 flex-1" />
       <Button type="submit" size="sm" disabled={busy}>Search</Button>
     </form>
     {#if error}

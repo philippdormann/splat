@@ -926,8 +926,8 @@
       </CardUI.Header>
       <CardUI.Content>
       <form on:submit={saveQuotaDefaults} class="flex flex-wrap items-end gap-3">
-        <div class="space-y-1"><label class="text-xs">Events per hour (0 = unlimited)</label><Input type="number" min="0" bind:value={quotaDefaults.defaultHourly} /></div>
-        <div class="space-y-1"><label class="text-xs">Events per day (0 = unlimited)</label><Input type="number" min="0" bind:value={quotaDefaults.defaultDaily} /></div>
+        <div class="space-y-1"><label class="text-xs" for="events-per-hour-0-unlimited-1">Events per hour (0 = unlimited)</label><Input id="events-per-hour-0-unlimited-1" type="number" min="0" bind:value={quotaDefaults.defaultHourly} /></div>
+        <div class="space-y-1"><label class="text-xs" for="events-per-day-0-unlimited-2">Events per day (0 = unlimited)</label><Input id="events-per-day-0-unlimited-2" type="number" min="0" bind:value={quotaDefaults.defaultDaily} /></div>
         <Button type="submit" size="sm">Save</Button>
       </form>
       </CardUI.Content>
@@ -961,7 +961,7 @@
       </CardUI.Header>
       <CardUI.Content>
       <form on:submit={saveTracing} class="space-y-3">
-        <Input bind:value={traceURL} placeholder="https://…/&#123;trace_id&#125;" />
+        <Input bind:value={traceURL} aria-label="Trace URL template" placeholder="https://…/&#123;trace_id&#125;" />
         <Button type="submit" size="sm">Save</Button>
       </form>
       </CardUI.Content>
@@ -973,12 +973,12 @@
       </CardUI.Header>
       <CardUI.Content>
       <form on:submit={saveForge} class="space-y-3">
-        <div class="space-y-1"><label class="text-xs">Labels (comma or newline separated)</label><textarea rows="2" bind:value={forgeLabels} placeholder="bug, triage" class="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" /></div>
+        <div class="space-y-1"><label class="text-xs" for="forge-labels">Labels (comma or newline separated)</label><textarea id="forge-labels" rows="2" bind:value={forgeLabels} placeholder="bug, triage" class="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" /></div>
         <div class="grid gap-3 md:grid-cols-2">
-          <div class="space-y-1"><label class="text-xs">Title prefix</label><Input bind:value={forgeForm.titlePrefix} placeholder="[Splat]" /></div>
-          <div class="space-y-1"><label class="text-xs">Description footer</label><Input bind:value={forgeForm.footer} placeholder="Filed from Splat" /></div>
+          <div class="space-y-1"><label class="text-xs" for="title-prefix-3">Title prefix</label><Input id="title-prefix-3" bind:value={forgeForm.titlePrefix} placeholder="[Splat]" /></div>
+          <div class="space-y-1"><label class="text-xs" for="description-footer-4">Description footer</label><Input id="description-footer-4" bind:value={forgeForm.footer} placeholder="Filed from Splat" /></div>
         </div>
-        <div class="space-y-1"><label class="text-xs">Assignee mapping (one Splat username = GitHub login per line)</label><textarea rows="3" bind:value={forgeAssignees} placeholder={"jane=jane-gh"} class="flex w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" /></div>
+        <div class="space-y-1"><label class="text-xs" for="forge-assignees">Assignee mapping (one Splat username = GitHub login per line)</label><textarea id="forge-assignees" rows="3" bind:value={forgeAssignees} placeholder={"jane=jane-gh"} class="flex w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" /></div>
         <Button type="submit" size="sm" disabled={forgeBusy}>{forgeBusy ? "Saving…" : "Save"}</Button>
       </form>
       </CardUI.Content>
@@ -1039,30 +1039,30 @@
           <Dialog open={true} title={editingIntegration.id ? "Edit integration" : "New integration"} onClose={() => (editingIntegration = null)}>
             <form on:submit={saveIntegration} class="space-y-3">
               <div class="grid grid-cols-2 gap-3">
-                <div class="space-y-1"><label class="text-xs">Name</label><Input bind:value={editingIntegration.name} placeholder="Team A Telegram" /></div>
-                <div class="space-y-1"><label class="text-xs">Provider</label>
-                  <select class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" bind:value={editingIntegration.provider}>
+                <div class="space-y-1"><label class="text-xs" for="name-5">Name</label><Input id="name-5" bind:value={editingIntegration.name} placeholder="Team A Telegram" /></div>
+                <div class="space-y-1"><label class="text-xs" for="integration-provider">Provider</label>
+                  <select id="integration-provider" class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" bind:value={editingIntegration.provider}>
                     {#each providers as pv}<option value={pv}>{pv}</option>{/each}
                   </select>
                 </div>
               </div>
               {#if editingIntegration.provider === "telegram"}
-                <div class="space-y-1"><label class="text-xs">Bot token (blank keeps stored)</label><Input type="password" bind:value={editingIntegration.creds.bot_token} placeholder="leave blank to keep" /></div>
-                <div class="space-y-1"><label class="text-xs">Default chat ID</label><Input bind:value={editingIntegration.creds.default_chat_id} placeholder="-100123…" /></div>
+                <div class="space-y-1"><label class="text-xs" for="bot-token-blank-keeps-stored-6">Bot token (blank keeps stored)</label><Input id="bot-token-blank-keeps-stored-6" type="password" bind:value={editingIntegration.creds.bot_token} placeholder="leave blank to keep" /></div>
+                <div class="space-y-1"><label class="text-xs" for="default-chat-id-7">Default chat ID</label><Input id="default-chat-id-7" bind:value={editingIntegration.creds.default_chat_id} placeholder="-100123…" /></div>
               {:else if editingIntegration.provider === "smtp"}
                 <div class="grid grid-cols-2 gap-3">
-                  <div class="space-y-1"><label class="text-xs">Host</label><Input bind:value={editingIntegration.creds.host} placeholder="smtp.example.com" /></div>
-                  <div class="space-y-1"><label class="text-xs">Port</label><Input type="number" bind:value={editingIntegration.creds.port} /></div>
-                  <div class="space-y-1"><label class="text-xs">Username</label><Input bind:value={editingIntegration.creds.username} /></div>
-                  <div class="space-y-1"><label class="text-xs">Password (blank keeps)</label><Input type="password" bind:value={editingIntegration.creds.password} placeholder="leave blank to keep" /></div>
-                  <div class="space-y-1"><label class="text-xs">From address</label><Input bind:value={editingIntegration.creds.from} placeholder="splat@example.com" /></div>
+                  <div class="space-y-1"><label class="text-xs" for="host-8">Host</label><Input id="host-8" bind:value={editingIntegration.creds.host} placeholder="smtp.example.com" /></div>
+                  <div class="space-y-1"><label class="text-xs" for="port-9">Port</label><Input id="port-9" type="number" bind:value={editingIntegration.creds.port} /></div>
+                  <div class="space-y-1"><label class="text-xs" for="username-10">Username</label><Input id="username-10" bind:value={editingIntegration.creds.username} /></div>
+                  <div class="space-y-1"><label class="text-xs" for="password-blank-keeps-11">Password (blank keeps)</label><Input id="password-blank-keeps-11" type="password" bind:value={editingIntegration.creds.password} placeholder="leave blank to keep" /></div>
+                  <div class="space-y-1"><label class="text-xs" for="from-address-12">From address</label><Input id="from-address-12" bind:value={editingIntegration.creds.from} placeholder="splat@example.com" /></div>
                 </div>
               {:else if editingIntegration.provider === "generic"}
-                <div class="space-y-1"><label class="text-xs">URL</label><Input bind:value={editingIntegration.creds.url} placeholder="https://ops.example.com/hook" /></div>
-                <div class="space-y-1"><label class="text-xs">Secret (blank keeps/unsigned)</label><Input type="password" bind:value={editingIntegration.creds.secret} placeholder="leave blank to keep" /></div>
+                <div class="space-y-1"><label class="text-xs" for="url-13">URL</label><Input id="url-13" bind:value={editingIntegration.creds.url} placeholder="https://ops.example.com/hook" /></div>
+                <div class="space-y-1"><label class="text-xs" for="secret-blank-keeps-unsigned-14">Secret (blank keeps/unsigned)</label><Input id="secret-blank-keeps-unsigned-14" type="password" bind:value={editingIntegration.creds.secret} placeholder="leave blank to keep" /></div>
                 <p class="text-xs text-muted-foreground">Custom headers can be set per rule via extra_headers.</p>
               {:else}
-                <div class="space-y-1"><label class="text-xs">Webhook URL</label><Input bind:value={editingIntegration.creds.url} placeholder="https://…" /></div>
+                <div class="space-y-1"><label class="text-xs" for="webhook-url-15">Webhook URL</label><Input id="webhook-url-15" bind:value={editingIntegration.creds.url} placeholder="https://…" /></div>
               {/if}
               <label class="flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={editingIntegration.enabled} /> Enabled</label>
               <div class="flex gap-2">
@@ -1112,16 +1112,16 @@
           <Dialog open={true} title={editingRule.id ? "Edit alert rule" : "New alert rule"} onClose={() => (editingRule = null)}>
             <form on:submit={saveRule} class="space-y-3">
               <div class="grid grid-cols-2 gap-3">
-                <div class="space-y-1"><label class="text-xs">Name</label><Input bind:value={editingRule.name} placeholder="Production → Team A" /></div>
-                <div class="space-y-1"><label class="text-xs">Project</label>
-                  <select class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" bind:value={editingRule.projectId}>
+                <div class="space-y-1"><label class="text-xs" for="name-16">Name</label><Input id="name-16" bind:value={editingRule.name} placeholder="Production → Team A" /></div>
+                <div class="space-y-1"><label class="text-xs" for="rule-project">Project</label>
+                  <select id="rule-project" class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" bind:value={editingRule.projectId}>
                     <option value={null}>All projects</option>
                     {#each projects as p}<option value={p.id}>{p.name}</option>{/each}
                   </select>
                 </div>
-                <div class="space-y-1"><label class="text-xs">Environment (blank = all)</label><Input bind:value={editingRule.environment} placeholder="production" /></div>
-                <div class="space-y-1"><label class="text-xs">Cooldown (seconds)</label><Input type="number" bind:value={editingRule.cooldownSeconds} /></div>
-                <div class="space-y-1"><label class="text-xs">Alert at event count (0 = off)</label><Input type="number" bind:value={editingRule.notifyThreshold} /></div>
+                <div class="space-y-1"><label class="text-xs" for="environment-blank-all-17">Environment (blank = all)</label><Input id="environment-blank-all-17" bind:value={editingRule.environment} placeholder="production" /></div>
+                <div class="space-y-1"><label class="text-xs" for="cooldown-seconds-18">Cooldown (seconds)</label><Input id="cooldown-seconds-18" type="number" bind:value={editingRule.cooldownSeconds} /></div>
+                <div class="space-y-1"><label class="text-xs" for="alert-at-event-count-0-off-19">Alert at event count (0 = off)</label><Input id="alert-at-event-count-0-off-19" type="number" bind:value={editingRule.notifyThreshold} /></div>
               </div>
               <div class="flex gap-4 text-sm">
                 <label class="flex items-center gap-2"><input type="checkbox" bind:checked={editingRule.notifyNewIssue} /> New issues</label>
@@ -1142,13 +1142,13 @@
                         {#if (editingRule.integrations ?? []).some((l) => l.integrationId === i.id)}
                           <div class="mt-2 grid grid-cols-2 gap-2">
                             {#if i.provider === "telegram"}
-                              <div class="space-y-1"><label class="text-xs">Chat ID override (blank = default)</label><Input value={getOverride(i.id, "chat_id")} on:input={(e) => setOverride(i.id, "chat_id", (e.target as HTMLInputElement).value)} placeholder={String((i.credentials?.default_chat_id ?? "") || "default")} /></div>
+                              <div class="space-y-1"><label class="text-xs" for={`rule-chat-${i.id}`}>Chat ID override (blank = default)</label><Input id={`rule-chat-${i.id}`} value={getOverride(i.id, "chat_id")} on:input={(e) => setOverride(i.id, "chat_id", (e.target as HTMLInputElement).value)} placeholder={String((i.credentials?.default_chat_id ?? "") || "default")} /></div>
                             {:else if i.provider === "smtp"}
-                              <div class="space-y-1 col-span-2"><label class="text-xs">Recipients (comma-separated)</label><Input value={toString(i.id)} on:input={(e) => setToString(i.id, (e.target as HTMLInputElement).value)} placeholder="ops@example.com" /></div>
+                              <div class="space-y-1 col-span-2"><label class="text-xs" for={`rule-recipients-${i.id}`}>Recipients (comma-separated)</label><Input id={`rule-recipients-${i.id}`} value={toString(i.id)} on:input={(e) => setToString(i.id, (e.target as HTMLInputElement).value)} placeholder="ops@example.com" /></div>
                             {:else if i.provider === "generic"}
-                              <div class="space-y-1"><label class="text-xs">URL override (blank = default)</label><Input value={getOverride(i.id, "url")} on:input={(e) => setOverride(i.id, "url", (e.target as HTMLInputElement).value)} placeholder="default" /></div>
+                              <div class="space-y-1"><label class="text-xs" for={`rule-url-${i.id}`}>URL override (blank = default)</label><Input id={`rule-url-${i.id}`} value={getOverride(i.id, "url")} on:input={(e) => setOverride(i.id, "url", (e.target as HTMLInputElement).value)} placeholder="default" /></div>
                             {:else}
-                              <div class="space-y-1"><label class="text-xs">URL override (blank = default)</label><Input value={getOverride(i.id, "url")} on:input={(e) => setOverride(i.id, "url", (e.target as HTMLInputElement).value)} placeholder="default" /></div>
+                              <div class="space-y-1"><label class="text-xs" for={`rule-url-${i.id}`}>URL override (blank = default)</label><Input id={`rule-url-${i.id}`} value={getOverride(i.id, "url")} on:input={(e) => setOverride(i.id, "url", (e.target as HTMLInputElement).value)} placeholder="default" /></div>
                             {/if}
                           </div>
                         {/if}
@@ -1212,14 +1212,14 @@
           <Dialog open={true} title="New API key" onClose={() => (showNewKey = false)}>
             <form on:submit={createKey} class="space-y-3">
               <div class="grid grid-cols-2 gap-3">
-                <div class="space-y-1"><label class="text-xs">Name</label><Input bind:value={newKey.name} placeholder="CI deploy key" /></div>
-                <div class="space-y-1"><label class="text-xs">Project</label>
-                  <select class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" bind:value={newKey.projectId}>
+                <div class="space-y-1"><label class="text-xs" for="name-20">Name</label><Input id="name-20" bind:value={newKey.name} placeholder="CI deploy key" /></div>
+                <div class="space-y-1"><label class="text-xs" for="key-project">Project</label>
+                  <select id="key-project" class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" bind:value={newKey.projectId}>
                     <option value={null}>All projects</option>
                     {#each projects as p}<option value={p.id}>{p.name}</option>{/each}
                   </select>
                 </div>
-                <div class="space-y-1"><label class="text-xs">Expires (optional, YYYY-MM-DD)</label><Input bind:value={newKey.expiresAt} placeholder="" /></div>
+                <div class="space-y-1"><label class="text-xs" for="expires-optional-yyyy-mm-dd-21">Expires (optional, YYYY-MM-DD)</label><Input id="expires-optional-yyyy-mm-dd-21" bind:value={newKey.expiresAt} placeholder="" /></div>
               </div>
               <div class="space-y-1">
                 <p class="text-xs">Scopes</p>
@@ -1247,10 +1247,10 @@
       </CardUI.Header>
       <CardUI.Content>
       <form on:submit={createInvite} class="flex flex-col gap-3 sm:flex-row sm:items-end">
-        <div class="flex-1 space-y-1"><label class="text-xs font-bold uppercase tracking-widest text-muted-foreground">Email</label><Input type="email" required bind:value={inviteForm.email} placeholder="name@company.com" autocomplete="off" /></div>
-        <div class="flex-1 space-y-1"><label class="text-xs font-bold uppercase tracking-widest text-muted-foreground">Username</label><Input required bind:value={inviteForm.username} placeholder="jane" autocomplete="off" /></div>
-        <div class="space-y-1 sm:w-36"><label class="text-xs font-bold uppercase tracking-widest text-muted-foreground">Role</label>
-          <select class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" bind:value={inviteForm.role}>
+        <div class="flex-1 space-y-1"><label class="text-xs font-bold uppercase tracking-widest text-muted-foreground" for="email-22">Email</label><Input id="email-22" type="email" required bind:value={inviteForm.email} placeholder="name@company.com" autocomplete="email" /></div>
+        <div class="flex-1 space-y-1"><label class="text-xs font-bold uppercase tracking-widest text-muted-foreground" for="username-23">Username</label><Input id="username-23" required bind:value={inviteForm.username} placeholder="jane" autocomplete="username" /></div>
+        <div class="space-y-1 sm:w-36"><label class="text-xs font-bold uppercase tracking-widest text-muted-foreground" for="invite-role">Role</label>
+          <select id="invite-role" class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" bind:value={inviteForm.role}>
             <option value="member">member</option>
             <option value="admin">admin</option>
           </select>
@@ -1416,8 +1416,8 @@
           <Dialog open={true} title="New team" onClose={() => (showNewTeam = false)}>
             <form on:submit={createTeam} class="space-y-3">
               <div class="grid grid-cols-2 gap-3">
-                <div class="space-y-1"><label class="text-xs">Name</label><Input bind:value={newTeam.name} placeholder="Backend" autocomplete="off" /></div>
-                <div class="space-y-1"><label class="text-xs">Slug (optional)</label><Input bind:value={newTeam.slug} placeholder="backend" autocomplete="off" /></div>
+                <div class="space-y-1"><label class="text-xs" for="name-24">Name</label><Input id="name-24" bind:value={newTeam.name} placeholder="Backend" autocomplete="off" /></div>
+                <div class="space-y-1"><label class="text-xs" for="slug-optional-25">Slug (optional)</label><Input id="slug-optional-25" bind:value={newTeam.slug} placeholder="backend" autocomplete="off" /></div>
               </div>
               <div class="flex gap-2">
                 <Button type="submit" size="sm">Create team</Button>
@@ -1432,7 +1432,7 @@
     {#if resetPw}
       <Dialog open={true} title={`Reset password for ${resetPw.username}`} onClose={() => (resetPw = null)}>
         <form on:submit={saveResetPassword} class="space-y-3">
-          <div class="space-y-1"><label class="text-xs">New password (min 8 chars)</label><Input type="password" bind:value={resetPw.password} autocomplete="new-password" /></div>
+          <div class="space-y-1"><label class="text-xs" for="new-password-min-8-chars-26">New password (min 8 chars)</label><Input id="new-password-min-8-chars-26" type="password" bind:value={resetPw.password} autocomplete="new-password" /></div>
           <div class="flex gap-2">
             <Button type="submit" size="sm">Save password</Button>
             <Button size="sm" variant="outline" on:click={() => (resetPw = null)}>Cancel</Button>
@@ -1452,7 +1452,7 @@
       <CardUI.Content>
       <div class="space-y-3">
         <form class="flex gap-2" on:submit={(e) => { e.preventDefault(); auditOffset = 0; loadAudit(); }}>
-          <Input bind:value={auditFilter} placeholder="Filter by action prefix, e.g. auth. or users." />
+          <Input bind:value={auditFilter} aria-label="Filter audit log by action" placeholder="Filter by action prefix, e.g. auth. or users." />
           <Button type="submit" size="sm" variant="outline">Filter</Button>
           <Button size="sm" variant="outline" on:click={loadAudit}>Refresh</Button>
         </form>
@@ -1542,7 +1542,7 @@
           <h3 class="text-xs font-bold uppercase tracking-widest text-muted-foreground">Projects ({storageProjects.length})</h3>
           {#if storageProjects.length > 8}
             <div class="relative w-64"><Search class="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input bind:value={storageQuery} placeholder="Search projects…" class="pl-8" /></div>
+            <Input bind:value={storageQuery} aria-label="Search projects" placeholder="Search projects…" class="pl-8" /></div>
           {/if}
         </div>
         <div class="overflow-x-auto rounded-lg border">
@@ -1595,14 +1595,14 @@
               {#if !editingProject}
                 {#each [{ k: "events_days", label: "Events" }, { k: "transactions_days", label: "Transactions" }, { k: "logs_days", label: "Logs" }] as row (row.k)}
                   {@const key = row.k as keyof typeof retention.settings.defaults}
-                  <div class="space-y-1"><label class="text-xs">{row.label} keep (days, empty = forever)</label>
-                  <Input type="number" min="1" placeholder="forever" value={retention.settings.defaults[key] ?? ""} on:input={(e) => setDefaultDays(key, (e.target as HTMLInputElement).value)} /></div>
+                  <div class="space-y-1"><label class="text-xs" for={`retention-default-${row.k}`}>{row.label} keep (days, empty = forever)</label>
+                  <Input id={`retention-default-${row.k}`} type="number" min="1" placeholder="forever" value={retention.settings.defaults[key] ?? ""} on:input={(e) => setDefaultDays(key, (e.target as HTMLInputElement).value)} /></div>
                 {/each}
               {:else}
                 {#each [{ k: "events_days", label: "Events" }, { k: "transactions_days", label: "Transactions" }, { k: "logs_days", label: "Logs" }] as row (row.k)}
                   {@const key = row.k as keyof typeof projectRetention}
-                  <div class="space-y-1"><label class="text-xs">{row.label} keep (days, empty = forever)</label>
-                  <Input type="number" min="1" placeholder="inherit" value={projectRetention[key] ?? ""} on:input={(e) => setProjectDays(key, (e.target as HTMLInputElement).value)} /></div>
+                  <div class="space-y-1"><label class="text-xs" for={`retention-project-${row.k}`}>{row.label} keep (days, empty = forever)</label>
+                  <Input id={`retention-project-${row.k}`} type="number" min="1" placeholder="inherit" value={projectRetention[key] ?? ""} on:input={(e) => setProjectDays(key, (e.target as HTMLInputElement).value)} /></div>
                 {/each}
               {/if}
               {#if retentionPreview}<p class="text-xs text-muted-foreground">Saving would delete now: events {retentionPreview.events ?? 0}, transactions {retentionPreview.transactions ?? 0}, logs {retentionPreview.logs ?? 0} rows.</p>{/if}

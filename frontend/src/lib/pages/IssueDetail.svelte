@@ -692,7 +692,7 @@
           <p class="mb-3 text-xs text-muted-foreground">No notes yet — jot down context for your future self.</p>
         {/if}
         <form on:submit={addNote} class="flex gap-2">
-          <Input bind:value={noteBody} placeholder="Add a note…" disabled={noteBusy} class="flex-1" />
+          <Input bind:value={noteBody} aria-label="Add a note" placeholder="Add a note…" disabled={noteBusy} class="flex-1" />
           <Button type="submit" size="sm" disabled={noteBusy || !noteBody.trim()}>Add</Button>
         </form>
       </CardUI.Content>
@@ -743,9 +743,9 @@
     {#if showFileIssue}
       <Dialog open={true} title="File as external issue" onClose={() => (showFileIssue = false)}>
         <form on:submit={fileIssue} class="space-y-3">
-          <div class="space-y-1"><label class="text-xs">Title</label><Input bind:value={fileTitle} /></div>
-          <div class="space-y-1"><label class="text-xs">Body (blank = backlink + latest exceptions)</label><textarea rows="6" bind:value={fileBody} placeholder="Leave blank for the default summary." class="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" /></div>
-          <div class="space-y-1"><label class="text-xs">Assignee (Splat username; assigned on GitHub when mapped under Settings → Forge issue template)</label><Input bind:value={fileAssignee} placeholder="jane" autocomplete="off" /></div>
+          <div class="space-y-1"><label class="text-xs" for="title-1">Title</label><Input id="title-1" bind:value={fileTitle} /></div>
+          <div class="space-y-1"><label class="text-xs" for="issue-body">Body (blank = backlink + latest exceptions)</label><textarea id="issue-body" rows="6" bind:value={fileBody} placeholder="Leave blank for the default summary." class="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" /></div>
+          <div class="space-y-1"><label class="text-xs" for="assignee-splat-username-assi-2">Assignee (Splat username; assigned on GitHub when mapped under Settings → Forge issue template)</label><Input id="assignee-splat-username-assi-2" bind:value={fileAssignee} placeholder="jane" autocomplete="off" /></div>
           <div class="flex gap-2">
             <Button type="submit" size="sm" disabled={fileBusy || !fileTitle.trim()}>{fileBusy ? "Filing…" : "Create issue"}</Button>
             <Button size="sm" variant="outline" on:click={() => (showFileIssue = false)}>Cancel</Button>

@@ -63,9 +63,9 @@
         <p class="text-sm text-muted-foreground">Loading invitation…</p>
       {:else}
         <form on:submit={submit} class="space-y-4">
-          <div class="space-y-2"><label class="text-sm font-medium" for="username">Username</label><Input name="username" bind:value={username} required placeholder="jane" /></div>
-          <div class="space-y-2"><label class="text-sm font-medium" for="password">Password (min 8 chars)</label><Input name="password" type="password" bind:value={password} required placeholder="••••••••" /></div>
-          <div class="space-y-2"><label class="text-sm font-medium" for="confirm">Confirm password</label><Input name="confirm" type="password" bind:value={confirm} required placeholder="••••••••" /></div>
+          <div class="space-y-2"><label class="text-sm font-medium" for="username">Username</label><Input name="username" bind:value={username} required placeholder="jane" autocomplete="username" /></div>
+          <div class="space-y-2"><label class="text-sm font-medium" for="password">Password (min 8 chars)</label><Input name="password" type="password" bind:value={password} required placeholder="••••••••" autocomplete="new-password" /></div>
+          <div class="space-y-2"><label class="text-sm font-medium" for="confirm">Confirm password</label><Input name="confirm" type="password" bind:value={confirm} required placeholder="••••••••" autocomplete="new-password" /></div>
           {#if error}
             <Alert.Root variant="destructive"><TriangleAlert /><Alert.Title>Could not accept</Alert.Title><Alert.Description>{error}</Alert.Description></Alert.Root>
           {/if}

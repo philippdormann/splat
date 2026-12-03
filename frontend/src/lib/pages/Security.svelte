@@ -118,7 +118,7 @@
             <form on:submit={regenerate} class="flex flex-wrap items-end gap-2">
               <div class="min-w-48 flex-1 space-y-1">
                 <label class="text-xs" for="regen-pw">Confirm password to issue fresh recovery codes</label>
-                <Input id="regen-pw" type="password" bind:value={password} required placeholder="••••••••" />
+                <Input id="regen-pw" type="password" bind:value={password} required placeholder="••••••••" autocomplete="current-password" />
               </div>
               <Button type="submit" size="sm" variant="outline" disabled={busy === "regen"}>{busy === "regen" ? "Working…" : "New recovery codes"}</Button>
             </form>
@@ -128,7 +128,7 @@
               <form on:submit={disable} class="flex flex-wrap items-end gap-2 border-t border-border pt-4">
                 <div class="min-w-48 flex-1 space-y-1">
                   <label class="text-xs" for="disable-pw">Confirm password to disable</label>
-                  <Input id="disable-pw" type="password" bind:value={password} required placeholder="••••••••" />
+                  <Input id="disable-pw" type="password" bind:value={password} required placeholder="••••••••" autocomplete="current-password" />
                 </div>
                 <Button type="submit" size="sm" variant="outline" disabled={busy === "disable"}>{busy === "disable" ? "Working…" : "Disable 2FA"}</Button>
               </form>
