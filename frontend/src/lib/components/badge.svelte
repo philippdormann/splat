@@ -5,7 +5,7 @@
     default: "bg-primary text-primary-foreground",
     secondary: "bg-secondary text-secondary-foreground",
     outline: "border border-border",
-    destructive: "bg-destructive text-white",
+    destructive: "bg-destructive text-destructive-foreground",
   };
 </script>
 
