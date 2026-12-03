@@ -83,7 +83,7 @@
       case "fatal":
         return "text-destructive";
       case "warn":
-        return "text-amber-600 dark:text-amber-400";
+        return "text-amber-700 dark:text-amber-400";
       case "debug":
       case "trace":
         return "text-muted-foreground";
@@ -157,14 +157,14 @@
                     <span class="font-semibold">{k}:</span>
                     <span class="break-all">{long && !isExpanded ? txt.slice(0, 80) + "…" : txt}</span>
                     {#if long}
-                      <button class="ml-1 text-primary hover:underline" on:click={() => toggleAttr(key)}>{isExpanded ? "show less" : "show more"}</button>
+                      <button class="ml-1 text-link hover:underline" on:click={() => toggleAttr(key)}>{isExpanded ? "show less" : "show more"}</button>
                     {/if}
                   </span>
                 {/each}
               </div>
             {/if}
             {#if e.traceId}
-              <button class="shrink-0 text-primary hover:underline" on:click={() => navigate(`/projects/${projectId}/traces/${encodeURIComponent(e.traceId)}`)} title="Open trace">trace:{e.traceId.slice(0, 8)}</button>
+              <button class="shrink-0 text-link hover:underline" on:click={() => navigate(`/projects/${projectId}/traces/${encodeURIComponent(e.traceId)}`)} title="Open trace">trace:{e.traceId.slice(0, 8)}</button>
             {/if}
           </div>
         {/each}

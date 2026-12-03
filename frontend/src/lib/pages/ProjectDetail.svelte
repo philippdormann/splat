@@ -560,9 +560,9 @@
       <CardUI.Content>
       <div class="space-y-3 text-sm">
         <p>Last hour: <span class="font-mono">{quotaLimitText(quota, "hour")}</span>
-          {#if quota.breachedHour}<span class="ml-1 rounded-md bg-red-600/15 px-1.5 py-0.5 text-[11px] font-medium text-red-600">over quota</span>{/if}</p>
+          {#if quota.breachedHour}<span class="ml-1 rounded-md bg-red-600/15 px-1.5 py-0.5 text-[11px] font-medium text-red-600 dark:text-red-400">over quota</span>{/if}</p>
         <p>Last day: <span class="font-mono">{quotaLimitText(quota, "day")}</span>
-          {#if quota.breachedDay}<span class="ml-1 rounded-md bg-red-600/15 px-1.5 py-0.5 text-[11px] font-medium text-red-600">over quota</span>{/if}</p>
+          {#if quota.breachedDay}<span class="ml-1 rounded-md bg-red-600/15 px-1.5 py-0.5 text-[11px] font-medium text-red-600 dark:text-red-400">over quota</span>{/if}</p>
         {#if isAdmin}
           <form on:submit={saveQuota} class="space-y-3 border-t border-border pt-3">
             <div class="grid grid-cols-2 gap-3">

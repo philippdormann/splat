@@ -554,7 +554,7 @@
     return `${Math.round(d / 86400000)}d ago`;
   }
   function roleBadge(role: string): string {
-    return role === "admin" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground";
+    return role === "admin" ? "bg-primary text-primary-foreground" : "bg-muted text-foreground";
   }
   function isLocked(u: User): boolean {
     return u.username === meUsername || u.isPrimary === true;
@@ -1023,7 +1023,7 @@
                 <span>
                   <span class="font-medium">{i.name || "(unnamed)"}</span>
                   <span class="text-muted-foreground"> · {i.provider}</span>
-                  {#if i.enabled}<span class="text-green-600"> · enabled</span>{:else}<span class="text-muted-foreground"> · disabled</span>{/if}
+                  {#if i.enabled}<span class="text-green-700 dark:text-green-400"> · enabled</span>{:else}<span class="text-muted-foreground"> · disabled</span>{/if}
                   {#if i.failureCount > 0}<span class="text-destructive"> · {i.failureCount} failures</span>{/if}
                   <span class="block font-mono text-muted-foreground">{credSummary(i)}</span>
                 </span>
@@ -1279,8 +1279,8 @@
               {#each users as u}
                 <tr>
                   <td class="px-2 py-2"><span class="font-medium">{u.username}</span>{#if u.username === meUsername}<span class="text-muted-foreground"> (you)</span>{/if}<br /><span class="font-mono text-xs text-muted-foreground">{u.email || "—"}</span>
-                    {#if u.totpEnabled}<span class="ml-1 rounded-md bg-green-600/15 px-1.5 py-0.5 text-[11px] font-medium text-green-600">2FA</span>{/if}
-                    {#if u.sso}<span class="ml-1 rounded-md bg-blue-600/15 px-1.5 py-0.5 text-[11px] font-medium text-blue-600">SSO</span>{/if}
+                    {#if u.totpEnabled}<span class="ml-1 rounded-md bg-green-600/15 px-1.5 py-0.5 text-[11px] font-medium text-green-700 dark:text-green-400">2FA</span>{/if}
+                    {#if u.sso}<span class="ml-1 rounded-md bg-blue-600/15 px-1.5 py-0.5 text-[11px] font-medium text-blue-700 dark:text-blue-400">SSO</span>{/if}
                   </td>
                   <td class="px-2 py-2"><span class={`rounded-md px-2 py-0.5 text-xs font-medium ${roleBadge(u.role)}`}>{u.role}</span></td>
                   <td class="px-2 py-2 text-xs text-muted-foreground">active</td>
@@ -1334,7 +1334,7 @@
       </CardUI.Header>
       <CardUI.Content>
       {#if invitations.filter((i) => i.status === "pending").length === 0}
-        <div class="flex flex-col items-center justify-center py-8 text-center"><Mail class="mb-3 size-10 text-muted-foreground/50" /><p class="text-sm text-muted-foreground">No pending invites. New invites appear here for copy or revoke.</p></div>
+        <div class="flex flex-col items-center justify-center py-8 text-center"><Mail class="mb-3 size-10 text-muted-foreground" /><p class="text-sm text-muted-foreground">No pending invites. New invites appear here for copy or revoke.</p></div>
       {:else}
         <ul class="space-y-2">
           {#each invitations.filter((i) => i.status === "pending") as inv}

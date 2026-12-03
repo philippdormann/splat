@@ -46,8 +46,8 @@
 
   function tierColor(pct: number | null): string {
     if (pct === null || pct === undefined) return "text-muted-foreground";
-    if (pct >= 99) return "text-green-600 dark:text-green-400";
-    if (pct >= 95) return "text-amber-600 dark:text-amber-400";
+    if (pct >= 99) return "text-green-700 dark:text-green-400";
+    if (pct >= 95) return "text-amber-700 dark:text-amber-400";
     return "text-destructive";
   }
 

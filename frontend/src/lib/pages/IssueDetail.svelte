@@ -444,7 +444,7 @@
           <StatusBadge status={data.issue.status} />
           {#if data.issue.reopenedCount > 0}<span class="text-xs text-muted-foreground" title="Times a new occurrence flipped this issue back to unresolved">reopened {data.issue.reopenedCount}×</span>{/if}
           {#if data.issue.status === "muted"}<span class="text-xs text-muted-foreground">{data.issue.mutedUntilCount > 0 ? `${data.issue.mutedUntilCount} appearance${data.issue.mutedUntilCount === 1 ? "" : "s"} left` : formatMutedUntil(data.issue.mutedUntil, $clock24h)}</span>{/if}
-          {#if data.issue.status === "resolved" && data.issue.statusDetails.inRelease}<span class="text-xs text-muted-foreground" title="Reopens only if the bug appears in this release or a later one">pinned to {data.issue.statusDetails.inRelease}</span>{/if}          <span class="text-xs text-muted-foreground"><button class="text-primary hover:underline" on:click={() => projectPath && navigate(projectPath)}>{data.project.name}</button> · {data.issue.environment} · {data.issue.eventCount} events</span>
+          {#if data.issue.status === "resolved" && data.issue.statusDetails.inRelease}<span class="text-xs text-muted-foreground" title="Reopens only if the bug appears in this release or a later one">pinned to {data.issue.statusDetails.inRelease}</span>{/if}          <span class="text-xs text-muted-foreground"><button class="text-link hover:underline" on:click={() => projectPath && navigate(projectPath)}>{data.project.name}</button> · {data.issue.environment} · {data.issue.eventCount} events</span>
         </div>
         <h2 class="mt-2 text-xl font-semibold tracking-tight">{data.issue.title}</h2>
         <p class="mt-1 font-mono text-xs text-muted-foreground">{data.issue.exceptionType}: {data.issue.exceptionValue}</p>
@@ -507,16 +507,16 @@
           {#if localSpans !== null && tracePath}
             <Button size="sm" variant="outline" on:click={() => navigate(tracePath)}>View trace ({localSpans} spans)</Button>
           {/if}
-          {#if data.traceURL}<a class="text-primary hover:underline" href={data.traceURL} target="_blank" rel="noreferrer">Open in tracing backend</a>{/if}
+          {#if data.traceURL}<a class="text-link hover:underline" href={data.traceURL} target="_blank" rel="noreferrer">Open in tracing backend</a>{/if}
         </CardUI.Content>
       </CardUI.Root>
     {/if}
 
     <nav aria-label="Issue sections" class="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-      {#if (exceptionChain ?? []).length}<a class="text-primary hover:underline" href="#section-stacktrace">Stacktrace</a>{/if}
-      {#if (data.events ?? []).length > 1}<a class="text-primary hover:underline" href="#section-events">Events ({(data.events ?? []).length})</a>{/if}
-      <a class="text-primary hover:underline" href="#section-notes">Notes ({(data.notes ?? []).length})</a>
-      <a class="text-primary hover:underline" href="#section-links">External issues ({links.length})</a>
+      {#if (exceptionChain ?? []).length}<a class="text-link hover:underline" href="#section-stacktrace">Stacktrace</a>{/if}
+      {#if (data.events ?? []).length > 1}<a class="text-link hover:underline" href="#section-events">Events ({(data.events ?? []).length})</a>{/if}
+      <a class="text-link hover:underline" href="#section-notes">Notes ({(data.notes ?? []).length})</a>
+      <a class="text-link hover:underline" href="#section-links">External issues ({links.length})</a>
     </nav>
 
     {#if (exceptionChain ?? []).length}
@@ -538,7 +538,7 @@
                     <div class="rounded-md bg-muted p-2 font-mono text-xs">
                       <p>{f.module ? `${f.module}.` : ""}{f.function} — {f.file}:{f.line}</p>
                       {#if f.original}
-                        <p class="mt-0.5 text-green-600 dark:text-green-400">
+                        <p class="mt-0.5 text-green-700 dark:text-green-400">
                           ↳ {f.original.function ? `${f.original.function} — ` : ""}{f.original.source}:{f.original.line}{f.original.column ? `:${f.original.column}` : ""} <span class="text-muted-foreground">(via source map)</span>
                         </p>
                         {#if (f.original?.context ?? []).length}
@@ -639,7 +639,7 @@
           <button class="text-sm font-medium hover:underline" aria-expanded={showRaw} on:click={() => (showRaw = !showRaw)}>{showRaw ? "▾" : "▸"} Raw event JSON</button>
           {#if showRaw}
             <span class="flex items-center gap-2">
-              <span class="inline-flex items-center gap-1 text-xs text-green-600 dark:text-green-400" aria-live="polite">
+              <span class="inline-flex items-center gap-1 text-xs text-green-700 dark:text-green-400" aria-live="polite">
                 {#if copiedRaw}<Check class="h-3 w-3" /> Copied{/if}
               </span>
               <Button size="sm" variant="outline" on:click={copyRaw}><Copy class="h-3.5 w-3.5" /> Copy</Button>
@@ -709,7 +709,7 @@
             {#each links as l}
               <div class="flex flex-wrap items-center justify-between gap-2 p-2 text-xs">
                 <span class="min-w-0">
-                  <a class="font-medium text-primary hover:underline" href={l.url} target="_blank" rel="noreferrer">{l.repo}#{l.number}</a>
+                  <a class="font-medium text-link hover:underline" href={l.url} target="_blank" rel="noreferrer">{l.repo}#{l.number}</a>
                   <span class="text-muted-foreground"> · {l.provider}{l.title ? ` · ${l.title}` : ""}</span>
                 </span>
                 <Button size="sm" variant="ghost" on:click={() => (confirmUnlink = l)}>Unlink</Button>

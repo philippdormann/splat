@@ -248,7 +248,7 @@
   function tabClass(active: boolean) {
     return (
       "flex flex-1 flex-col items-center gap-1 py-2 text-[11px] font-medium transition-colors " +
-      (active ? "text-primary" : "text-muted-foreground")
+      (active ? "text-link" : "text-muted-foreground")
     );
   }
 </script>

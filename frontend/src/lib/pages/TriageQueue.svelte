@@ -167,7 +167,7 @@
     </Card.Root>
 
     <div class="flex flex-wrap items-center gap-2">
-      <Button size="sm" class="bg-green-700 hover:bg-green-800 dark:bg-green-600 dark:hover:bg-green-700" disabled={busy} on:click={() => act("resolved", "Resolved")}><Check class="h-4 w-4" /> Resolve & next</Button>
+      <Button size="sm" class="bg-green-700 hover:bg-green-800 dark:bg-green-700 dark:hover:bg-green-800" disabled={busy} on:click={() => act("resolved", "Resolved")}><Check class="h-4 w-4" /> Resolve & next</Button>
       <Button size="sm" variant="outline" disabled={busy} on:click={() => act("ignored", "Ignored")}><EyeOff class="h-4 w-4" /> Ignore</Button>
       <Button size="sm" variant="outline" disabled={busy} title="Mute forever — open full detail for timed or count-based mutes" on:click={() => act("muted", "Muted")}><BellOff class="h-4 w-4" /> Mute</Button>
       <Button size="sm" variant="outline" disabled={busy} on:click={skip}><SkipForward class="h-4 w-4" /> Skip</Button>

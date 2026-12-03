@@ -147,8 +147,8 @@
   }
 
   function statusClass(status: string): string {
-    if (status === "ok") return "text-emerald-600 dark:text-emerald-400";
-    if (status === "in_progress") return "text-sky-600 dark:text-sky-400";
+    if (status === "ok") return "text-emerald-700 dark:text-emerald-400";
+    if (status === "in_progress") return "text-sky-700 dark:text-sky-400";
     return "text-destructive";
   }
 </script>
@@ -202,7 +202,7 @@
                   <div class="text-xs text-muted-foreground">
                     {m.timezone} · grace {m.checkinMargin}m{m.maxRuntime ? ` · max ${m.maxRuntime}m` : ""}
                     {#if m.mutedUntil && new Date(m.mutedUntil).getTime() > Date.now()}
-                      <span class="text-amber-600 dark:text-amber-400">· muted</span>
+                      <span class="text-amber-700 dark:text-amber-400">· muted</span>
                     {/if}
                   </div>
                 </Table.Cell>

@@ -183,12 +183,12 @@
     </div>
   {:else if items.length === 0}
     <div class="flex flex-1 flex-col items-center justify-center py-16 text-center">
-      <FolderOpen class="text-muted-foreground/50 mb-4 size-12" />
+      <FolderOpen class="text-muted-foreground mb-4 size-12" />
       {#if query.trim()}
         <p class="text-muted-foreground">No projects match “{query.trim()}”.</p>
       {:else}
         <p class="text-muted-foreground">No projects yet.</p>
-        <p class="text-muted-foreground/70 text-sm">Create one to get a DSN and setup snippet.</p>
+        <p class="text-muted-foreground text-sm">Create one to get a DSN and setup snippet.</p>
         <Button class="mt-4" on:click={() => navigate("/projects/new")}><Plus class="mr-2 size-4" /> New project</Button>
       {/if}
     </div>
@@ -222,7 +222,7 @@
             />
             <span class="shrink-0"><PlatformIcon platform={p.platform ?? ""} size={28} /></span>
             <div class="min-w-0 flex-[3]">
-              <button on:click={() => navigate(`/projects/${p.id}`)} class="block min-w-0 text-left transition-colors group-hover:text-primary">
+              <button on:click={() => navigate(`/projects/${p.id}`)} class="block min-w-0 text-left transition-colors group-hover:text-link">
                 <div class="truncate text-base font-semibold">{p.name}</div>
                 <div class="truncate font-mono text-xs text-muted-foreground">{p.slug}</div>
               </button>
@@ -237,7 +237,7 @@
                     {p.stats.fatal_issues} fatal
                   </div>
                 {/if}
-              {:else}<span class="text-sm text-muted-foreground/50">–</span>{/if}
+              {:else}<span class="text-sm text-muted-foreground">–</span>{/if}
             </div>
             <div class="hidden w-24 shrink-0 text-right md:block">
               {#if p.stats}
@@ -245,12 +245,12 @@
                   {compact(p.stats.events.current)}
                 </div>
                 {#if d}<div class={`text-xs tabular-nums ${d.bad ? "text-red-600 dark:text-red-400" : "text-muted-foreground"}`}>{d.text}</div>{/if}
-              {:else}<span class="text-sm text-muted-foreground/50">–</span>{/if}
+              {:else}<span class="text-sm text-muted-foreground">–</span>{/if}
             </div>
             <div class="hidden w-20 shrink-0 text-right lg:block">
               {#if p.stats}
                 <span class="text-sm tabular-nums text-muted-foreground" title={String(p.stats.total_events)}>{compact(p.stats.total_events)}</span>
-              {:else}<span class="text-sm text-muted-foreground/50">–</span>{/if}
+              {:else}<span class="text-sm text-muted-foreground">–</span>{/if}
             </div>
             <div class="hidden min-w-28 flex-[2] pl-6 lg:block">
               {#if p.stats}<TrendSparkline trend={p.stats.trend} health={h} label={`Issue activity: ${healthLabel(h)}`} />{/if}
@@ -287,7 +287,7 @@
 
   {#if busy}
     <div class="pointer-events-none fixed inset-0 flex items-center justify-center bg-background/50">
-      <LoaderCircle class="size-8 animate-spin text-primary" />
+      <LoaderCircle class="size-8 animate-spin text-link" />
     </div>
   {/if}
 

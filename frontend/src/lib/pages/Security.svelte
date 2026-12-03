@@ -94,7 +94,7 @@
     <CardUI.Root class="gap-0">
       <CardUI.Header>
         <CardUI.Title class="flex items-center gap-2">
-          {#if status.enabled}<ShieldCheck class="size-4 text-green-600" />{:else}<ShieldOff class="size-4 text-muted-foreground" />{/if}
+          {#if status.enabled}<ShieldCheck class="size-4 text-green-700 dark:text-green-400" />{:else}<ShieldOff class="size-4 text-muted-foreground" />{/if}
           Two-factor authentication
         </CardUI.Title>
         <CardUI.Description>

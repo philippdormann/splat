@@ -218,7 +218,7 @@
           {#if fieldError && platform}
             <p class="text-xs text-destructive">{fieldError}</p>
           {:else if slugTaken}
-            <p class="text-xs text-amber-600 dark:text-amber-400">That slug is already taken.</p>
+            <p class="text-xs text-amber-700 dark:text-amber-400">That slug is already taken.</p>
           {:else}
             <p class="text-xs text-muted-foreground">{slugManual ? "Manual slug — it won't follow the name." : "Follows the name until you edit it."}</p>
           {/if}

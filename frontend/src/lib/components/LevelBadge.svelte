@@ -7,7 +7,7 @@
   const map: Record<string, { variant: "destructive" | "secondary" | "outline"; icon: typeof Info; cls: string }> = {
     error: { variant: "destructive", icon: OctagonX, cls: "" },
     fatal: { variant: "destructive", icon: OctagonX, cls: "" },
-    warning: { variant: "outline", icon: TriangleAlert, cls: "border-amber-500 text-amber-600 dark:text-amber-400" },
+    warning: { variant: "outline", icon: TriangleAlert, cls: "border-amber-500 text-amber-700 dark:text-amber-400" },
     info: { variant: "secondary", icon: Info, cls: "" },
     debug: { variant: "secondary", icon: Info, cls: "" },
   };

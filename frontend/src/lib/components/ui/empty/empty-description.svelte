@@ -11,7 +11,7 @@
 
 <div
   data-slot="empty-description"
-  class={cn("text-muted-foreground text-sm [&>a:hover]:text-primary [&>a]:underline [&>a]:underline-offset-4", className)}
+  class={cn("text-muted-foreground text-sm [&>a:hover]:text-link [&>a]:underline [&>a]:underline-offset-4", className)}
   {...rest}
 >
   {@render children?.()}

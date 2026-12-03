@@ -11,7 +11,7 @@
       ? "fill-red-500/80 dark:fill-red-400/80"
       : health === "rising"
         ? "fill-amber-500/80 dark:fill-amber-400/80"
-        : "fill-muted-foreground/40";
+        : "fill-muted-foreground";
 
   const minScale = 4;
   $: max = Math.max(minScale, ...trend);
