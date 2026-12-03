@@ -355,6 +355,7 @@
             title={mergeable ? "Merge duplicates into one issue" : "Merging needs issues from a single project"}
             on:click={openMerge}
           >Merge ({selected.size})</Button>
+          {#if selected.size >= 2 && !mergeable}<span class="text-xs text-muted-foreground">Merging needs issues from a single project</span>{/if}
         {/if}
       </div>
     {/if}
@@ -458,7 +459,7 @@
       </div>
     {/if}
     {#if !data}
-      <Card.Content class="space-y-2 pt-6" aria-label="Loading issues">
+      <Card.Content class="space-y-2 pt-6" role="status" aria-label="Loading issues">
         <Skeleton class="h-14 w-full" />
         <Skeleton class="h-14 w-full" />
         <Skeleton class="h-14 w-full" />
@@ -476,7 +477,7 @@
       <Table.Root>
         <Table.Header>
           <Table.Row class="hover:bg-transparent">
-            <Table.Head class="w-10">
+            <Table.Head scope="col" class="w-10">
               <input
                 type="checkbox"
                 class="accent-primary size-4"
@@ -485,11 +486,11 @@
                 on:change={(e) => toggleAll(e.currentTarget.checked)}
               />
             </Table.Head>
-            <Table.Head>Issue</Table.Head>
-            <Table.Head class="hidden text-right lg:table-cell">Trend</Table.Head>
-            <Table.Head class="text-right">Events</Table.Head>
-            <Table.Head class="text-right">Last seen</Table.Head>
-            <Table.Head class="w-8"></Table.Head>
+            <Table.Head scope="col">Issue</Table.Head>
+            <Table.Head scope="col" class="hidden text-right lg:table-cell">Trend</Table.Head>
+            <Table.Head scope="col" class="text-right">Events</Table.Head>
+            <Table.Head scope="col" class="text-right">Last seen</Table.Head>
+            <Table.Head scope="col" class="w-8"><span class="sr-only">Actions</span></Table.Head>
           </Table.Row>
         </Table.Header>
         <Table.Body>

@@ -181,8 +181,8 @@
               <div class="space-y-1">
                 <p class="text-xs">Permissions</p>
                 <div class="flex flex-wrap gap-3 text-sm">
-                  <label class="flex items-center gap-1.5" title="Read projects, issues, logs, traces and releases"><input type="checkbox" checked={newScopes.includes("read")} on:change={() => toggleScope("read")} /> read</label>
-                  <label class="flex items-center gap-1.5" title="Also change issue status, notes and project settings"><input type="checkbox" checked={newScopes.includes("write")} on:change={() => toggleScope("write")} /> write</label>
+                  <label class="flex items-center gap-1.5"><input type="checkbox" checked={newScopes.includes("read")} on:change={() => toggleScope("read")} /> read<span class="sr-only"> projects, issues, logs, traces and releases</span></label>
+                  <label class="flex items-center gap-1.5"><input type="checkbox" checked={newScopes.includes("write")} on:change={() => toggleScope("write")} /> write<span class="sr-only"> — also change issue status, notes and project settings</span></label>
                 </div>
                 <p class="text-xs text-muted-foreground">Write includes everything read can do, plus triage actions. Leave it off unless the assistant needs to make changes.</p>
               </div>

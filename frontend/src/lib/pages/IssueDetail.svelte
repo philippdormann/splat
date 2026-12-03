@@ -428,7 +428,7 @@
     <Alert.Description>{error}</Alert.Description>
   </Alert.Root>
 {:else if !data}
-  <div class="space-y-4" aria-label="Loading issue">
+  <div class="space-y-4" role="status" aria-label="Loading issue">
     <Skeleton class="h-6 w-2/3" />
     <Skeleton class="h-4 w-1/3" />
     <Skeleton class="h-48 w-full" />
@@ -507,7 +507,7 @@
           {#if localSpans !== null && tracePath}
             <Button size="sm" variant="outline" on:click={() => navigate(tracePath)}>View trace ({localSpans} spans)</Button>
           {/if}
-          {#if data.traceURL}<a class="text-link hover:underline" href={data.traceURL} target="_blank" rel="noreferrer">Open in tracing backend</a>{/if}
+          {#if data.traceURL}<a class="text-link hover:underline" href={data.traceURL} target="_blank" rel="noreferrer">Open in tracing backend<span class="sr-only"> (opens in a new tab)</span></a>{/if}
         </CardUI.Content>
       </CardUI.Root>
     {/if}
@@ -698,8 +698,9 @@
     <CardUI.Root class="gap-0">
       <CardUI.Header class="flex-row items-center justify-between">
         <button class="text-sm font-medium hover:underline" aria-expanded={showLinks} on:click={() => (showLinks = !showLinks)}>{showLinks ? "▾" : "▸"} External issues ({links.length})</button>
-        <span title={hasRepo === false ? "Link a repository on the project page first" : ""}>
-          <Button size="sm" variant="outline" disabled={hasRepo !== true} on:click={openFileDialog}><ExternalLink class="h-3.5 w-3.5" /> File issue</Button>
+        <span class="flex items-center gap-2">
+          <Button size="sm" variant="outline" disabled={hasRepo !== true} title={hasRepo === false ? "Link a repository on the project page first" : ""} on:click={openFileDialog}><ExternalLink class="h-3.5 w-3.5" /> File issue</Button>
+          {#if hasRepo === false}<span class="text-xs text-muted-foreground">Link a repository on the project page first</span>{/if}
         </span>
       </CardUI.Header>
       {#if showLinks}
@@ -709,7 +710,7 @@
             {#each links as l}
               <div class="flex flex-wrap items-center justify-between gap-2 p-2 text-xs">
                 <span class="min-w-0">
-                  <a class="font-medium text-link hover:underline" href={l.url} target="_blank" rel="noreferrer">{l.repo}#{l.number}</a>
+                  <a class="font-medium text-link hover:underline" href={l.url} target="_blank" rel="noreferrer">{l.repo}#{l.number}<span class="sr-only"> (opens in a new tab)</span></a>
                   <span class="text-muted-foreground"> · {l.provider}{l.title ? ` · ${l.title}` : ""}</span>
                 </span>
                 <Button size="sm" variant="ghost" on:click={() => (confirmUnlink = l)}>Unlink</Button>
@@ -729,7 +730,7 @@
       <Dialog open={true} title="File as external issue" onClose={() => (showFileIssue = false)}>
         <form on:submit={fileIssue} class="space-y-3">
           <div class="space-y-1"><label class="text-xs" for="title-1">Title</label><Input id="title-1" bind:value={fileTitle} /></div>
-          <div class="space-y-1"><label class="text-xs" for="issue-body">Body (blank = backlink + latest exceptions)</label><textarea id="issue-body" rows="6" bind:value={fileBody} placeholder="Leave blank for the default summary." class="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" /></div>
+          <div class="space-y-1"><label class="text-xs" for="issue-body">Body (blank = backlink + latest exceptions)</label><textarea id="issue-body" rows="6" bind:value={fileBody} placeholder="Leave blank for the default summary." class="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"></textarea></div>
           <div class="space-y-1"><label class="text-xs" for="assignee-splat-username-assi-2">Assignee (Splat username; assigned on GitHub when mapped under Settings → Forge issue template)</label><Input id="assignee-splat-username-assi-2" bind:value={fileAssignee} placeholder="jane" autocomplete="off" /></div>
           <div class="flex gap-2">
             <Button type="submit" size="sm" disabled={fileBusy || !fileTitle.trim()}>{fileBusy ? "Filing…" : "Create issue"}</Button>

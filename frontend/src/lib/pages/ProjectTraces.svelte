@@ -91,7 +91,7 @@
         <Alert.Description>{error}</Alert.Description>
       </Alert.Root>
     {:else if data === null}
-      <div class="space-y-2" aria-label="Loading traces">
+      <div class="space-y-2" role="status" aria-label="Loading traces">
         <Skeleton class="h-12 w-full" />
         <Skeleton class="h-12 w-full" />
       </div>

@@ -419,7 +419,7 @@
     <Alert.Description>{error}</Alert.Description>
   </Alert.Root>
 {:else if !data}
-  <div class="mx-auto w-full max-w-6xl space-y-4" aria-label="Loading project">
+  <div class="mx-auto w-full max-w-6xl space-y-4" role="status" aria-label="Loading project">
     <Skeleton class="h-8 w-1/3" />
     <Skeleton class="h-24 w-full" />
     <Skeleton class="h-64 w-full" />

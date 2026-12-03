@@ -165,7 +165,7 @@
       <Alert.Description>{error}</Alert.Description>
     </Alert.Root>
   {:else if !data}
-    <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Loading dashboard">
+    <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" role="status" aria-label="Loading dashboard">
       {#each Array(4) as _}
         <Card.Root>
           <Card.Header><Skeleton class="h-4 w-24" /></Card.Header>
@@ -312,7 +312,7 @@
                     <span class="truncate">{env.label || "unknown"}</span>
                     <span class="text-muted-foreground shrink-0 tabular-nums">{env.value.toLocaleString()}</span>
                   </div>
-                  <MeterBar value={env.value} max={envMax} fill="var(--chart-3)" />
+                  <MeterBar value={env.value} max={envMax} fill="var(--chart-3)" label={`Events in ${env.label || "unknown"}: ${env.value} of ${envMax}`} />
                 </div>
               {/each}
             </div>
@@ -380,7 +380,7 @@
                     <span class="capitalize">{s.label}</span>
                     <span class="text-muted-foreground shrink-0 tabular-nums">{s.value.toLocaleString()}</span>
                   </div>
-                  <MeterBar value={s.value} max={statusMax} fill={statusFill(s.label)} />
+                  <MeterBar value={s.value} max={statusMax} fill={statusFill(s.label)} label={`Issues with status ${s.label}: ${s.value} of ${statusMax}`} />
                 </div>
               {:else}
                 <p class="text-muted-foreground text-sm">No active issues in this range.</p>
@@ -404,12 +404,12 @@
           <Table.Root>
             <Table.Header>
               <Table.Row class="hover:bg-transparent">
-                <Table.Head>Issue</Table.Head>
-                <Table.Head class="hidden md:table-cell">Project</Table.Head>
-                <Table.Head>Status</Table.Head>
-                <Table.Head class="text-right">Events</Table.Head>
-                <Table.Head class="text-right">Last seen</Table.Head>
-                <Table.Head class="w-8"></Table.Head>
+                <Table.Head scope="col">Issue</Table.Head>
+                <Table.Head scope="col" class="hidden md:table-cell">Project</Table.Head>
+                <Table.Head scope="col">Status</Table.Head>
+                <Table.Head scope="col" class="text-right">Events</Table.Head>
+                <Table.Head scope="col" class="text-right">Last seen</Table.Head>
+                <Table.Head scope="col" class="w-8"><span class="sr-only">Actions</span></Table.Head>
               </Table.Row>
             </Table.Header>
             <Table.Body>

@@ -5,4 +5,4 @@
   export let cls = "";
 </script>
 
-<span class={cls} title={`${formatUTC(iso)} · ${formatRelative(iso, $now)}`}>{formatLocal(iso, $clock24h)} <span class="text-muted-foreground">local</span></span>
+<time datetime={iso} class={cls} title={`${formatUTC(iso)} · ${formatRelative(iso, $now)}`}>{formatLocal(iso, $clock24h)} <span class="text-muted-foreground">local</span><span class="sr-only"> — {formatUTC(iso)}</span></time>

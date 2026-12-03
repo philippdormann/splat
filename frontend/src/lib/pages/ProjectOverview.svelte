@@ -145,7 +145,7 @@
       <Alert.Description>{error}</Alert.Description>
     </Alert.Root>
   {:else if !data}
-    <div class="grid gap-4 xl:grid-cols-4" aria-label="Loading overview">
+    <div class="grid gap-4 xl:grid-cols-4" role="status" aria-label="Loading overview">
       <div class="min-w-0 xl:col-span-2">
         <Card.Root><Card.Content class="pt-6"><Skeleton class="h-72 w-full" /></Card.Content></Card.Root>
       </div>

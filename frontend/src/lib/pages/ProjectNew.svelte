@@ -156,7 +156,7 @@
       </Tabs.Root>
       <div class="mb-3"><Input bind:value={query} aria-label="Search platforms" placeholder="Search platforms… (e.g. django, nextjs, go)" autocomplete="off" /></div>
       {#if !platforms.length && !error}
-        <div class="grid grid-cols-2 gap-2 sm:grid-cols-3" aria-label="Loading platforms">
+        <div class="grid grid-cols-2 gap-2 sm:grid-cols-3" role="status" aria-label="Loading platforms">
           <Skeleton class="h-24 w-full" />
           <Skeleton class="h-24 w-full" />
           <Skeleton class="h-24 w-full" />
@@ -169,7 +169,7 @@
       {:else}
         <PlatformGrid platforms={filtered} value={platform} disabled={busy} onSelect={handlePlatformChange} />
       {/if}
-      {#if fieldError && !platform}<p class="mt-2 text-xs text-destructive">{fieldError}</p>{/if}
+      {#if fieldError && !platform}<p role="alert" class="mt-2 text-xs text-destructive">{fieldError}</p>{/if}
     </div>
 
     <Card.Root class="gap-0 lg:sticky lg:top-6">
@@ -181,7 +181,7 @@
             <Card.Description class="truncate font-mono text-xs">{platform}</Card.Description>
           </div>
         {:else}
-          <div class="size-8 shrink-0 rounded-md border border-dashed" />
+          <div class="size-8 shrink-0 rounded-md border border-dashed"></div>
           <p class="text-sm text-muted-foreground">No platform selected</p>
         {/if}
       </Card.Header>
@@ -216,9 +216,9 @@
             </Button>
           </div>
           {#if fieldError && platform}
-            <p class="text-xs text-destructive">{fieldError}</p>
+            <p role="alert" class="text-xs text-destructive">{fieldError}</p>
           {:else if slugTaken}
-            <p class="text-xs text-amber-700 dark:text-amber-400">That slug is already taken.</p>
+            <p role="alert" class="text-xs text-amber-700 dark:text-amber-400">That slug is already taken.</p>
           {:else}
             <p class="text-xs text-muted-foreground">{slugManual ? "Manual slug — it won't follow the name." : "Follows the name until you edit it."}</p>
           {/if}

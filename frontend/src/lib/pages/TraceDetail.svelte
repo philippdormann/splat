@@ -97,7 +97,7 @@
     </Alert.Root>
   {:else if !data}
     <Card.Root>
-      <Card.Content class="space-y-2 pt-6" aria-label="Loading trace">
+      <Card.Content class="space-y-2 pt-6" role="status" aria-label="Loading trace">
         <Skeleton class="h-64 w-full" />
       </Card.Content>
     </Card.Root>
@@ -121,7 +121,7 @@
                    Content-Security-Policy blocks. -->
               <p class="truncate py-1" title="{r.span.op} — {r.span.description || r.span.spanId}">
                 {"\u00A0\u00A0".repeat(r.depth)}<span class="font-mono text-muted-foreground">{r.span.op || "span"}</span>
-                <span class="ml-1">{r.span.description || r.span.spanId.slice(0, 8)}</span>
+                <span class="ml-1">{r.span.description || r.span.spanId.slice(0, 8)}<span class="sr-only"> — {r.span.op}: {r.span.description || r.span.spanId}</span></span>
               </p>
             {/each}
           </div>

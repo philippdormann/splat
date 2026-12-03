@@ -193,41 +193,45 @@
       {/if}
     </div>
   {:else}
-    <div class="flex-1 overflow-hidden rounded-lg border">
-      <div class="flex items-center gap-4 border-b bg-muted/50 px-4 py-3 text-xs font-bold uppercase tracking-widest text-muted-foreground">
-        <Checkbox
-          checked={allSelected}
-          indeterminate={!allSelected && someSelected}
-          onCheckedChange={(c: boolean | "indeterminate") => toggleAll(c === true)}
-          aria-label="Select all projects"
-        />
-        <span class="w-7 shrink-0" aria-hidden="true" />
-        <span class="min-w-0 flex-[3]">Project</span>
-        <span class="hidden w-20 shrink-0 text-right sm:block">Issues</span>
-        <span class="hidden w-24 shrink-0 text-right md:block">Events 24h</span>
-        <span class="hidden w-20 shrink-0 text-right lg:block">Total</span>
-        <span class="hidden min-w-28 flex-[2] pl-6 lg:block">Issue activity</span>
-        <span class="hidden w-28 shrink-0 text-right xl:block">Created</span>
-        <span class="w-8" />
+    <div class="flex-1 overflow-hidden rounded-lg border" role="table" aria-label="Projects">
+      <div role="row" class="flex items-center gap-4 border-b bg-muted/50 px-4 py-3 text-xs font-bold uppercase tracking-widest text-muted-foreground">
+        <span role="columnheader" aria-label="Select">
+          <Checkbox
+            checked={allSelected}
+            indeterminate={!allSelected && someSelected}
+            onCheckedChange={(c: boolean | "indeterminate") => toggleAll(c === true)}
+            aria-label="Select all projects"
+          />
+        </span>
+        <span class="w-7 shrink-0" aria-hidden="true"></span>
+        <span role="columnheader" class="min-w-0 flex-[3]">Project</span>
+        <span role="columnheader" class="hidden w-20 shrink-0 text-right sm:block">Issues</span>
+        <span role="columnheader" class="hidden w-24 shrink-0 text-right md:block">Events 24h</span>
+        <span role="columnheader" class="hidden w-20 shrink-0 text-right lg:block">Total</span>
+        <span role="columnheader" class="hidden min-w-28 flex-[2] pl-6 lg:block">Issue activity</span>
+        <span role="columnheader" class="hidden w-28 shrink-0 text-right xl:block">Created</span>
+        <span class="w-8"></span>
       </div>
-      <div>
+      <div role="rowgroup">
         {#each items as p (p.id)}
           {@const h = healthOf(p)}
           {@const d = p.stats ? deltaText(p.stats.events.current, p.stats.events.previous) : null}
-          <div class="group flex items-center gap-4 border-b px-4 py-4 transition-colors last:border-b-0 hover:bg-muted/30">
-            <Checkbox
-              checked={selected.has(p.id)}
-              onCheckedChange={(c: boolean | "indeterminate") => toggleOne(p.id, c === true)}
-              aria-label={`Select ${p.name}`}
-            />
-            <span class="shrink-0"><PlatformIcon platform={p.platform ?? ""} size={28} /></span>
-            <div class="min-w-0 flex-[3]">
+          <div role="row" class="group flex items-center gap-4 border-b px-4 py-4 transition-colors last:border-b-0 hover:bg-muted/30">
+            <span role="cell">
+              <Checkbox
+                checked={selected.has(p.id)}
+                onCheckedChange={(c: boolean | "indeterminate") => toggleOne(p.id, c === true)}
+                aria-label={`Select ${p.name}`}
+              />
+            </span>
+            <span role="cell" class="shrink-0"><PlatformIcon platform={p.platform ?? ""} size={28} /></span>
+            <div role="cell" class="min-w-0 flex-[3]">
               <button on:click={() => navigate(`/projects/${p.id}`)} class="block min-w-0 text-left transition-colors group-hover:text-link">
                 <div class="truncate text-base font-semibold">{p.name}</div>
                 <div class="truncate font-mono text-xs text-muted-foreground">{p.slug}</div>
               </button>
             </div>
-            <div class="hidden w-20 shrink-0 text-right sm:block">
+            <div role="cell" class="hidden w-20 shrink-0 text-right sm:block">
               {#if p.stats}
                 <div class={`text-sm font-medium tabular-nums ${p.stats.open_issues === 0 ? "text-muted-foreground" : ""}`}>
                   {compact(p.stats.open_issues)}
@@ -239,26 +243,26 @@
                 {/if}
               {:else}<span class="text-sm text-muted-foreground">–</span>{/if}
             </div>
-            <div class="hidden w-24 shrink-0 text-right md:block">
+            <div role="cell" class="hidden w-24 shrink-0 text-right md:block">
               {#if p.stats}
                 <div class={`text-sm font-medium tabular-nums ${p.stats.events.current === 0 ? "text-muted-foreground" : ""}`} title={String(p.stats.events.current)}>
-                  {compact(p.stats.events.current)}
+                  {compact(p.stats.events.current)}<span class="sr-only"> events</span>
                 </div>
                 {#if d}<div class={`text-xs tabular-nums ${d.bad ? "text-red-600 dark:text-red-400" : "text-muted-foreground"}`}>{d.text}</div>{/if}
               {:else}<span class="text-sm text-muted-foreground">–</span>{/if}
             </div>
-            <div class="hidden w-20 shrink-0 text-right lg:block">
+            <div role="cell" class="hidden w-20 shrink-0 text-right lg:block">
               {#if p.stats}
-                <span class="text-sm tabular-nums text-muted-foreground" title={String(p.stats.total_events)}>{compact(p.stats.total_events)}</span>
+                <span class="text-sm tabular-nums text-muted-foreground" title={String(p.stats.total_events)}>{compact(p.stats.total_events)}<span class="sr-only"> total events</span></span>
               {:else}<span class="text-sm text-muted-foreground">–</span>{/if}
             </div>
-            <div class="hidden min-w-28 flex-[2] pl-6 lg:block">
+            <div role="cell" class="hidden min-w-28 flex-[2] pl-6 lg:block">
               {#if p.stats}<TrendSparkline trend={p.stats.trend} health={h} label={`Issue activity: ${healthLabel(h)}`} />{/if}
             </div>
-            <div class="hidden w-28 shrink-0 text-right xl:block">
+            <div role="cell" class="hidden w-28 shrink-0 text-right xl:block">
               <span class="text-sm text-muted-foreground">{relTime(p.createdAt)}</span>
             </div>
-            <DropdownMenu.Root>
+            <span role="cell"><DropdownMenu.Root>
               <DropdownMenu.Trigger class="flex size-8 items-center justify-center rounded-md hover:bg-muted" aria-label={`Actions for ${p.name}`}>
                 <MoreVertical class="size-4" />
               </DropdownMenu.Trigger>
@@ -267,7 +271,7 @@
                   <Trash2 class="mr-2 size-4" /> Delete
                 </DropdownMenu.Item>
               </DropdownMenu.Content>
-            </DropdownMenu.Root>
+            </DropdownMenu.Root></span>
           </div>
         {/each}
       </div>

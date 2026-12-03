@@ -67,7 +67,7 @@
       <Alert.Description>{error}</Alert.Description>
     </Alert.Root>
   {:else if !data}
-    <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Loading release">
+    <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" role="status" aria-label="Loading release">
       {#each Array(4) as _}
         <Card.Root>
           <Card.Header><Skeleton class="h-4 w-24" /></Card.Header>
@@ -127,9 +127,9 @@
           <Table.Root>
             <Table.Header>
               <Table.Row class="hover:bg-transparent">
-                <Table.Head>Environment</Table.Head>
-                <Table.Head class="text-right">Events</Table.Head>
-                <Table.Head class="text-right">Sessions</Table.Head>
+                <Table.Head scope="col">Environment</Table.Head>
+                <Table.Head scope="col" class="text-right">Events</Table.Head>
+                <Table.Head scope="col" class="text-right">Sessions</Table.Head>
               </Table.Row>
             </Table.Header>
             <Table.Body>
@@ -158,11 +158,11 @@
           <Table.Root>
             <Table.Header>
               <Table.Row class="hover:bg-transparent">
-                <Table.Head>Issue</Table.Head>
-                <Table.Head>Status</Table.Head>
-                <Table.Head class="text-right">Events</Table.Head>
-                <Table.Head class="text-right">First seen</Table.Head>
-                <Table.Head class="w-8"></Table.Head>
+                <Table.Head scope="col">Issue</Table.Head>
+                <Table.Head scope="col">Status</Table.Head>
+                <Table.Head scope="col" class="text-right">Events</Table.Head>
+                <Table.Head scope="col" class="text-right">First seen</Table.Head>
+                <Table.Head scope="col" class="w-8"><span class="sr-only">Actions</span></Table.Head>
               </Table.Row>
             </Table.Header>
             <Table.Body>

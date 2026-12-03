@@ -887,7 +887,7 @@
   />
   {#if !data}
     <CardUI.Root>
-      <CardUI.Content class="space-y-2 pt-6" aria-label="Loading settings">
+      <CardUI.Content class="space-y-2 pt-6" role="status" aria-label="Loading settings">
         <Skeleton class="h-40 w-full" />
         <Skeleton class="h-40 w-full" />
       </CardUI.Content>
@@ -974,12 +974,12 @@
       </CardUI.Header>
       <CardUI.Content>
       <form on:submit={saveForge} class="space-y-3">
-        <div class="space-y-1"><label class="text-xs" for="forge-labels">Labels (comma or newline separated)</label><textarea id="forge-labels" rows="2" bind:value={forgeLabels} placeholder="bug, triage" class="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" /></div>
+        <div class="space-y-1"><label class="text-xs" for="forge-labels">Labels (comma or newline separated)</label><textarea id="forge-labels" rows="2" bind:value={forgeLabels} placeholder="bug, triage" class="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"></textarea></div>
         <div class="grid gap-3 md:grid-cols-2">
           <div class="space-y-1"><label class="text-xs" for="title-prefix-3">Title prefix</label><Input id="title-prefix-3" bind:value={forgeForm.titlePrefix} placeholder="[Splat]" /></div>
           <div class="space-y-1"><label class="text-xs" for="description-footer-4">Description footer</label><Input id="description-footer-4" bind:value={forgeForm.footer} placeholder="Filed from Splat" /></div>
         </div>
-        <div class="space-y-1"><label class="text-xs" for="forge-assignees">Assignee mapping (one Splat username = GitHub login per line)</label><textarea id="forge-assignees" rows="3" bind:value={forgeAssignees} placeholder={"jane=jane-gh"} class="flex w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" /></div>
+        <div class="space-y-1"><label class="text-xs" for="forge-assignees">Assignee mapping (one Splat username = GitHub login per line)</label><textarea id="forge-assignees" rows="3" bind:value={forgeAssignees} placeholder={"jane=jane-gh"} class="flex w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"></textarea></div>
         <Button type="submit" size="sm" disabled={forgeBusy}>{forgeBusy ? "Saving…" : "Save"}</Button>
       </form>
       </CardUI.Content>
@@ -1273,7 +1273,7 @@
         <div class="hidden overflow-x-auto rounded-md border border-border md:block">
           <table class="w-full text-sm">
             <thead><tr class="border-b border-border text-left text-xs text-muted-foreground">
-              <th class="px-2 py-2">User</th><th class="px-2 py-2">Role</th><th class="px-2 py-2">Status</th><th class="px-2 py-2">Last login</th><th class="px-2 py-2">Change role</th><th class="px-2 py-2 text-right">Actions</th>
+              <th scope="col" class="px-2 py-2">User</th><th scope="col" class="px-2 py-2">Role</th><th scope="col" class="px-2 py-2">Status</th><th scope="col" class="px-2 py-2">Last login</th><th scope="col" class="px-2 py-2">Change role</th><th scope="col" class="px-2 py-2 text-right">Actions</th>
             </tr></thead>
             <tbody class="divide-y divide-border">
               {#each users as u}
@@ -1507,7 +1507,7 @@
           <p class="mt-1 text-3xl font-bold">{formatBytes(storageSummary.bytes)}</p></div>
           <div class="flex h-3 w-full gap-0.5 overflow-hidden rounded-full bg-muted" role="img" aria-label="storage breakdown">
             {#each [{ k: "events", v: storageSummary.events_rows, c: "bg-chart-1" }, { k: "transactions", v: storageSummary.transactions_rows, c: "bg-chart-2" }, { k: "logs", v: storageSummary.logs_rows, c: "bg-chart-3" }, { k: "sourceMaps", v: storageSummary.source_maps.file_count, c: "bg-chart-4" }] as s}
-              {#if s.v > 0}<div class={s.c} style={`width: ${(s.v / Math.max(1, storageSummary.events_rows + storageSummary.transactions_rows + storageSummary.logs_rows + storageSummary.source_maps.file_count)) * 100}%`} />{/if}
+              {#if s.v > 0}<div class={s.c} style={`width: ${(s.v / Math.max(1, storageSummary.events_rows + storageSummary.transactions_rows + storageSummary.logs_rows + storageSummary.source_maps.file_count)) * 100}%`}></div>{/if}
             {/each}
           </div>
           <dl class="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -1530,7 +1530,7 @@
             <div class="flex h-24 items-end gap-1">
               {#each storageAge.buckets as b, i}
                 {@const total = b.events + b.transactions + b.logs}
-                <div class="flex-1 rounded-sm bg-primary/70" style={`height: ${total > 0 ? Math.max(4, (total / Math.max(1, ...storageAge.buckets.map((x) => x.events + x.transactions + x.logs)))) * 100 : 2}%`} title={`bucket ${i}: ${total} rows`} />
+                <div role="img" aria-label={`Storage bucket ${i}: ${total} rows`} class="flex-1 rounded-sm bg-primary/70" style={`height: ${total > 0 ? Math.max(4, (total / Math.max(1, ...storageAge.buckets.map((x) => x.events + x.transactions + x.logs)))) * 100 : 2}%`}></div>
               {/each}
             </div>
             <p class="mt-2 text-xs text-muted-foreground">Bounds (days): {storageAge.bounds.join(", ")}</p>
@@ -1548,13 +1548,13 @@
         </div>
         <div class="overflow-x-auto rounded-lg border">
           <table class="w-full text-sm">
-            <thead><tr class="border-b text-left text-xs text-muted-foreground"><th class="px-3 py-2">Project</th><th class="px-3 py-2 sm:w-[28%]">Size</th><th class="px-3 py-2 text-right">Retention</th></tr></thead>
+            <thead><tr class="border-b text-left text-xs text-muted-foreground"><th scope="col" class="px-3 py-2">Project</th><th scope="col" class="px-3 py-2 sm:w-[28%]">Size</th><th scope="col" class="px-3 py-2 text-right">Retention</th></tr></thead>
             <tbody>
               {#each storageProjects.filter((pr) => pr.name.toLowerCase().includes(storageQuery.trim().toLowerCase())) as pr}
                 <tr class="border-b last:border-0">
                   <td class="max-w-36 truncate px-3 py-2 font-medium sm:max-w-56">{pr.name}</td>
                   <td class="px-3 py-2"><div class="flex items-center gap-3">
-                    <div class="hidden h-1.5 flex-1 overflow-hidden rounded-full bg-muted sm:block"><div class="h-full rounded-full bg-primary" style={`width: ${pr.share * 100}%`} /></div>
+                    <div class="hidden h-1.5 flex-1 overflow-hidden rounded-full bg-muted sm:block"><div class="h-full rounded-full bg-primary" style={`width: ${pr.share * 100}%`}></div></div>
                     <span class="text-right font-medium tabular-nums sm:w-20">{formatBytes(pr.bytes)}</span>
                     <span class="hidden text-xs text-muted-foreground lg:inline">{formatNum(pr.events_count)} ev · {formatNum(pr.transactions_count)} tx · {formatNum(pr.logs_count)} logs</span>
                   </div></td>

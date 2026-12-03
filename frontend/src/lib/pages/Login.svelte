@@ -176,7 +176,7 @@
             </Button>
             {#if !sso.passwordLoginDisabled}
               <div class="flex items-center gap-2 text-xs text-muted-foreground">
-                <span class="h-px flex-1 bg-border" /> or with password <span class="h-px flex-1 bg-border" />
+                <span class="h-px flex-1 bg-border"></span> or with password <span class="h-px flex-1 bg-border"></span>
               </div>
             {/if}
           </div>

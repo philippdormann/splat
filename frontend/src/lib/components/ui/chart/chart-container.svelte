@@ -15,6 +15,7 @@
   } & Record<string, unknown> = $props();
 
   setChartContext(config);
+  const chartLabel = $derived(Object.values(config).map((c) => c.label).filter(Boolean).join(", "));
 </script>
 
 <!--
@@ -25,6 +26,8 @@
 -->
 <div
   data-slot="chart"
+  role="group"
+  aria-label={`Chart showing ${chartLabel || "data"}`}
   class={cn(
     "flex aspect-video w-full justify-center overflow-visible text-xs",
     "[&_.lc-highlight-point]:stroke-transparent",

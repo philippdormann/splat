@@ -153,14 +153,14 @@
     {/each}
   </select>
 
-  <Button size="sm" variant="outline" on:click={openCreate} title="Save the current filters as a named view">
+  <Button size="sm" variant="outline" on:click={openCreate} aria-label="Save the current filters as a named view">
     <BookmarkPlus class="size-3.5" /> Save view
   </Button>
   {#if active?.canEdit}
-    <Button size="sm" variant="ghost" on:click={openEdit} title="Rename or update this view with the current filters">
+    <Button size="sm" variant="ghost" on:click={openEdit} aria-label="Rename or update this view with the current filters">
       <Pencil class="size-3.5" /> Update
     </Button>
-    <Button size="sm" variant="ghost" on:click={() => (pendingDelete = active)} title="Delete this view">
+    <Button size="sm" variant="ghost" on:click={() => (pendingDelete = active)} aria-label="Delete this view">
       <Trash2 class="size-3.5" /> Delete
     </Button>
   {/if}
@@ -168,10 +168,10 @@
     <Button size="sm" variant="ghost" on:click={() => apply({})}>Clear filters</Button>
   {/if}
   {#if modified}
-    <span class="text-muted-foreground text-xs">Unsaved changes — update the view to keep them.</span>
+    <span aria-live="polite" class="text-muted-foreground text-xs">Unsaved changes — update the view to keep them.</span>
   {/if}
   {#if loadError}
-    <span class="text-destructive text-xs">{loadError}</span>
+    <span role="alert" class="text-destructive text-xs">{loadError}</span>
   {/if}
 </div>
 

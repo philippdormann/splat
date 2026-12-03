@@ -183,11 +183,11 @@
         <Table.Root>
           <Table.Header>
             <Table.Row class="hover:bg-transparent">
-              <Table.Head>Job</Table.Head>
-              <Table.Head>Schedule</Table.Head>
-              <Table.Head>Next run</Table.Head>
-              <Table.Head>Environments</Table.Head>
-              <Table.Head class="text-right">Actions</Table.Head>
+              <Table.Head scope="col">Job</Table.Head>
+              <Table.Head scope="col">Schedule</Table.Head>
+              <Table.Head scope="col">Next run</Table.Head>
+              <Table.Head scope="col">Environments</Table.Head>
+              <Table.Head scope="col" class="text-right">Actions</Table.Head>
             </Table.Row>
           </Table.Header>
           <Table.Body>

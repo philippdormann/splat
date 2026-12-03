@@ -267,7 +267,7 @@
   <ShortcutsHelp bind:open={shortcutsOpen} />
   <div class="flex min-h-screen">
     {#if sidebarOpen}
-      <button aria-label="Close menu" class="fixed inset-0 z-10 bg-black/50 md:hidden" on:click={() => (sidebarOpen = false)} />
+      <button aria-label="Close menu" class="fixed inset-0 z-10 bg-black/50 md:hidden" on:click={() => (sidebarOpen = false)}></button>
     {/if}
     <aside class={`fixed inset-y-0 left-0 z-20 flex w-60 flex-col overflow-hidden border-r border-zinc-800 bg-zinc-950 p-4 text-zinc-200 transition-transform md:sticky md:top-0 md:h-screen md:shrink-0 md:translate-x-0 ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}`}>
       <div class="mb-4 flex shrink-0 items-center gap-2"><img src={logoUrl} alt="Splat" class="h-10 w-auto shrink-0 object-contain" /></div>

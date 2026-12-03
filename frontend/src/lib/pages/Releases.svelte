@@ -63,7 +63,7 @@
     </Alert.Root>
   {:else if releases === null}
     <Card.Root>
-      <Card.Content class="space-y-2 pt-6" aria-label="Loading releases">
+      <Card.Content class="space-y-2 pt-6" role="status" aria-label="Loading releases">
         <Skeleton class="h-12 w-full" />
         <Skeleton class="h-12 w-full" />
         <Skeleton class="h-12 w-full" />
@@ -89,13 +89,13 @@
         <Table.Root>
           <Table.Header>
             <Table.Row class="hover:bg-transparent">
-              <Table.Head>Release</Table.Head>
-              <Table.Head class="text-right">Events</Table.Head>
-              <Table.Head class="text-right">Issues</Table.Head>
-              <Table.Head class="text-right">Sessions</Table.Head>
-              <Table.Head class="text-right">Traces</Table.Head>
-              <Table.Head class="text-right">Crash-free</Table.Head>
-              <Table.Head class="text-right">Last seen</Table.Head>
+              <Table.Head scope="col">Release</Table.Head>
+              <Table.Head scope="col" class="text-right">Events</Table.Head>
+              <Table.Head scope="col" class="text-right">Issues</Table.Head>
+              <Table.Head scope="col" class="text-right">Sessions</Table.Head>
+              <Table.Head scope="col" class="text-right">Traces</Table.Head>
+              <Table.Head scope="col" class="text-right">Crash-free</Table.Head>
+              <Table.Head scope="col" class="text-right">Last seen</Table.Head>
             </Table.Row>
           </Table.Header>
           <Table.Body>

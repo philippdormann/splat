@@ -8,7 +8,8 @@
     max = 100,
     fill = "var(--primary)",
     class: className = "",
-  }: { value?: number; max?: number; fill?: string; class?: string } = $props();
+    label = "",
+  }: { value?: number; max?: number; fill?: string; class?: string; label?: string } = $props();
 
   const pct = $derived(Math.max(0, Math.min(100, max > 0 ? (value / max) * 100 : 0)));
 </script>
@@ -17,7 +18,7 @@
   class={cn("h-1.5 w-full", className)}
   preserveAspectRatio="none"
   role="img"
-  aria-label="{value} of {max}"
+  aria-label={label || `${value} of ${max}`}
 >
   <rect width="100%" height="100%" rx="3" fill="var(--muted)" />
   <rect width="{pct}%" height="100%" rx="3" fill={fill} />

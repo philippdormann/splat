@@ -9,6 +9,6 @@
   }: { class?: string; children?: Snippet } & Record<string, unknown> = $props();
 </script>
 
-<div data-slot="empty-title" class={cn("text-lg font-medium tracking-tight", className)} {...rest}>
+<h2 data-slot="empty-title" class={cn("text-lg font-medium tracking-tight", className)} {...rest}>
   {@render children?.()}
-</div>
+</h2>
