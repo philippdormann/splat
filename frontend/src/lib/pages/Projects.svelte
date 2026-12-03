@@ -201,7 +201,7 @@
           onCheckedChange={(c: boolean | "indeterminate") => toggleAll(c === true)}
           aria-label="Select all projects"
         />
-        <span class="w-7 shrink-0" aria-hidden />
+        <span class="w-7 shrink-0" aria-hidden="true" />
         <span class="min-w-0 flex-[3]">Project</span>
         <span class="hidden w-20 shrink-0 text-right sm:block">Issues</span>
         <span class="hidden w-24 shrink-0 text-right md:block">Events 24h</span>

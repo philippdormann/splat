@@ -483,6 +483,7 @@
         {#each visiblePtabs as t}
           <button
             class={"flex items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-sm font-medium transition-colors " + (ptab === t.id ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground")}
+            aria-current={ptab === t.id ? "location" : undefined}
             on:click={() => (ptab = t.id)}
           >
             <svelte:component this={t.icon} class="h-4 w-4" />
@@ -499,7 +500,7 @@
           {#if rotated}<span class="ml-2 inline-flex items-center gap-1 rounded-full bg-green-100 px-2 py-0.5 text-xs font-semibold text-green-700 dark:bg-green-900 dark:text-green-300"><Check class="h-3 w-3" /> Rotated</span>{/if}
         </CardUI.Title>
         <span class="flex gap-2">
-          <Button size="sm" variant="outline" on:click={() => data && copy(data.dsn)}><Copy class="h-4 w-4" /></Button>
+          <Button size="sm" variant="outline" aria-label="Copy DSN" on:click={() => data && copy(data.dsn)}><Copy class="h-4 w-4" /></Button>
           <Button size="sm" variant="outline" on:click={() => (confirmRotate = true)}><RefreshCw class="h-4 w-4" /> Rotate</Button>
         </span>
       </CardUI.Header>
@@ -667,7 +668,7 @@
         <form on:submit={uploadMap} class="grid grid-cols-2 gap-3">
           <div class="space-y-1"><label class="text-xs" for="release-optional-10">Release (optional)</label><Input id="release-optional-10" bind:value={mapRelease} placeholder="1.2.3" /></div>
           <div class="space-y-1"><label class="text-xs" for="bundle-url-11">Bundle URL</label><Input id="bundle-url-11" bind:value={mapBundleUrl} placeholder="https://example.com/static/app.min.js" /></div>
-          <div class="col-span-2"><input id="sourcemap-file" type="file" accept=".map,application/json" class="text-xs" /></div>
+          <div class="col-span-2"><label class="text-xs" for="sourcemap-file">Source map file</label><input id="sourcemap-file" type="file" accept=".map,application/json" class="mt-1 block w-full text-xs" /></div>
           <div class="col-span-2"><Button type="submit" size="sm" disabled={mapBusy}><Upload class="h-4 w-4" /> {mapBusy ? "Uploading…" : "Upload source map"}</Button></div>
         </form>
         {#if maps.length}

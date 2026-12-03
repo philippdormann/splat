@@ -262,6 +262,7 @@
 {:else if !authed}
   <Login onLoggedIn={async () => { authed = true; try { applyMe(await api.me()); } catch { isAdmin = false; clock24h.set(null); } loadNavProjects(); navigate("/"); }} />
 {:else}
+  <a href="#main-content" class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground">Skip to content</a>
   <CommandPalette bind:open={paletteOpen} {navigate} {logout} projectId={paletteProjectId} onShortcuts={() => (shortcutsOpen = true)} />
   <ShortcutsHelp bind:open={shortcutsOpen} />
   <div class="flex min-h-screen">
@@ -329,7 +330,7 @@
           <kbd class="rounded bg-muted px-1 font-mono">⌘K</kbd>
         </button>
       </header>
-      <main class="mx-auto w-full max-w-6xl flex-1 p-4 pb-24 md:p-6">
+      <main id="main-content" class="mx-auto w-full max-w-6xl flex-1 p-4 pb-24 md:p-6">
         {#key path + search}
         {#if path === "/"}
           <Dashboard {navigate} />

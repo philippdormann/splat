@@ -1,7 +1,13 @@
 <script lang="ts">
   import { Zap } from "lucide-svelte";
+  import { focusTrap } from "$lib/actions/focus-trap";
 
   let { open = $bindable(false) }: { open?: boolean } = $props();
+  let closeButton = $state<HTMLButtonElement | null>(null);
+
+  $effect(() => {
+    if (open) queueMicrotask(() => closeButton?.focus());
+  });
 
   const groups: { heading: string; keys: { combo: string; desc: string }[] }[] = [
     {
@@ -34,7 +40,7 @@
       if (e.target === e.currentTarget) open = false;
     }}
   >
-    <div class="w-full max-w-md rounded-lg border border-border bg-card p-4 shadow-lg" role="dialog" aria-label="Keyboard shortcuts">
+    <div use:focusTrap class="w-full max-w-md rounded-lg border border-border bg-card p-4 shadow-lg" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" tabindex="-1">
       <div class="mb-3 flex items-center gap-2">
         <Zap class="size-4 text-muted-foreground" />
         <p class="text-sm font-semibold">Keyboard shortcuts</p>
@@ -50,7 +56,7 @@
           {/each}
         </div>
       {/each}
-      <button class="mt-4 w-full rounded-md border border-input px-2.5 py-1.5 text-xs hover:bg-muted" onclick={() => (open = false)}>Close</button>
+      <button bind:this={closeButton} class="mt-4 w-full rounded-md border border-input px-2.5 py-1.5 text-xs hover:bg-muted" onclick={() => (open = false)}>Close</button>
     </div>
   </div>
 {/if}

@@ -7,16 +7,31 @@
   export let value = "";
   export let disabled = false;
   export let onSelect: (id: string) => void = () => {};
+
+  function onKeydown(event: KeyboardEvent, index: number) {
+    const keys = ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"];
+    if (!keys.includes(event.key)) return;
+    event.preventDefault();
+    const group = (event.currentTarget as HTMLElement).parentElement;
+    const buttons = Array.from(group?.querySelectorAll<HTMLButtonElement>('button[role="radio"]') ?? []);
+    if (!buttons.length) return;
+    const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : -1;
+    const next = (index + step + buttons.length) % buttons.length;
+    onSelect(platforms[next].id);
+    buttons[next].focus();
+  }
 </script>
 
 <div class="grid grid-cols-2 gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Platform">
-  {#each platforms as p}
+  {#each platforms as p, index}
     <button
       type="button"
       role="radio"
       aria-checked={value === p.id}
+      tabindex={value === p.id || (!value && index === 0) ? 0 : -1}
       {disabled}
       on:click={() => onSelect(p.id)}
+      on:keydown={(e) => onKeydown(e, index)}
       class={cn(
         "flex flex-col items-center gap-2 rounded-lg border p-4 text-center transition-colors",
         "hover:border-primary hover:bg-muted",

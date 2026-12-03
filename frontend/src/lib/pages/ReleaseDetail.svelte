@@ -171,7 +171,7 @@
                   <Table.Cell>
                     <span class="flex min-w-0 items-center gap-2">
                       <LevelBadge level={i.level} />
-                      <span class="truncate font-medium">{i.title}</span>
+                      <a class="truncate font-medium hover:underline" href={`/issues/${i.id}`} on:click|preventDefault={() => navigate(`/issues/${i.id}`)}>{i.title}</a>
                     </span>
                   </Table.Cell>
                   <Table.Cell>

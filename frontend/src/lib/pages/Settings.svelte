@@ -898,6 +898,7 @@
         {#each tabs as t}
           <button
             class={"flex items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-sm font-medium transition-colors " + (tab === t.id ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground")}
+            aria-current={tab === t.id ? "location" : undefined}
             on:click={() => { tab = t.id; if (t.id === "audit") { auditOffset = 0; loadAudit(); } }}
           >
             <svelte:component this={t.icon} class="h-4 w-4" />
@@ -1294,7 +1295,7 @@
                     <span class="inline-flex gap-1">
                       <Button size="sm" variant="outline" on:click={() => (resetPw = { id: u.id, username: u.username, password: "" })}>Reset password</Button>
                       {#if u.totpEnabled}<Button size="sm" variant="outline" on:click={() => resetUser2fa(u.id, u.username)}>Reset 2FA</Button>{/if}
-                      {#if !isLocked(u)}<Button size="sm" variant="outline" on:click={() => confirmDeleteMember(u)}><Trash2 class="size-3.5" /></Button>{/if}
+                      {#if !isLocked(u)}<Button size="sm" variant="outline" aria-label={`Delete user ${u.username}`} on:click={() => confirmDeleteMember(u)}><Trash2 class="size-3.5" /></Button>{/if}
                     </span>
                   </td>
                 </tr>
@@ -1312,11 +1313,11 @@
                 <span class={`shrink-0 rounded-md px-2 py-0.5 text-xs font-medium ${roleBadge(u.role)}`}>{u.role}</span>
               </div>
               <div class="flex items-center gap-2">
-                <select class="h-8 flex-1 rounded-md border border-input bg-background px-2 text-xs" value={u.role} disabled={isLocked(u)} on:change={(e) => setRole(u, (e.target as HTMLSelectElement).value)}>
+                <select aria-label={`Role for ${u.username}`} class="h-8 flex-1 rounded-md border border-input bg-background px-2 text-xs" value={u.role} disabled={isLocked(u)} on:change={(e) => setRole(u, (e.target as HTMLSelectElement).value)}>
                   <option value="member">member</option>
                   <option value="admin">admin</option>
                 </select>
-                {#if !isLocked(u)}<Button size="sm" variant="outline" on:click={() => confirmDeleteMember(u)}><Trash2 class="size-4" /></Button>{/if}
+                {#if !isLocked(u)}<Button size="sm" variant="outline" aria-label={`Delete user ${u.username}`} on:click={() => confirmDeleteMember(u)}><Trash2 class="size-4" /></Button>{/if}
               </div>
             </div>
           {/each}

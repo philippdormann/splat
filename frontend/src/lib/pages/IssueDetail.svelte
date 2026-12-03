@@ -331,19 +331,6 @@
     clearInterval(pollTimer);
   });
 
-  // ←/→ walk occurrences. Skipped while typing, while any dialog is up,
-  // and while an overlay (palette, help) owns the keyboard.
-  function onIssueKeydown(e: KeyboardEvent) {
-    if (!data || (data.events ?? []).length < 2) return;
-    const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (pendingAction !== null || showFileIssue || confirmUnlink !== null) return;
-    if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
-    if (e.key === "ArrowLeft" && data.prevEventId) showEvent(data.prevEventId);
-    else if (e.key === "ArrowRight" && data.nextEventId) showEvent(data.nextEventId);
-  }
-
   $: tracePath =
     data && data.traceId
       ? `/projects/${data.project.id}/traces/${encodeURIComponent(data.traceId)}`
@@ -433,8 +420,6 @@
     setContextActions(acts);
   }
 </script>
-
-<svelte:window on:keydown={onIssueKeydown} />
 
 {#if error}
   <Alert.Root variant="destructive">
@@ -538,7 +523,7 @@
       <div id="section-stacktrace" class="scroll-mt-4">
       <CardUI.Root class="gap-0">
         <CardUI.Header class="flex-row items-center justify-between">
-          <button class="text-sm font-medium hover:underline" on:click={() => (showStacktrace = !showStacktrace)}>{showStacktrace ? "▾" : "▸"} Stacktrace</button>
+          <button class="text-sm font-medium hover:underline" aria-expanded={showStacktrace} on:click={() => (showStacktrace = !showStacktrace)}>{showStacktrace ? "▾" : "▸"} Stacktrace</button>
         </CardUI.Header>
         {#if showStacktrace}
         <CardUI.Content>
@@ -626,7 +611,7 @@
       <div id="section-events" class="scroll-mt-4">
       <CardUI.Root class="gap-0">
         <CardUI.Header class="flex-row items-center justify-between">
-          <button class="text-sm font-medium hover:underline" on:click={() => (showEvents = !showEvents)}>{showEvents ? "▾" : "▸"} Events ({(data.events ?? []).length})</button>
+          <button class="text-sm font-medium hover:underline" aria-expanded={showEvents} on:click={() => (showEvents = !showEvents)}>{showEvents ? "▾" : "▸"} Events ({(data.events ?? []).length})</button>
           <div class="flex items-center gap-1 text-xs">
             <Button size="sm" variant="outline" disabled={!prevId} on:click={() => prevId && showEvent(prevId)}>← Older</Button>
             <Button size="sm" variant="outline" disabled={!nextId} on:click={() => nextId && showEvent(nextId)}>Newer →</Button>
@@ -651,7 +636,7 @@
     {#if data.rawEvent}
       <CardUI.Root class="gap-0">
         <CardUI.Header class="flex-row items-center justify-between">
-          <button class="text-sm font-medium hover:underline" on:click={() => (showRaw = !showRaw)}>{showRaw ? "▾" : "▸"} Raw event JSON</button>
+          <button class="text-sm font-medium hover:underline" aria-expanded={showRaw} on:click={() => (showRaw = !showRaw)}>{showRaw ? "▾" : "▸"} Raw event JSON</button>
           {#if showRaw}
             <span class="flex items-center gap-2">
               <span class="inline-flex items-center gap-1 text-xs text-green-600 dark:text-green-400" aria-live="polite">
@@ -672,7 +657,7 @@
     <div id="section-notes" class="scroll-mt-4">
     <CardUI.Root class="gap-0">
       <CardUI.Header class="flex-row items-center justify-between">
-        <button class="text-sm font-medium hover:underline" on:click={() => (showNotes = !showNotes)}>{showNotes ? "▾" : "▸"} Notes ({(data.notes ?? []).length})</button>
+        <button class="text-sm font-medium hover:underline" aria-expanded={showNotes} on:click={() => (showNotes = !showNotes)}>{showNotes ? "▾" : "▸"} Notes ({(data.notes ?? []).length})</button>
       </CardUI.Header>
       {#if showNotes}
       <CardUI.Content>
@@ -712,7 +697,7 @@
     <div id="section-links" class="scroll-mt-4">
     <CardUI.Root class="gap-0">
       <CardUI.Header class="flex-row items-center justify-between">
-        <button class="text-sm font-medium hover:underline" on:click={() => (showLinks = !showLinks)}>{showLinks ? "▾" : "▸"} External issues ({links.length})</button>
+        <button class="text-sm font-medium hover:underline" aria-expanded={showLinks} on:click={() => (showLinks = !showLinks)}>{showLinks ? "▾" : "▸"} External issues ({links.length})</button>
         <span title={hasRepo === false ? "Link a repository on the project page first" : ""}>
           <Button size="sm" variant="outline" disabled={hasRepo !== true} on:click={openFileDialog}><ExternalLink class="h-3.5 w-3.5" /> File issue</Button>
         </span>

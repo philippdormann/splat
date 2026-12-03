@@ -14,6 +14,7 @@
   import * as Command from "$lib/components/ui/command/index.js";
   import { api } from "$lib/api";
   import { getContextActions, type ContextAction } from "$lib/commandactions";
+  import { focusTrap } from "$lib/actions/focus-trap";
 
   let {
     open = $bindable(false),
@@ -120,9 +121,12 @@
   >
     <div
       bind:this={panel}
+      use:focusTrap
       class="w-full max-w-lg overflow-hidden rounded-lg border border-border bg-card shadow-lg"
       role="dialog"
+      aria-modal="true"
       aria-label="Command palette"
+      tabindex="-1"
     >
       <Command.Root loop>
         <Command.Input bind:value={query} placeholder="Type a command or search…" aria-label="Search commands" />
