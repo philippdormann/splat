@@ -230,6 +230,14 @@ func (s *Server) requireScope(next http.HandlerFunc) http.HandlerFunc {
 	return s.requireAPIAuth(func(w http.ResponseWriter, r *http.Request) {
 		a := s.authenticate(r)
 		if !a.mcp && (a.admin || a.userID != 0) {
+			// Viewers are read-only: even though they are authenticated
+			// session users, they may not mutate project or issue state.
+			if !a.admin && a.userID != 0 && s.Auth != nil &&
+				s.Auth.RoleOf(a.userID) == auth.RoleViewer &&
+				r.Method != http.MethodGet && r.Method != http.MethodHead {
+				writeAPIError(w, http.StatusForbidden, "viewers are read-only")
+				return
+			}
 			next(w, r)
 			return
 		}

@@ -32,9 +32,14 @@ const dummyPasswordHash = "$2a$10$3bNLFgmnJzMZsETX3BY.0u0nAW3gc2c2c5.RkfMQj0WnKC
 const (
 	RoleAdmin  = "admin"
 	RoleMember = "member"
+	RoleViewer = "viewer"
 )
 
-func validRole(r string) bool { return r == RoleAdmin || r == RoleMember }
+func validRole(r string) bool { return r == RoleAdmin || r == RoleMember || r == RoleViewer }
+
+// CanWrite reports whether the role may perform triage/write actions on
+// granted projects. Viewers are read-only.
+func CanWrite(role string) bool { return role == RoleAdmin || role == RoleMember }
 
 const sessionCookieName = "splat_session"
 const sessionDuration = 30 * 24 * time.Hour
@@ -274,7 +279,7 @@ func (s *Store) CreateUser(username, password, role string) (User, error) {
 		return User{}, errors.New("password must be at least 8 characters")
 	}
 	if !validRole(role) {
-		return User{}, errors.New("role must be admin or member")
+		return User{}, errors.New("role must be admin, member or viewer")
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
@@ -356,14 +361,14 @@ func (s *Store) TouchLastLogin(id int64) error {
 
 func (s *Store) SetRole(id int64, role string) error {
 	if !validRole(role) {
-		return errors.New("role must be admin or member")
+		return errors.New("role must be admin, member or viewer")
 	}
 	// Primary account must stay admin.
 	if role != RoleAdmin && id == s.PrimaryUserID() {
 		return errors.New("the primary admin's role cannot be changed")
 	}
 	// Never demote the last remaining admin.
-	if role == RoleMember {
+	if role != RoleAdmin {
 		var current string
 		if err := s.db.QueryRow(`SELECT role FROM users WHERE id = ?`, id).Scan(&current); err != nil {
 			return err

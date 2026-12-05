@@ -53,7 +53,7 @@ func generateToken() (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
-func validRole(role string) bool { return role == "admin" || role == "member" }
+func validRole(role string) bool { return role == "admin" || role == "member" || role == "viewer" }
 
 func isValidEmail(email string) bool {
 	email = strings.TrimSpace(email)

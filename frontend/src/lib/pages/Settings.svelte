@@ -554,7 +554,9 @@
     return `${Math.round(d / 86400000)}d ago`;
   }
   function roleBadge(role: string): string {
-    return role === "admin" ? "bg-primary text-primary-foreground" : "bg-muted text-foreground";
+    if (role === "admin") return "bg-primary text-primary-foreground";
+    if (role === "viewer") return "bg-muted text-muted-foreground";
+    return "bg-muted text-foreground";
   }
   function isLocked(u: User): boolean {
     return u.username === meUsername || u.isPrimary === true;
@@ -1254,6 +1256,7 @@
         <div class="space-y-1 sm:w-36"><label class="text-xs font-bold uppercase tracking-widest text-muted-foreground" for="invite-role">Role</label>
           <select id="invite-role" class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" bind:value={inviteForm.role}>
             <option value="member">member</option>
+            <option value="viewer">viewer</option>
             <option value="admin">admin</option>
           </select>
         </div>
@@ -1289,6 +1292,7 @@
                   <td class="px-2 py-2">
                     <select class="h-8 rounded-md border border-input bg-background px-2 text-xs" value={u.role} disabled={isLocked(u)} on:change={(e) => setRole(u, (e.target as HTMLSelectElement).value)} aria-label={`Change role for ${u.username}`}>
                       <option value="member">member</option>
+                      <option value="viewer">viewer</option>
                       <option value="admin">admin</option>
                     </select>
                   </td>
@@ -1316,6 +1320,7 @@
               <div class="flex items-center gap-2">
                 <select aria-label={`Role for ${u.username}`} class="h-8 flex-1 rounded-md border border-input bg-background px-2 text-xs" value={u.role} disabled={isLocked(u)} on:change={(e) => setRole(u, (e.target as HTMLSelectElement).value)}>
                   <option value="member">member</option>
+                  <option value="viewer">viewer</option>
                   <option value="admin">admin</option>
                 </select>
                 {#if !isLocked(u)}<Button size="sm" variant="outline" aria-label={`Delete user ${u.username}`} on:click={() => confirmDeleteMember(u)}><Trash2 class="size-4" /></Button>{/if}
