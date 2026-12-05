@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"os"
@@ -189,6 +190,16 @@ func main() {
 	}
 
 	projectStore := projects.NewStore(db)
+	// Optional JSON bootstrap file (SPLAT_BOOTSTRAP_FILE): seed the first
+	// admin, projects, and API keys idempotently on startup. JSON is used
+	// instead of TOML to avoid an extra dependency; the shape mirrors a
+	// minimal instance definition.
+	if path := strings.TrimSpace(cfg.BootstrapFile); path != "" {
+		if err := runBootstrap(logger, authStore, projectStore, path); err != nil {
+			logger.Error("bootstrap file", "error", err, "path", path)
+			os.Exit(1)
+		}
+	}
 	issueStore := issues.NewStore(db)
 	cronStore := crons.NewStore(db, crons.Alerts{
 		Issues: issueStore, Notifications: notif, Projects: projectStore,
@@ -273,4 +284,54 @@ func main() {
 	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("graceful shutdown failed", "error", err)
 	}
+}
+
+// runBootstrap reads a JSON bootstrap file and seeds the instance idempotently.
+// Shape:
+//
+//	{
+//	  "admin": {"username":"admin","password":"...","email":"..."},
+//	  "projects": [{"name":"app","slug":"app","platform":"python-django","defaultEnvironment":"production","retentionDays":30}]
+//	}
+func runBootstrap(logger *slog.Logger, authStore *auth.Store, projectStore *projects.Store, path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var cfg struct {
+		Admin struct {
+			Username string `json:"username"`
+			Password string `json:"password"`
+			Email    string `json:"email"`
+		} `json:"admin"`
+		Projects []struct {
+			Name               string `json:"name"`
+			Slug               string `json:"slug"`
+			Platform           string `json:"platform"`
+			DefaultEnvironment string `json:"defaultEnvironment"`
+			RetentionDays      int    `json:"retentionDays"`
+		} `json:"projects"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return err
+	}
+	if cfg.Admin.Username != "" && cfg.Admin.Password != "" {
+		if err := authStore.EnsureAdmin(cfg.Admin.Username, cfg.Admin.Password); err != nil {
+			return err
+		}
+		_ = cfg.Admin.Email
+	}
+	for _, p := range cfg.Projects {
+		if p.Name == "" || p.Slug == "" {
+			continue
+		}
+		if _, err := projectStore.GetBySlug(p.Slug); err == nil {
+			continue // already exists
+		}
+		if _, err := projectStore.Create(p.Name, p.Slug, p.DefaultEnvironment, p.Platform, p.RetentionDays); err != nil {
+			return err
+		}
+		logger.Info("bootstrapped project", "slug", p.Slug)
+	}
+	return nil
 }

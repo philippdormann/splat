@@ -17,6 +17,7 @@ type Config struct {
 	PublicURL        string // used to build DSNs and notification links, e.g. https://errors.example.com
 	AdminUsername    string
 	AdminPassword    string // only used to bootstrap the first admin user if none exists
+	BootstrapFile    string // optional JSON bootstrap file (SPLAT_BOOTSTRAP_FILE)
 	SessionSecret    string
 	RetentionSweep   time.Duration
 	AutoResolveSweep time.Duration
@@ -53,6 +54,7 @@ func Load() (Config, error) {
 		PublicURL:                      getenv("SPLAT_PUBLIC_URL", "http://localhost:8080"),
 		AdminUsername:                  getenv("SPLAT_ADMIN_USERNAME", ""),
 		AdminPassword:                  getenv("SPLAT_ADMIN_PASSWORD", ""),
+		BootstrapFile:                  getenv("SPLAT_BOOTSTRAP_FILE", ""),
 		SessionSecret:                  getenv("SPLAT_SESSION_SECRET", ""),
 		RetentionSweep:                 getenvDuration("SPLAT_RETENTION_SWEEP", time.Hour),
 		AutoResolveSweep:               getenvDuration("SPLAT_AUTO_RESOLVE_SWEEP", 5*time.Minute),
