@@ -14,11 +14,12 @@ import (
 // Bearer token from a browser-approved MCP connection. Session wins when
 // multiple credentials are present.
 type apiAuth struct {
-	admin     bool // instance admin: bypasses every access check
-	userID    int64
-	key       *apikeys.Key
-	mcp       bool     // browser-approved assistant token, not a session
-	mcpScopes []string // delegated scopes, checked even for admins
+	admin         bool // instance admin: bypasses every access check
+	userID        int64
+	key           *apikeys.Key
+	mcp           bool      // browser-approved assistant token, not a session
+	mcpScopes     []string  // delegated scopes, checked even for admins
+	mcpProjectIDs []int64   // nil = all projects the user may access
 }
 
 func (s *Server) authenticate(r *http.Request) apiAuth {
@@ -48,7 +49,7 @@ func (s *Server) authenticateBearer(r *http.Request) apiAuth {
 	if s.MCP != nil {
 		if c, err := s.MCP.Validate(secret); err == nil {
 			s.MCP.TouchLastUsed(c.ID)
-			a := apiAuth{userID: c.UserID, mcp: true, mcpScopes: c.Scopes}
+			a := apiAuth{userID: c.UserID, mcp: true, mcpScopes: c.Scopes, mcpProjectIDs: c.ProjectIDs}
 			if s.Auth != nil {
 				a.admin = s.Auth.RoleOf(c.UserID) == auth.RoleAdmin
 			}
@@ -89,6 +90,19 @@ func (a apiAuth) inProject(id int64) bool {
 // sessions need a direct grant or a team grant (see internal/teams).
 func (s *Server) canAccessProject(r *http.Request, id int64) bool {
 	a := s.authenticate(r)
+	if a.mcp {
+		if len(a.mcpProjectIDs) > 0 && !slices.Contains(a.mcpProjectIDs, id) {
+			return false
+		}
+		if a.admin {
+			return true
+		}
+		if a.userID == 0 || s.Teams == nil {
+			return false
+		}
+		ok, err := s.Teams.CanAccess(a.userID, id)
+		return err == nil && ok
+	}
 	if a.admin {
 		return true
 	}
@@ -108,7 +122,45 @@ func (s *Server) canAccessProject(r *http.Request, id int64) bool {
 // grants at all, letting list endpoints return empty instead of leaking.
 func (s *Server) accessScope(r *http.Request) ([]int64, bool) {
 	a := s.authenticate(r)
-	if a.admin || a.key != nil {
+	if a.key != nil {
+		return nil, true
+	}
+	if a.mcp {
+		if a.admin {
+			if len(a.mcpProjectIDs) > 0 {
+				return a.mcpProjectIDs, true
+			}
+			return nil, true
+		}
+		if a.userID == 0 {
+			return nil, false
+		}
+		if s.Teams == nil {
+			if len(a.mcpProjectIDs) > 0 {
+				return a.mcpProjectIDs, true
+			}
+			return nil, true
+		}
+		userIDs, err := s.Teams.AccessibleProjects(a.userID)
+		if err != nil {
+			return nil, false
+		}
+		if len(a.mcpProjectIDs) == 0 {
+			return userIDs, true
+		}
+		set := map[int64]bool{}
+		for _, id := range userIDs {
+			set[id] = true
+		}
+		out := []int64{}
+		for _, id := range a.mcpProjectIDs {
+			if set[id] {
+				out = append(out, id)
+			}
+		}
+		return out, true
+	}
+	if a.admin {
 		return nil, true
 	}
 	if a.userID == 0 {

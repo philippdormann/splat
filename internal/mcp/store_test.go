@@ -44,7 +44,7 @@ func TestInstanceSwitchDefaultsOff(t *testing.T) {
 
 func TestConnectionRoundTrip(t *testing.T) {
 	s, userID := testStore(t)
-	created, err := s.Create(userID, "Claude Desktop", []string{"read"})
+	created, err := s.Create(userID, "Claude Desktop", []string{"read"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,13 +83,13 @@ func TestConnectionRoundTrip(t *testing.T) {
 
 func TestInvalidInput(t *testing.T) {
 	s, userID := testStore(t)
-	if _, err := s.Create(userID, "", nil); err == nil {
+	if _, err := s.Create(userID, "", nil, nil); err == nil {
 		t.Fatal("empty name accepted")
 	}
-	if _, err := s.Create(userID, "assistant", []string{"admin"}); err == nil {
+	if _, err := s.Create(userID, "assistant", []string{"admin"}, nil); err == nil {
 		t.Fatal("unknown scope accepted")
 	}
-	defaulted, err := s.Create(userID, "assistant", nil)
+	defaulted, err := s.Create(userID, "assistant", nil, nil)
 	if err != nil || len(defaulted.Scopes) != 1 || defaulted.Scopes[0] != ScopeRead {
 		t.Fatalf("default scopes = %v, err = %v", defaulted.Scopes, err)
 	}

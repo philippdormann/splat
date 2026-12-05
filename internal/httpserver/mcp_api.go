@@ -98,14 +98,47 @@ func (s *Server) apiMCPConnectionsCreate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var input struct {
-		Name   string   `json:"name"`
-		Scopes []string `json:"scopes"`
+		Name       string   `json:"name"`
+		Scopes     []string `json:"scopes"`
+		ProjectID  *int64   `json:"projectId"`
+		ProjectIDs []int64  `json:"projectIds"`
+		Projects   []int64  `json:"projects"`
+		ProjectIds []int64  `json:"project_ids"`
 	}
 	if !decodeJSON(r, &input) {
 		writeAPIError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	c, err := s.MCP.Create(userID, input.Name, input.Scopes)
+	// Accept a single project (API-key style) or a list, in either
+	// camelCase or snake_case, and de-duplicate.
+	projectIDs := []int64{}
+	if input.ProjectID != nil {
+		projectIDs = append(projectIDs, *input.ProjectID)
+	}
+	projectIDs = append(projectIDs, input.ProjectIDs...)
+	projectIDs = append(projectIDs, input.Projects...)
+	projectIDs = append(projectIDs, input.ProjectIds...)
+	// Validate each requested project exists and is accessible to the
+	// approving user. An admin may pick any project; members are limited
+	// to their grants.
+	seen := map[int64]bool{}
+	validated := []int64{}
+	for _, pid := range projectIDs {
+		if pid <= 0 || seen[pid] {
+			continue
+		}
+		seen[pid] = true
+		if _, err := s.Projects.Get(pid); err != nil {
+			writeAPIError(w, http.StatusBadRequest, "unknown project")
+			return
+		}
+		if !s.canAccessProject(r, pid) {
+			writeAPIError(w, http.StatusForbidden, "no access to project")
+			return
+		}
+		validated = append(validated, pid)
+	}
+	c, err := s.MCP.Create(userID, input.Name, input.Scopes, validated)
 	if err != nil {
 		if strings.HasPrefix(err.Error(), "unknown scope") || strings.HasPrefix(err.Error(), "name ") {
 			writeAPIError(w, http.StatusBadRequest, err.Error())
