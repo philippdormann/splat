@@ -228,6 +228,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/transactions/{txnId}", s.requireScope(s.apiProjectTransaction))
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/spans", s.requireScope(s.apiProjectSpans))
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/latency", s.requireScope(s.apiProjectLatency))
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/performance", s.requireScope(s.apiProjectPerformance))
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/n-plus-one", s.requireScope(s.apiProjectNPlusOne))
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/sessions/summary", s.requireScope(s.apiProjectSessionSummary))
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/crons", s.requireScope(s.apiProjectCronsList))
 	s.mux.HandleFunc("POST /api/v1/projects/{id}/crons", s.requireScope(s.apiProjectCronsCreate))

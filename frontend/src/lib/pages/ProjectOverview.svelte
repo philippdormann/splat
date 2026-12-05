@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { AreaChart } from "layerchart";
   import { Activity, HeartPulse, Timer, Trophy, Zap, CircleDot, Gauge, TriangleAlert } from "lucide-svelte";
-  import { api, type ProjectOverview, type SessionSummary, type LatencySummary } from "$lib/api";
+  import { api, type ProjectOverview, type SessionSummary, type LatencySummary, type PerformanceSummary } from "$lib/api";
   import { loadPersisted, savePersisted } from "$lib/persisted";
   import { normalizePerformancePeriod } from "$lib/period";
   import { formatDuration as fmtDuration } from "$lib/time";
@@ -42,6 +42,7 @@
   let data: ProjectOverview | null = null;
   let sessions: SessionSummary | null = null;
   let latency: LatencySummary | null = null;
+  let perf: PerformanceSummary | null = null;
   let error = "";
 
   function tierColor(pct: number | null): string {
@@ -109,14 +110,16 @@
   async function load() {
     error = "";
     try {
-      const [ov, sess, lat] = await Promise.all([
+      const [ov, sess, lat, pf] = await Promise.all([
         api.projectOverview(projectId, period),
         api.projectSessionSummary(projectId, period),
         api.projectLatency(projectId, period),
+        api.projectPerformance(projectId, period),
       ]);
       data = ov;
       sessions = sess;
       latency = lat;
+      perf = pf;
     } catch (e) {
       error = e instanceof Error ? e.message : "Failed to load overview.";
     }
@@ -298,6 +301,46 @@
                     <div class="flex items-center justify-between gap-3 py-1.5 text-xs">
                       <span class="min-w-0 truncate font-medium">{row.name || "(unlabeled transaction)"}</span>
                       <span class="shrink-0 tabular-nums text-muted-foreground">{row.count.toLocaleString()} · p50 {fmtDuration(row.p50)} · p95 {fmtDuration(row.p95)}</span>
+                    </div>
+                  {/each}
+                </div>
+              {/if}
+            {/if}
+          </Card.Content>
+        </Card.Root>
+      </div>
+
+      <div class="min-w-0 xl:col-span-4">
+        <Card.Root class="gap-0">
+          <Card.Header>
+            <div class="flex items-center gap-2">
+              <Activity class="text-muted-foreground size-4" />
+              <Card.Title class="text-sm">Throughput & reliability</Card.Title>
+            </div>
+            <Card.Description>Transaction volume and failure rate from stored sampled transactions.</Card.Description>
+          </Card.Header>
+          <Card.Content>
+            {#if !perf}
+              <Skeleton class="h-14 w-full" />
+            {:else if perf.count === 0}
+              <p class="py-6 text-center text-sm text-muted-foreground">No transaction data — enable SDK tracing (<span class="font-mono">traces_sample_rate</span>) to see throughput.</p>
+            {:else}
+              <div class="flex flex-wrap items-baseline gap-x-6 gap-y-1">
+                <div>
+                  <p class="text-3xl font-semibold tracking-tight tabular-nums">{perf.count.toLocaleString()}</p>
+                  <p class="text-muted-foreground text-xs">transactions</p>
+                </div>
+                <div>
+                  <p class="text-3xl font-semibold tracking-tight tabular-nums {perf.failureRate > 0.05 ? 'text-destructive' : ''}">{(perf.failureRate * 100).toFixed(1)}%</p>
+                  <p class="text-muted-foreground text-xs">failure rate ({perf.failures.toLocaleString()} failed)</p>
+                </div>
+              </div>
+              {#if perf.byName.length}
+                <div class="mt-3 divide-y divide-border border-t border-border">
+                  {#each perf.byName.slice(0, 10) as row}
+                    <div class="flex items-center justify-between gap-3 py-1.5 text-xs">
+                      <span class="min-w-0 truncate font-medium">{row.name || "(unlabeled transaction)"}</span>
+                      <span class="shrink-0 tabular-nums text-muted-foreground">{row.count.toLocaleString()} · {(row.failureRate * 100).toFixed(1)}% failed</span>
                     </div>
                   {/each}
                 </div>

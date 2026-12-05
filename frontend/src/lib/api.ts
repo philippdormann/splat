@@ -298,6 +298,12 @@ export const api = {
   projectLatency: (id: number | string, period: string) =>
     req<LatencySummary>(`/api/v1/projects/${id}/latency?period=${encodeURIComponent(period)}`),
 
+  projectPerformance: (id: number | string, period: string) =>
+    req<PerformanceSummary>(`/api/v1/projects/${id}/performance?period=${encodeURIComponent(period)}`),
+
+  projectNPlusOne: (id: number | string, period: string) =>
+    req<{ period: string; items: NPlusOneEntry[] }>(`/api/v1/projects/${id}/n-plus-one?period=${encodeURIComponent(period)}`),
+
   projectRepo: (id: number | string) =>
     req<RepoConfig | null>(`/api/v1/projects/${id}/repo`),
   saveProjectRepo: (id: number | string, input: { provider: string; baseUrl?: string; owner: string; repo: string; token?: string; labels?: string[]; titlePrefix?: string; footer?: string }) =>
@@ -1254,6 +1260,24 @@ export interface LatencySummary {
   sampled: boolean;
   byName: { name: string; count: number; p50: number; p95: number }[];
   nameTruncated: boolean;
+}
+
+export interface PerformanceSummary {
+  period: string;
+  count: number;
+  failures: number;
+  failureRate: number;
+  byName: { name: string; count: number; failures: number; failureRate: number }[];
+  timeseries: { bucket: string; count: number; failures: number }[];
+}
+
+export interface NPlusOneEntry {
+  transactionId: number;
+  transactionName: string;
+  traceId: string;
+  op: string;
+  description: string;
+  count: number;
 }
 
 export interface RepoConfig {

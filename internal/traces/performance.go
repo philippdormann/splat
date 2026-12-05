@@ -1,0 +1,271 @@
+package traces
+
+import (
+	"database/sql"
+	"strings"
+	"time"
+)
+
+// PerformanceBucket is one time bucket of transaction throughput.
+type PerformanceBucket struct {
+	Bucket   string `json:"bucket"`
+	Count    int64  `json:"count"`
+	Failures int64  `json:"failures"`
+}
+
+// PerformanceByName is the throughput/failure rollup for one transaction name.
+type PerformanceByName struct {
+	Name        string  `json:"name"`
+	Count       int64   `json:"count"`
+	Failures    int64   `json:"failures"`
+	FailureRate float64 `json:"failureRate"`
+}
+
+// PerformanceSummary aggregates transaction throughput and failure rate over a
+// window. Percentiles live on the separate Latency endpoint; this one is about
+// volume and reliability.
+type PerformanceSummary struct {
+	Count       int64                `json:"count"`
+	Failures    int64                `json:"failures"`
+	FailureRate float64              `json:"failureRate"`
+	ByName      []PerformanceByName  `json:"byName"`
+	Timeseries  []PerformanceBucket  `json:"timeseries"`
+}
+
+func isFailureStatus(status string) bool {
+	s := strings.ToLower(strings.TrimSpace(status))
+	switch s {
+	case "", "ok", "unknown":
+		return false
+	}
+	return true
+}
+
+// failureCase is the SQL fragment counting a transaction as a failure.
+const failureCase = `CASE WHEN COALESCE(status,'') <> '' AND LOWER(status) NOT IN ('ok','unknown') THEN 1 ELSE 0 END`
+
+func bucketFormatFor(since time.Time) string {
+	span := time.Since(since)
+	switch {
+	case span <= 2*time.Hour:
+		return "%Y-%m-%d %H:%M"
+	case span <= 2*24*time.Hour:
+		return "%Y-%m-%d %H:00"
+	default:
+		return "%Y-%m-%d"
+	}
+}
+
+func pgBucketFormatFor(since time.Time) string {
+	span := time.Since(since)
+	switch {
+	case span <= 2*time.Hour:
+		return "YYYY-MM-DD HH24:MI"
+	case span <= 2*24*time.Hour:
+		return "YYYY-MM-DD HH24:00"
+	default:
+		return "YYYY-MM-DD"
+	}
+}
+
+// Performance computes throughput and failure-rate rollups for one project's
+// transactions at or after since.
+func (s *Store) Performance(projectID int64, since time.Time) (PerformanceSummary, error) {
+	var out PerformanceSummary
+	sinceStr := since.UTC().Format(time.RFC3339Nano)
+
+	// Overall counts.
+	var failures sql.NullInt64
+	if err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(`+failureCase+`),0) FROM transactions WHERE project_id = ? AND timestamp >= ?`,
+		projectID, sinceStr).Scan(&out.Count, &failures); err != nil {
+		return out, err
+	}
+	out.Failures = failures.Int64
+	if out.Count > 0 {
+		out.FailureRate = float64(out.Failures) / float64(out.Count)
+	}
+
+	// Per-name.
+	rows, err := s.db.Query(`SELECT name, COUNT(*), COALESCE(SUM(`+failureCase+`),0) FROM transactions
+		WHERE project_id = ? AND timestamp >= ? GROUP BY name ORDER BY COUNT(*) DESC`, projectID, sinceStr)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n PerformanceByName
+		var f sql.NullInt64
+		if err := rows.Scan(&n.Name, &n.Count, &f); err != nil {
+			return out, err
+		}
+		n.Failures = f.Int64
+		if n.Count > 0 {
+			n.FailureRate = float64(n.Failures) / float64(n.Count)
+		}
+		out.ByName = append(out.ByName, n)
+	}
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+
+	// Timeseries.
+	if s.db.IsPostgres() {
+		format := pgBucketFormatFor(since)
+		r2, err := s.db.Query(`SELECT to_char(timestamp::timestamptz, ?) AS bucket,
+			COUNT(*) AS c, COALESCE(SUM(`+failureCase+`),0) AS f
+			FROM transactions WHERE project_id = ? AND timestamp >= ?
+			GROUP BY bucket ORDER BY bucket`, format, projectID, sinceStr)
+		if err != nil {
+			return out, err
+		}
+		defer r2.Close()
+		for r2.Next() {
+			var b PerformanceBucket
+			var f sql.NullInt64
+			if err := r2.Scan(&b.Bucket, &b.Count, &f); err != nil {
+				return out, err
+			}
+			b.Failures = f.Int64
+			out.Timeseries = append(out.Timeseries, b)
+		}
+		if err := r2.Err(); err != nil {
+			return out, err
+		}
+	} else {
+		format := bucketFormatFor(since)
+		r2, err := s.db.Query(`SELECT strftime(?, timestamp) AS bucket,
+			COUNT(*) AS c, COALESCE(SUM(`+failureCase+`),0) AS f
+			FROM transactions WHERE project_id = ? AND timestamp >= ?
+			GROUP BY bucket ORDER BY bucket`, format, projectID, sinceStr)
+		if err != nil {
+			return out, err
+		}
+		defer r2.Close()
+		for r2.Next() {
+			var b PerformanceBucket
+			var f sql.NullInt64
+			if err := r2.Scan(&b.Bucket, &b.Count, &f); err != nil {
+				return out, err
+			}
+			b.Failures = f.Int64
+			out.Timeseries = append(out.Timeseries, b)
+		}
+		if err := r2.Err(); err != nil {
+			return out, err
+		}
+	}
+	if out.ByName == nil {
+		out.ByName = []PerformanceByName{}
+	}
+	if out.Timeseries == nil {
+		out.Timeseries = []PerformanceBucket{}
+	}
+	return out, nil
+}
+
+// NPlusOneEntry is one detected repeated-query pattern within a transaction.
+type NPlusOneEntry struct {
+	TransactionID   int64  `json:"transactionId"`
+	TransactionName string `json:"transactionName"`
+	TraceID         string `json:"traceId"`
+	Op              string `json:"op"`
+	Description     string `json:"description"`
+	Count           int64  `json:"count"`
+}
+
+// NPlusOne scans recent transactions of a project and returns those where the
+// same span (op + description) repeats at least 3 times - the classic N+1
+// query smell. Results are capped at limit.
+func (s *Store) NPlusOne(projectID int64, since time.Time, limit int) ([]NPlusOneEntry, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 25
+	}
+	sinceStr := since.UTC().Format(time.RFC3339Nano)
+
+	// Aggregate spans per transaction.
+	query := `SELECT s.transaction_id, s.op, COALESCE(d.description, s.description) AS desc, COUNT(*) AS c
+		FROM spans s LEFT JOIN span_descriptions d ON d.id = s.description_id
+		WHERE s.project_id = ? AND s.timestamp >= ?
+		GROUP BY s.transaction_id, s.op, desc
+		HAVING COUNT(*) >= 3
+		ORDER BY c DESC`
+	rows, err := s.db.Query(query, projectID, sinceStr)
+	if err != nil {
+		return nil, err
+	}
+	type agg struct {
+		txnID int64
+		op    string
+		desc  string
+		count int64
+	}
+	var aggs []agg
+	for rows.Next() {
+		var a agg
+		if err := rows.Scan(&a.txnID, &a.op, &a.desc, &a.count); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		aggs = append(aggs, a)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(aggs) == 0 {
+		return []NPlusOneEntry{}, nil
+	}
+
+	// Fetch transaction details for the affected transactions.
+	ids := make([]any, 0, len(aggs))
+	seen := map[int64]bool{}
+	for _, a := range aggs {
+		if !seen[a.txnID] {
+			seen[a.txnID] = true
+			ids = append(ids, a.txnID)
+		}
+	}
+	// Build a lookup of transaction id -> (name, trace_id).
+	details := map[int64]struct{ name, traceID string }{}
+	if len(ids) > 0 {
+		placeholders := make([]string, len(ids))
+		for i := range ids {
+			placeholders[i] = "?"
+		}
+		q := `SELECT id, name, trace_id FROM transactions WHERE project_id = ? AND id IN (` + strings.Join(placeholders, ",") + `)`
+		args := append([]any{projectID}, ids...)
+		drows, err := s.db.Query(q, args...)
+		if err != nil {
+			return nil, err
+		}
+		defer drows.Close()
+		for drows.Next() {
+			var id int64
+			var name, traceID string
+			if err := drows.Scan(&id, &name, &traceID); err != nil {
+				return nil, err
+			}
+			details[id] = struct{ name, traceID string }{name, traceID}
+		}
+		if err := drows.Err(); err != nil {
+			return nil, err
+		}
+	}
+
+	out := []NPlusOneEntry{}
+	for _, a := range aggs {
+		d := details[a.txnID]
+		out = append(out, NPlusOneEntry{
+			TransactionID:   a.txnID,
+			TransactionName: d.name,
+			TraceID:         d.traceID,
+			Op:              a.op,
+			Description:     a.desc,
+			Count:           a.count,
+		})
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}

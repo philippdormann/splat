@@ -36,6 +36,7 @@
   let data: CappedList<TraceTransaction> | null = null;
   let error = "";
   let loadedPeriod = period;
+  let nplus: { period: string; items: any[] } | null = null;
 
   async function load(next: number) {
     error = "";
@@ -46,6 +47,7 @@
         period,
       });
       page = next;
+      void api.projectNPlusOne(projectId, period).then((r) => (nplus = r)).catch(() => (nplus = null));
     } catch (e) {
       error = e instanceof Error ? e.message : "Failed to load traces.";
     }
@@ -66,6 +68,25 @@
     : 1;
 
 </script>
+
+{#if nplus && nplus.items.length}
+  <Card.Root class="gap-0 mb-4">
+    <Card.Header>
+      <Card.Title class="text-sm">Possible N+1 queries</Card.Title>
+      <Card.Description>Span repeated 3+ times within a single transaction.</Card.Description>
+    </Card.Header>
+    <Card.Content>
+      <div class="divide-y divide-border rounded-md border border-border text-sm">
+        {#each nplus.items as e}
+          <button class="flex w-full flex-wrap items-center gap-x-3 gap-y-1 p-2 text-left hover:bg-muted" on:click={() => navigate(`/projects/${projectId}/traces/${encodeURIComponent(e.traceId)}`)}>
+            <span class="min-w-0 flex-1 truncate font-medium">{e.transactionName || "(unlabeled transaction)"}</span>
+            <span class="font-mono text-xs text-muted-foreground">{e.op} · {e.description} × {e.count}</span>
+          </button>
+        {/each}
+      </div>
+    </Card.Content>
+  </Card.Root>
+{/if}
 
 <Card.Root class="gap-0">
   <Card.Header>

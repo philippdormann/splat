@@ -299,6 +299,85 @@ func (s *Server) apiProjectLatency(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// apiProjectPerformance serves throughput and failure-rate rollups of stored
+// transactions for the overview Performance card.
+func (s *Server) apiProjectPerformance(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if _, err := s.Projects.Get(id); err != nil {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if !s.canAccessProject(r, id) {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if s.Traces == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "traces not configured")
+		return
+	}
+	period, since := overviewPeriod(r)
+	sum, err := s.Traces.Performance(id, since)
+	if err != nil {
+		s.Logger.Error("project performance", "error", err)
+		writeAPIError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	byName := make([]map[string]any, 0, len(sum.ByName))
+	for _, n := range sum.ByName {
+		byName = append(byName, map[string]any{
+			"name": n.Name, "count": n.Count, "failures": n.Failures, "failureRate": n.FailureRate,
+		})
+	}
+	ts := make([]map[string]any, 0, len(sum.Timeseries))
+	for _, b := range sum.Timeseries {
+		ts = append(ts, map[string]any{"bucket": b.Bucket, "count": b.Count, "failures": b.Failures})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"period": period, "count": sum.Count, "failures": sum.Failures,
+		"failureRate": sum.FailureRate, "byName": byName, "timeseries": ts,
+	})
+}
+
+// apiProjectNPlusOne lists detected N+1 query patterns in recent transactions.
+func (s *Server) apiProjectNPlusOne(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if _, err := s.Projects.Get(id); err != nil {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if !s.canAccessProject(r, id) {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if s.Traces == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "traces not configured")
+		return
+	}
+	period, since := overviewPeriod(r)
+	entries, err := s.Traces.NPlusOne(id, since, 50)
+	if err != nil {
+		s.Logger.Error("project n+1", "error", err)
+		writeAPIError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	out := make([]map[string]any, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, map[string]any{
+			"transactionId": e.TransactionID, "transactionName": e.TransactionName,
+			"traceId": e.TraceID, "op": e.Op, "description": e.Description, "count": e.Count,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"period": period, "items": out})
+}
+
 func (s *Server) apiProjectTraceDetail(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
