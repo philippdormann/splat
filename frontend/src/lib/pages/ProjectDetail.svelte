@@ -52,7 +52,7 @@
   let editingAlertRule: (AlertRuleInput & { id?: number }) | null = null;
   let confirmDeleteAlertRule: number | null = null;
   let quotaBusy = false;
-  let repoForm = { provider: "github", baseUrl: "", owner: "", repo: "", token: "", labels: "", titlePrefix: "", footer: "" };
+  let repoForm = { provider: "github", baseUrl: "", owner: "", repo: "", branch: "main", token: "", labels: "", titlePrefix: "", footer: "" };
   let repoBusy = false;
   let confirmUnlinkRepo = false;
 
@@ -96,7 +96,7 @@
       repo = await api.projectRepo(id);
       if (repo) {
         repoForm = {
-          provider: repo.provider, baseUrl: repo.baseUrl, owner: repo.owner, repo: repo.repo, token: "",
+          provider: repo.provider, baseUrl: repo.baseUrl, owner: repo.owner, repo: repo.repo, branch: repo.branch ?? "main", token: "",
           labels: (repo.labels ?? []).join(", "), titlePrefix: repo.titlePrefix ?? "", footer: repo.footer ?? "",
         };
       }
@@ -127,7 +127,7 @@
     try {
       repo = await api.saveProjectRepo(id, {
         provider: repoForm.provider, baseUrl: repoForm.baseUrl, owner: repoForm.owner,
-        repo: repoForm.repo, token: repoForm.token,
+        repo: repoForm.repo, branch: repoForm.branch, token: repoForm.token,
         labels: repoForm.labels.split(/[\n,]/).map((s) => s.trim()).filter(Boolean),
         titlePrefix: repoForm.titlePrefix, footer: repoForm.footer,
       });
@@ -157,7 +157,7 @@
     try {
       await api.deleteProjectRepo(id);
       repo = null;
-      repoForm = { provider: "github", baseUrl: "", owner: "", repo: "", token: "", labels: "", titlePrefix: "", footer: "" };
+      repoForm = { provider: "github", baseUrl: "", owner: "", repo: "", branch: "main", token: "", labels: "", titlePrefix: "", footer: "" };
       toast.success("Repository unlinked — existing issue links are kept.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not unlink repository.");
@@ -714,6 +714,7 @@
               <div class="space-y-1"><label class="text-xs" for="base-url-blank-provider-defa-12">Base URL (blank = provider default)</label><Input id="base-url-blank-provider-defa-12" bind:value={repoForm.baseUrl} placeholder="https://git.example.com" autocomplete="off" /></div>
               <div class="space-y-1"><label class="text-xs" for="owner-org-13">Owner / org</label><Input id="owner-org-13" bind:value={repoForm.owner} placeholder="acme" autocomplete="off" /></div>
               <div class="space-y-1"><label class="text-xs" for="repository-14">Repository</label><Input id="repository-14" bind:value={repoForm.repo} placeholder="webapp" autocomplete="off" /></div>
+              <div class="space-y-1"><label class="text-xs" for="branch-14b">Default branch</label><Input id="branch-14b" bind:value={repoForm.branch} placeholder="main" autocomplete="off" /></div>
               <div class="space-y-1"><label class="text-xs" for="api-token-repo-hastoken-set--15">API token {repo?.hasToken ? "(set — blank keeps it)" : ""}</label><Input id="api-token-repo-hastoken-set--15" type="password" bind:value={repoForm.token} placeholder={repo?.hasToken ? "leave blank to keep" : "token with issue write scope"} autocomplete="off" /></div>
               <div class="space-y-1 col-span-2"><label class="text-xs" for="extra-labels-comma-separated-16">Extra labels (comma separated; added to the instance labels)</label><Input id="extra-labels-comma-separated-16" bind:value={repoForm.labels} placeholder="frontend, regression" autocomplete="off" /></div>
               <div class="space-y-1"><label class="text-xs" for="title-prefix-override-blank--17">Title prefix override (blank = instance default)</label><Input id="title-prefix-override-blank--17" bind:value={repoForm.titlePrefix} placeholder="[Web]" autocomplete="off" /></div>

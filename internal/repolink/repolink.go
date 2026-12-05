@@ -90,6 +90,7 @@ type Repo struct {
 	BaseURL   string
 	Owner     string
 	Repo      string
+	Branch    string
 	HasToken  bool
 	UpdatedAt string
 
@@ -107,6 +108,7 @@ type RepoInput struct {
 	BaseURL     string
 	Owner       string
 	Repo        string
+	Branch      string
 	Token       string
 	Labels      []string
 	TitlePrefix string
@@ -118,9 +120,9 @@ func (s *Store) Get(projectID int64) (*Repo, error) {
 	var r Repo
 	var token string
 	var labelsJSON string
-	err := s.db.QueryRow(`SELECT project_id, provider, base_url, owner, repo, token, updated_at, labels, title_prefix, footer
+	err := s.db.QueryRow(`SELECT project_id, provider, base_url, owner, repo, branch, token, updated_at, labels, title_prefix, footer
 		FROM project_repos WHERE project_id = ?`, projectID).
-		Scan(&r.ProjectID, &r.Provider, &r.BaseURL, &r.Owner, &r.Repo, &token, &r.UpdatedAt,
+		Scan(&r.ProjectID, &r.Provider, &r.BaseURL, &r.Owner, &r.Repo, &r.Branch, &token, &r.UpdatedAt,
 			&labelsJSON, &r.TitlePrefix, &r.Footer)
 	if err != nil {
 		if isNoRows(err) {
@@ -129,6 +131,9 @@ func (s *Store) Get(projectID int64) (*Repo, error) {
 		return nil, err
 	}
 	r.HasToken = token != ""
+	if r.Branch == "" {
+		r.Branch = "main"
+	}
 	_ = json.Unmarshal([]byte(labelsJSON), &r.Labels)
 	return &r, nil
 }
@@ -167,29 +172,37 @@ func (s *Store) Save(projectID int64, in RepoInput) (*Repo, error) {
 	labels, _ := json.Marshal(forge.NormalizeLabels(in.Labels))
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if s.db.IsPostgres() {
+		branch := strings.TrimSpace(in.Branch)
+		if branch == "" {
+			branch = "main"
+		}
 		_, err := s.db.Exec(`INSERT INTO project_repos
-			(project_id, provider, base_url, owner, repo, token, updated_at, labels, title_prefix, footer)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			(project_id, provider, base_url, owner, repo, branch, token, updated_at, labels, title_prefix, footer)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (project_id) DO UPDATE SET
 				provider = EXCLUDED.provider, base_url = EXCLUDED.base_url,
-				owner = EXCLUDED.owner, repo = EXCLUDED.repo,
+				owner = EXCLUDED.owner, repo = EXCLUDED.repo, branch = EXCLUDED.branch,
 				token = EXCLUDED.token, updated_at = EXCLUDED.updated_at,
 				labels = EXCLUDED.labels, title_prefix = EXCLUDED.title_prefix, footer = EXCLUDED.footer`,
-			projectID, provider, strings.TrimSpace(in.BaseURL), owner, repo, sealed, now,
+			projectID, provider, strings.TrimSpace(in.BaseURL), owner, repo, branch, sealed, now,
 			string(labels), strings.TrimSpace(in.TitlePrefix), strings.TrimSpace(in.Footer))
 		if err != nil {
 			return nil, err
 		}
 	} else {
+		branch := strings.TrimSpace(in.Branch)
+		if branch == "" {
+			branch = "main"
+		}
 		_, err := s.db.Exec(`INSERT INTO project_repos
-			(project_id, provider, base_url, owner, repo, token, updated_at, labels, title_prefix, footer)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			(project_id, provider, base_url, owner, repo, branch, token, updated_at, labels, title_prefix, footer)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (project_id) DO UPDATE SET
 				provider = excluded.provider, base_url = excluded.base_url,
-				owner = excluded.owner, repo = excluded.repo,
+				owner = excluded.owner, repo = excluded.repo, branch = excluded.branch,
 				token = excluded.token, updated_at = excluded.updated_at,
 				labels = excluded.labels, title_prefix = excluded.title_prefix, footer = excluded.footer`,
-			projectID, provider, strings.TrimSpace(in.BaseURL), owner, repo, sealed, now,
+			projectID, provider, strings.TrimSpace(in.BaseURL), owner, repo, branch, sealed, now,
 			string(labels), strings.TrimSpace(in.TitlePrefix), strings.TrimSpace(in.Footer))
 		if err != nil {
 			return nil, err

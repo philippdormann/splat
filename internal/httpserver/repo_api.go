@@ -28,7 +28,7 @@ func repoJSON(r *repolink.Repo) map[string]any {
 	}
 	return map[string]any{
 		"provider": r.Provider, "baseUrl": r.BaseURL, "effectiveBaseUrl": effectiveBase,
-		"owner": r.Owner, "repo": r.Repo, "slug": r.Owner + "/" + r.Repo,
+		"owner": r.Owner, "repo": r.Repo, "branch": r.Branch, "slug": r.Owner + "/" + r.Repo,
 		"hasToken": r.HasToken, "updatedAt": r.UpdatedAt,
 		"labels": r.Labels, "titlePrefix": r.TitlePrefix, "footer": r.Footer,
 	}
@@ -76,6 +76,7 @@ func (s *Server) apiProjectRepoSave(w http.ResponseWriter, r *http.Request) {
 		BaseURL     string   `json:"baseUrl"`
 		Owner       string   `json:"owner"`
 		Repo        string   `json:"repo"`
+		Branch      string   `json:"branch"`
 		Token       string   `json:"token"`
 		Labels      []string `json:"labels"`
 		TitlePrefix string   `json:"titlePrefix"`
@@ -95,7 +96,7 @@ func (s *Server) apiProjectRepoSave(w http.ResponseWriter, r *http.Request) {
 	}
 	repo, err := s.RepoLinks.Save(id, repolink.RepoInput{
 		Provider: input.Provider, BaseURL: input.BaseURL, Owner: input.Owner, Repo: input.Repo,
-		Token: input.Token, Labels: input.Labels, TitlePrefix: input.TitlePrefix, Footer: input.Footer,
+		Branch: input.Branch, Token: input.Token, Labels: input.Labels, TitlePrefix: input.TitlePrefix, Footer: input.Footer,
 	})
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, err.Error())

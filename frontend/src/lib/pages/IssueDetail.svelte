@@ -37,6 +37,33 @@
   let copiedRawTimer: ReturnType<typeof setTimeout>;
   let noteBody = "";
   let noteBusy = false;
+
+  function sourceLink(file: string, line: number): string | null {
+    if (!repoConfig) return null;
+    const r = repoConfig;
+    const base = (r.baseUrl || "").trim() || defaultBase(r.provider);
+    if (!base || !r.owner || !r.repo) return null;
+    const branch = r.branch || "main";
+    const path = (file || "").replace(/^\/+/, "");
+    if (!path) return null;
+    const linePart = line > 0 ? `#L${line}` : "";
+    const provider = r.provider.toLowerCase();
+    if (provider === "gitlab") {
+      return `${base.replace(/\/$/, "")}/${r.owner}/${r.repo}/-/blob/${branch}/${path}${linePart}`;
+    }
+    if (provider === "gitea" || provider === "forgejo") {
+      return `${base.replace(/\/$/, "")}/${r.owner}/${r.repo}/src/branch/${branch}/${path}${linePart}`;
+    }
+    // github (default)
+    return `${base.replace(/\/$/, "")}/${r.owner}/${r.repo}/blob/${branch}/${path}${linePart}`;
+  }
+
+  function defaultBase(provider: string): string {
+    const p = provider.toLowerCase();
+    if (p === "gitlab") return "https://gitlab.com";
+    if (p === "gitea" || p === "forgejo") return "";
+    return "https://github.com";
+  }
   let confirmDeleteNote: number | null = null;
   let localSpans: number | null = null;
   let links: IssueLink[] = [];
@@ -52,7 +79,8 @@
   let freshEvents = 0;
   let pollTimer: ReturnType<typeof setInterval>;
   // Filing needs a linked repo; unknown until checked (null = loading).
-  let hasRepo: boolean | null = null;
+  let repoConfig: import("$lib/api").RepoConfig | null | undefined = undefined;
+  $: hasRepo = repoConfig === undefined ? null : repoConfig !== null;
   let showStacktrace = true;
   let showEvents = true;
   let showNotes = true;
@@ -146,11 +174,11 @@
       // (latest) view at a clean /issues/:id URL.
       const shown = data.currentEventId;
       replaceQuery({ event: shown && shown !== data.latestEventId ? shown : null });
-      if (hasRepo === null) {
+      if (repoConfig === undefined) {
         try {
-          hasRepo = (await api.projectRepo(data.project.id)) !== null;
+          repoConfig = await api.projectRepo(data.project.id);
         } catch {
-          hasRepo = false;
+          repoConfig = null;
         }
       }
       registerActions();
@@ -536,7 +564,7 @@
                 <div class="space-y-3">
                   {#each (ex.frames ?? []) as f}
                     <div class="rounded-md bg-muted p-2 font-mono text-xs">
-                      <p>{f.module ? `${f.module}.` : ""}{f.function} — {f.file}:{f.line}</p>
+                      <p>{f.module ? `${f.module}.` : ""}{f.function} — {#if sourceLink(f.file, f.line)}<a class="underline" href={sourceLink(f.file, f.line)!} target="_blank" rel="noreferrer">{f.file}:{f.line}</a>{:else}{f.file}:{f.line}{/if}</p>
                       {#if f.original}
                         <p class="mt-0.5 text-green-700 dark:text-green-400">
                           ↳ {f.original.function ? `${f.original.function} — ` : ""}{f.original.source}:{f.original.line}{f.original.column ? `:${f.original.column}` : ""} <span class="text-muted-foreground">(via source map)</span>

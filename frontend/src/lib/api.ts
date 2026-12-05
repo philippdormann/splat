@@ -1345,6 +1345,7 @@ export interface RepoConfig {
   effectiveBaseUrl: string;
   owner: string;
   repo: string;
+  branch: string;
   slug: string;
   hasToken: boolean;
   updatedAt: string;
