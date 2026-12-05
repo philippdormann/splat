@@ -64,6 +64,16 @@
       const chosen = list.find((v) => v.id === activeId);
       if (chosen) apply(chosen.filters);
       else select(null); // Default view was deleted elsewhere.
+    } else {
+      try {
+        const def = await api.savedViewDefault(scope, projectId ?? undefined);
+        if (def?.id) {
+          select(def.id);
+          apply(def.filters);
+        }
+      } catch {
+        // No server-side default; leave on custom filters.
+      }
     }
   });
 
@@ -160,6 +170,11 @@
     <Button size="sm" variant="ghost" on:click={openEdit} aria-label="Rename or update this view with the current filters">
       <Pencil class="size-3.5" /> Update
     </Button>
+    {#if active?.shared}
+      <Button size="sm" variant="ghost" on:click={async () => { try { await api.setSavedViewDefault(active.id); toast.success("Set as default landing view."); } catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't set default."); } }} aria-label="Set this shared view as the default landing view">
+        <BookmarkPlus class="size-3.5" /> Set default
+      </Button>
+    {/if}
     <Button size="sm" variant="ghost" on:click={() => (pendingDelete = active)} aria-label="Delete this view">
       <Trash2 class="size-3.5" /> Delete
     </Button>

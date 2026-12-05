@@ -41,6 +41,7 @@ type View struct {
 	Name      string
 	Filters   map[string]string
 	Shared    bool
+	IsDefault bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -51,7 +52,7 @@ type Store struct{ db *database.DB }
 
 func NewStore(db *database.DB) *Store { return &Store{db: db} }
 
-const selectCols = `v.id, v.user_id, u.username, v.scope, COALESCE(v.project_id, 0), v.name, v.filters_json, v.shared, v.created_at, v.updated_at`
+const selectCols = `v.id, v.user_id, u.username, v.scope, COALESCE(v.project_id, 0), v.name, v.filters_json, v.shared, v.is_default, v.created_at, v.updated_at`
 const fromJoin = ` FROM saved_views v JOIN users u ON u.id = v.user_id `
 
 // parseTime tolerates the timestamp shapes the created_at/updated_at columns
@@ -71,12 +72,13 @@ func parseTime(s string) time.Time {
 
 func scanView(row interface{ Scan(...any) error }) (*View, error) {
 	var v View
-	var shared int
+	var shared, isDefault int
 	var filtersJSON, createdAt, updatedAt string
-	if err := row.Scan(&v.ID, &v.UserID, &v.Username, &v.Scope, &v.ProjectID, &v.Name, &filtersJSON, &shared, &createdAt, &updatedAt); err != nil {
+	if err := row.Scan(&v.ID, &v.UserID, &v.Username, &v.Scope, &v.ProjectID, &v.Name, &filtersJSON, &shared, &isDefault, &createdAt, &updatedAt); err != nil {
 		return nil, err
 	}
 	v.Shared = shared != 0
+	v.IsDefault = isDefault != 0
 	v.Filters = map[string]string{}
 	if err := json.Unmarshal([]byte(filtersJSON), &v.Filters); err != nil || v.Filters == nil {
 		v.Filters = map[string]string{}
@@ -197,6 +199,57 @@ func (s *Store) Update(id, userID int64, name string, filters map[string]string,
 		return nil, ErrNotFound
 	}
 	return s.Get(id)
+}
+
+// SetDefault marks view id as the default landing view for its scope/project,
+// clearing any previous default in the same scope/project. Only the owner may
+// change it. Returns ErrNotFound if the view is missing or not owned.
+func (s *Store) SetDefault(id, userID int64) error {
+	v, err := s.Get(id)
+	if err != nil {
+		return err
+	}
+	if v.UserID != userID {
+		return ErrNotFound
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE saved_views SET is_default = 0 WHERE scope = ? AND COALESCE(project_id, 0) = ?`,
+		v.Scope, v.ProjectID); err != nil {
+		tx.Rollback()
+		return err
+	}
+	res, err := tx.Exec(`UPDATE saved_views SET is_default = 1, updated_at = ? WHERE id = ? AND user_id = ?`,
+		time.Now().UTC().Format(time.RFC3339Nano), id, userID)
+	if err != nil {
+		tx.Rollback()
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		tx.Rollback()
+		return ErrNotFound
+	}
+	return tx.Commit()
+}
+
+// ClearDefault unmarks any default view for the scope/project.
+func (s *Store) ClearDefault(scope string, projectID int64) error {
+	_, err := s.db.Exec(`UPDATE saved_views SET is_default = 0 WHERE scope = ? AND COALESCE(project_id, 0) = ?`,
+		scope, projectID)
+	return err
+}
+
+// Default returns the shared default view for a scope/project, if any.
+func (s *Store) Default(scope string, projectID int64) (*View, error) {
+	v, err := scanView(s.db.QueryRow(`SELECT `+selectCols+fromJoin+
+		`WHERE v.scope = ? AND COALESCE(v.project_id, 0) = ? AND v.is_default = 1
+		 ORDER BY v.id ASC LIMIT 1`, scope, projectID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return v, err
 }
 
 // Delete removes a view the caller owns.

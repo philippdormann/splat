@@ -170,6 +170,21 @@ export const api = {
   deleteSavedView: (id: number) =>
     req<{ ok: boolean }>(`/api/v1/saved-views/${id}`, { method: "DELETE" }),
 
+  savedViewDefault: (scope: SavedViewScope, projectId?: number | null) => {
+    const qs = new URLSearchParams();
+    qs.set("scope", scope);
+    if (projectId) qs.set("projectId", String(projectId));
+    return req<SavedView>(`/api/v1/saved-views/default?${qs.toString()}`);
+  },
+  setSavedViewDefault: (id: number) =>
+    req<{ ok: boolean }>(`/api/v1/saved-views/${id}/default`, { method: "PUT" }),
+  clearSavedViewDefault: (scope: SavedViewScope, projectId?: number | null) => {
+    const qs = new URLSearchParams();
+    qs.set("scope", scope);
+    if (projectId) qs.set("projectId", String(projectId));
+    return req<{ ok: boolean }>(`/api/v1/saved-views/default?${qs.toString()}`, { method: "DELETE" });
+  },
+
   projects: ((params?: { page?: number; perPage?: number; query?: string; statsPeriod?: string }) => {
     const qs = new URLSearchParams();
     if (params?.page) qs.set("page", String(params.page));
@@ -628,6 +643,7 @@ export interface SavedView {
   name: string;
   filters: Record<string, string>;
   shared: boolean;
+  isDefault: boolean;
   owner: string;
   canEdit: boolean;
   createdAt: string;

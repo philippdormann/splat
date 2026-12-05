@@ -36,7 +36,7 @@ func savedViewJSON(v *savedviews.View, userID int64) map[string]any {
 	return map[string]any{
 		"id": v.ID, "scope": v.Scope, "projectId": v.ProjectID,
 		"name": v.Name, "filters": v.Filters, "shared": v.Shared,
-		"owner": v.Username, "canEdit": v.UserID == userID,
+		"isDefault": v.IsDefault, "owner": v.Username, "canEdit": v.UserID == userID,
 		"createdAt": v.CreatedAt, "updatedAt": v.UpdatedAt,
 	}
 }
@@ -174,6 +174,59 @@ func (s *Server) apiSavedViewsDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.SavedViews.Delete(v.ID, s.authenticate(r).userID); err != nil {
+		s.writeSavedViewError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) apiSavedViewsDefaultGet(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	projectID, _ := strconv.ParseInt(q.Get("projectId"), 10, 64)
+	target, ok := s.savedViewsTarget(w, r, q.Get("scope"), projectID)
+	if !ok {
+		return
+	}
+	v, err := s.SavedViews.Default(q.Get("scope"), target)
+	if err != nil {
+		if errors.Is(err, savedviews.ErrNotFound) {
+			writeAPIError(w, http.StatusNotFound, "not found")
+			return
+		}
+		s.writeSavedViewError(w, err)
+		return
+	}
+	if !s.canAccessSavedView(r, v) {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, savedViewJSON(v, s.authenticate(r).userID))
+}
+
+func (s *Server) apiSavedViewsDefaultSet(w http.ResponseWriter, r *http.Request) {
+	v, ok := s.savedViewForWrite(w, r)
+	if !ok {
+		return
+	}
+	if !v.Shared {
+		writeAPIError(w, http.StatusBadRequest, "only shared views can be the default")
+		return
+	}
+	if err := s.SavedViews.SetDefault(v.ID, s.authenticate(r).userID); err != nil {
+		s.writeSavedViewError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) apiSavedViewsDefaultClear(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	projectID, _ := strconv.ParseInt(q.Get("projectId"), 10, 64)
+	target, ok := s.savedViewsTarget(w, r, q.Get("scope"), projectID)
+	if !ok {
+		return
+	}
+	if err := s.SavedViews.ClearDefault(q.Get("scope"), target); err != nil {
 		s.writeSavedViewError(w, err)
 		return
 	}

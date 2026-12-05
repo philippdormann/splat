@@ -202,6 +202,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/saved-views", s.requireViewUser(s.apiSavedViewsCreate))
 	s.mux.HandleFunc("PUT /api/v1/saved-views/{id}", s.requireViewUser(s.apiSavedViewsUpdate))
 	s.mux.HandleFunc("DELETE /api/v1/saved-views/{id}", s.requireViewUser(s.apiSavedViewsDelete))
+	s.mux.HandleFunc("GET /api/v1/saved-views/default", s.requireViewUser(s.apiSavedViewsDefaultGet))
+	s.mux.HandleFunc("PUT /api/v1/saved-views/{id}/default", s.requireViewUser(s.apiSavedViewsDefaultSet))
+	s.mux.HandleFunc("DELETE /api/v1/saved-views/default", s.requireViewUser(s.apiSavedViewsDefaultClear))
 
 	s.mux.HandleFunc("GET /api/v1/issues", s.requireScope(s.apiIssuesList))
 	s.mux.HandleFunc("POST /api/v1/issues/bulk", s.requireScope(s.apiIssuesBulk))
