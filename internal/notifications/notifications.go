@@ -4,6 +4,7 @@
 package notifications
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -17,6 +18,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"text/template"
 	"time"
 
 	"github.com/philippdormann/splat/internal/database"
@@ -303,6 +305,36 @@ func genericPayload(a webhooks.Alert) []byte {
 		"timestamp":      a.Timestamp.UTC().Format(time.RFC3339),
 	})
 	return b
+}
+
+// renderGenericTemplate renders a user-supplied body template with the alert
+// fields available under their lower-case names (project, environment, kind,
+// exception_type, message, event_count, issue_url, timestamp, is_new,
+// reopened, level). The rendered bytes are sent verbatim, so the template is
+// responsible for producing valid JSON if the receiver expects it.
+func renderGenericTemplate(tmpl string, a webhooks.Alert) ([]byte, error) {
+	t, err := template.New("body").Parse(tmpl)
+	if err != nil {
+		return nil, err
+	}
+	data := map[string]any{
+		"project":        a.ProjectName,
+		"environment":    a.Environment,
+		"kind":           kindOf(a),
+		"exception_type": a.ExceptionType,
+		"message":        a.Message,
+		"event_count":    a.EventCount,
+		"issue_url":      a.IssueURL,
+		"timestamp":      a.Timestamp.UTC().Format(time.RFC3339),
+		"is_new":         a.IsNew,
+		"reopened":       a.Reopened,
+		"level":          a.Level,
+	}
+	var buf bytes.Buffer
+	if err := t.Execute(&buf, data); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 func kindOf(a webhooks.Alert) string {
@@ -1144,7 +1176,16 @@ func (s *Store) deliver(ctx context.Context, in Integration, override RoutingOve
 		for k, v := range override.ExtraHeaders {
 			headers[k] = v
 		}
-		body := genericPayload(alert)
+		var body []byte
+		if tmpl := credsString(in.Credentials, "body_template"); tmpl != "" {
+			rendered, err := renderGenericTemplate(tmpl, alert)
+			if err != nil {
+				return false, fmt.Errorf("render body template: %w", err)
+			}
+			body = rendered
+		} else {
+			body = genericPayload(alert)
+		}
 		hdrs := map[string]string{}
 		for k, v := range headers {
 			hdrs[k] = v

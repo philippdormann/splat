@@ -1061,7 +1061,8 @@
               {:else if editingIntegration.provider === "generic"}
                 <div class="space-y-1"><label class="text-xs" for="url-13">URL</label><Input id="url-13" bind:value={editingIntegration.creds.url} placeholder="https://ops.example.com/hook" /></div>
                 <div class="space-y-1"><label class="text-xs" for="secret-blank-keeps-unsigned-14">Secret (blank keeps/unsigned)</label><Input id="secret-blank-keeps-unsigned-14" type="password" bind:value={editingIntegration.creds.secret} placeholder="leave blank to keep" /></div>
-                <p class="text-xs text-muted-foreground">Custom headers can be set per rule via extra_headers.</p>
+                <div class="space-y-1"><label class="text-xs" for="body-template-14">Body template (optional)</label><textarea id="body-template-14" class="min-h-[96px] w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs" bind:value={editingIntegration.creds.body_template} placeholder={'{"project":"{{.project}}","message":"{{.message}}"}'}></textarea></div>
+                <p class="text-xs text-muted-foreground">Go template over alert fields (project, environment, kind, exception_type, message, event_count, issue_url, timestamp, is_new, reopened, level). Leave blank for the default JSON payload. Custom headers can be set per rule via extra_headers.</p>
               {:else}
                 <div class="space-y-1"><label class="text-xs" for="webhook-url-15">Webhook URL</label><Input id="webhook-url-15" bind:value={editingIntegration.creds.url} placeholder="https://…" /></div>
               {/if}
