@@ -322,15 +322,12 @@ export const api = {
   projectFeedback: (id: number | string) =>
     req<{ items: FeedbackItem[] }>(`/api/v1/projects/${id}/feedback`),
 
-  projectFeedback: (id: number | string) =>
-    req<{ items: FeedbackItem[] }>(`/api/v1/projects/${id}/feedback`),
-
   projectNPlusOne: (id: number | string, period: string) =>
     req<{ period: string; items: NPlusOneEntry[] }>(`/api/v1/projects/${id}/n-plus-one?period=${encodeURIComponent(period)}`),
 
   projectRepo: (id: number | string) =>
     req<RepoConfig | null>(`/api/v1/projects/${id}/repo`),
-  saveProjectRepo: (id: number | string, input: { provider: string; baseUrl?: string; owner: string; repo: string; token?: string; labels?: string[]; titlePrefix?: string; footer?: string }) =>
+  saveProjectRepo: (id: number | string, input: { provider: string; baseUrl?: string; owner: string; repo: string; branch?: string; token?: string; labels?: string[]; titlePrefix?: string; footer?: string }) =>
     req<RepoConfig>(`/api/v1/projects/${id}/repo`, {
       method: "PUT",
       body: JSON.stringify(input),
