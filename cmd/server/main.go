@@ -24,6 +24,7 @@ import (
 	"github.com/philippdormann/splat/internal/dashboard"
 	"github.com/philippdormann/splat/internal/database"
 	"github.com/philippdormann/splat/internal/events"
+	"github.com/philippdormann/splat/internal/feedback"
 	"github.com/philippdormann/splat/internal/httpserver"
 	"github.com/philippdormann/splat/internal/invites"
 	"github.com/philippdormann/splat/internal/issues"
@@ -215,6 +216,7 @@ func main() {
 		SSO:           ssoProvider,
 		SavedViews:    savedviews.NewStore(db),
 		Logs:          logs.NewStore(db),
+		Feedback:      feedback.NewStore(db),
 		Traces:        traces.NewStore(db),
 		Crons:         cronStore,
 		RepoLinks:     repoLinks,

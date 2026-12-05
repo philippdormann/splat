@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { AreaChart } from "layerchart";
   import { Activity, HeartPulse, Timer, Trophy, Zap, CircleDot, Gauge, TriangleAlert } from "lucide-svelte";
-  import { api, type ProjectOverview, type SessionSummary, type LatencySummary, type PerformanceSummary, type WebVitalsSummary } from "$lib/api";
+  import { api, type ProjectOverview, type SessionSummary, type LatencySummary, type PerformanceSummary, type WebVitalsSummary, type FeedbackItem } from "$lib/api";
   import { loadPersisted, savePersisted } from "$lib/persisted";
   import { normalizePerformancePeriod } from "$lib/period";
   import { formatDuration as fmtDuration } from "$lib/time";
@@ -44,6 +44,7 @@
   let latency: LatencySummary | null = null;
   let perf: PerformanceSummary | null = null;
   let wv: WebVitalsSummary | null = null;
+  let fbItems: FeedbackItem[] = [];
   let error = "";
 
   function tierColor(pct: number | null): string {
@@ -111,18 +112,20 @@
   async function load() {
     error = "";
     try {
-      const [ov, sess, lat, pf, w] = await Promise.all([
+      const [ov, sess, lat, pf, w, f] = await Promise.all([
         api.projectOverview(projectId, period),
         api.projectSessionSummary(projectId, period),
         api.projectLatency(projectId, period),
         api.projectPerformance(projectId, period),
         api.projectWebVitals(projectId, period),
+        api.projectFeedback(projectId),
       ]);
       data = ov;
       sessions = sess;
       latency = lat;
       perf = pf;
       wv = w;
+      fbItems = f.items ?? [];
     } catch (e) {
       error = e instanceof Error ? e.message : "Failed to load overview.";
     }
@@ -376,6 +379,33 @@
                 <div><p class="text-2xl font-semibold tabular-nums">{wv.ttfbP75.toFixed(0)} ms</p><p class="text-muted-foreground text-xs">TTFB</p></div>
               </div>
               <p class="mt-1 text-xs text-muted-foreground">{wv.count.toLocaleString()} transactions with measurements</p>
+            {/if}
+          </Card.Content>
+        </Card.Root>
+      </div>
+
+      <div class="min-w-0 xl:col-span-4">
+        <Card.Root class="gap-0">
+          <Card.Header>
+            <div class="flex items-center gap-2">
+              <Activity class="text-muted-foreground size-4" />
+              <Card.Title class="text-sm">User feedback</Card.Title>
+            </div>
+            <Card.Description>Feedback submitted through the Sentry SDK feedback widget.</Card.Description>
+          </Card.Header>
+          <Card.Content>
+            {#if fbItems.length === 0}
+              <p class="py-6 text-center text-sm text-muted-foreground">No feedback yet.</p>
+            {:else}
+              <div class="divide-y divide-border">
+                {#each fbItems.slice(0, 10) as f}
+                  <div class="py-2 text-sm">
+                    <p class="font-medium">{f.name || "Anonymous"} <span class="text-muted-foreground text-xs">{f.email}</span></p>
+                    <p class="text-muted-foreground">{f.message}</p>
+                    {#if f.url}<p class="text-xs text-muted-foreground">{f.url}</p>{/if}
+                  </div>
+                {/each}
+              </div>
             {/if}
           </Card.Content>
         </Card.Root>

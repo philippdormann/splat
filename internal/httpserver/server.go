@@ -19,6 +19,7 @@ import (
 	"github.com/philippdormann/splat/internal/dashboard"
 	"github.com/philippdormann/splat/internal/database"
 	"github.com/philippdormann/splat/internal/events"
+	"github.com/philippdormann/splat/internal/feedback"
 	"github.com/philippdormann/splat/internal/ingestion"
 	"github.com/philippdormann/splat/internal/invites"
 	"github.com/philippdormann/splat/internal/issues"
@@ -62,6 +63,7 @@ type Server struct {
 	SSO           *sso.Provider // nil disables single sign-on
 	SavedViews    *savedviews.Store
 	Logs          *logs.Store
+	Feedback      *feedback.Store
 	Traces        *traces.Store
 	Crons         *crons.Store
 	RepoLinks     *repolink.Store
@@ -233,6 +235,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/latency", s.requireScope(s.apiProjectLatency))
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/performance", s.requireScope(s.apiProjectPerformance))
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/web-vitals", s.requireScope(s.apiProjectWebVitals))
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/feedback", s.requireScope(s.apiProjectFeedback))
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/n-plus-one", s.requireScope(s.apiProjectNPlusOne))
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/sessions/summary", s.requireScope(s.apiProjectSessionSummary))
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/crons", s.requireScope(s.apiProjectCronsList))

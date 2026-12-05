@@ -21,6 +21,7 @@ import (
 	"github.com/philippdormann/splat/internal/apikeys"
 	"github.com/philippdormann/splat/internal/crons"
 	"github.com/philippdormann/splat/internal/events"
+	"github.com/philippdormann/splat/internal/feedback"
 	"github.com/philippdormann/splat/internal/issues"
 	"github.com/philippdormann/splat/internal/logs"
 	"github.com/philippdormann/splat/internal/metrics"
@@ -44,6 +45,7 @@ type Handler struct {
 	Logs          *logs.Store     // optional: nil drops log items
 	Traces        *traces.Store   // optional: nil drops transaction items
 	Crons         *crons.Store    // optional: nil drops check-in items
+	Feedback      *feedback.Store // optional: nil drops feedback items
 	Quotas        *quotas.Store   // optional: nil disables spike protection
 	Metrics       *metrics.Registry
 	Logger        *slog.Logger
@@ -202,6 +204,57 @@ func (h *Handler) Envelope(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			continue
+		case "feedback":
+			if h.Feedback == nil {
+				h.skipped("feedback")
+				continue
+			}
+			ev, err := sentryprotocol.ParseEventPayload(item.Payload)
+			if err != nil {
+				h.Logger.Warn("feedback item parse failed", "project", project.Slug, "error", err)
+				continue
+			}
+			fb := feedback.Entry{
+				EventID:     ev.EventID,
+				Environment: ev.Environment,
+				CreatedAt:   time.Now().UTC(),
+			}
+			// Extract Sentry's contexts.feedback fields.
+			if len(ev.Contexts) > 0 {
+				var wrapper struct {
+					Feedback struct {
+						Name              string `json:"name"`
+						Email             string `json:"email"`
+						Message           string `json:"message"`
+						Comments          string `json:"comments"`
+						URL               string `json:"url"`
+						AssociatedEventID string `json:"associated_event_id"`
+					} `json:"feedback"`
+				}
+				if err := json.Unmarshal(ev.Contexts, &wrapper); err == nil {
+					f := wrapper.Feedback
+					if f.Message == "" {
+						f.Message = f.Comments
+					}
+					fb.Name = f.Name
+					fb.Email = f.Email
+					fb.Message = f.Message
+					fb.URL = f.URL
+					// Try to link to an issue if the associated event was ingested.
+					if f.AssociatedEventID != "" && h.Issues != nil {
+						// best-effort: look up issue by event id not available; leave 0
+					}
+				}
+			}
+			if fb.Message == "" {
+				fb.Message = ev.Message.Text
+			}
+			if _, err := h.Feedback.Insert(project.ID, project.DefaultEnvironment, fb.EventID, fb.Name, fb.Email, fb.Message, fb.URL, fb.Environment, 0); err != nil {
+				h.Logger.Error("feedback insert failed", "project", project.Slug, "error", err)
+			} else {
+				h.counted("splat_feedback_ingested_total")
+			}
+			continue
 		case "check_in":
 			if h.Crons == nil {
 				h.skipped("check_in")
@@ -221,7 +274,7 @@ func (h *Handler) Envelope(w http.ResponseWriter, r *http.Request) {
 		case "event", "":
 		default:
 			// Accepted but not stored: attachments, profiles, replays,
-			// client reports, feedback, metrics, minidumps.
+			// client reports, metrics, minidumps.
 			// Counted so operators can see what their SDKs are sending.
 			h.skipped(item.Header.Type)
 			continue

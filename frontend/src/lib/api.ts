@@ -319,6 +319,12 @@ export const api = {
   projectWebVitals: (id: number | string, period: string) =>
     req<WebVitalsSummary>(`/api/v1/projects/${id}/web-vitals?period=${encodeURIComponent(period)}`),
 
+  projectFeedback: (id: number | string) =>
+    req<{ items: FeedbackItem[] }>(`/api/v1/projects/${id}/feedback`),
+
+  projectFeedback: (id: number | string) =>
+    req<{ items: FeedbackItem[] }>(`/api/v1/projects/${id}/feedback`),
+
   projectNPlusOne: (id: number | string, period: string) =>
     req<{ period: string; items: NPlusOneEntry[] }>(`/api/v1/projects/${id}/n-plus-one?period=${encodeURIComponent(period)}`),
 
@@ -1298,6 +1304,30 @@ export interface WebVitalsSummary {
   clsP75: number;
   fcpP75: number;
   ttfbP75: number;
+}
+
+export interface FeedbackItem {
+  id: number;
+  eventId: string;
+  name: string;
+  email: string;
+  message: string;
+  url: string;
+  environment: string;
+  createdAt: string;
+  associatedIssueId: number;
+}
+
+export interface FeedbackItem {
+  id: number;
+  eventId: string;
+  name: string;
+  email: string;
+  message: string;
+  url: string;
+  environment: string;
+  createdAt: string;
+  associatedIssueId: number;
 }
 
 export interface NPlusOneEntry {
