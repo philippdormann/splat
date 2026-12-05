@@ -316,6 +316,9 @@ export const api = {
   projectPerformance: (id: number | string, period: string) =>
     req<PerformanceSummary>(`/api/v1/projects/${id}/performance?period=${encodeURIComponent(period)}`),
 
+  projectWebVitals: (id: number | string, period: string) =>
+    req<WebVitalsSummary>(`/api/v1/projects/${id}/web-vitals?period=${encodeURIComponent(period)}`),
+
   projectNPlusOne: (id: number | string, period: string) =>
     req<{ period: string; items: NPlusOneEntry[] }>(`/api/v1/projects/${id}/n-plus-one?period=${encodeURIComponent(period)}`),
 
@@ -1285,6 +1288,16 @@ export interface PerformanceSummary {
   failureRate: number;
   byName: { name: string; count: number; failures: number; failureRate: number }[];
   timeseries: { bucket: string; count: number; failures: number }[];
+}
+
+export interface WebVitalsSummary {
+  period: string;
+  count: number;
+  lcpP75: number;
+  inpP75: number;
+  clsP75: number;
+  fcpP75: number;
+  ttfbP75: number;
 }
 
 export interface NPlusOneEntry {

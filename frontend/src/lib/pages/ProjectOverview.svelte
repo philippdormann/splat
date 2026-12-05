@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { AreaChart } from "layerchart";
   import { Activity, HeartPulse, Timer, Trophy, Zap, CircleDot, Gauge, TriangleAlert } from "lucide-svelte";
-  import { api, type ProjectOverview, type SessionSummary, type LatencySummary, type PerformanceSummary } from "$lib/api";
+  import { api, type ProjectOverview, type SessionSummary, type LatencySummary, type PerformanceSummary, type WebVitalsSummary } from "$lib/api";
   import { loadPersisted, savePersisted } from "$lib/persisted";
   import { normalizePerformancePeriod } from "$lib/period";
   import { formatDuration as fmtDuration } from "$lib/time";
@@ -43,6 +43,7 @@
   let sessions: SessionSummary | null = null;
   let latency: LatencySummary | null = null;
   let perf: PerformanceSummary | null = null;
+  let wv: WebVitalsSummary | null = null;
   let error = "";
 
   function tierColor(pct: number | null): string {
@@ -110,16 +111,18 @@
   async function load() {
     error = "";
     try {
-      const [ov, sess, lat, pf] = await Promise.all([
+      const [ov, sess, lat, pf, w] = await Promise.all([
         api.projectOverview(projectId, period),
         api.projectSessionSummary(projectId, period),
         api.projectLatency(projectId, period),
         api.projectPerformance(projectId, period),
+        api.projectWebVitals(projectId, period),
       ]);
       data = ov;
       sessions = sess;
       latency = lat;
       perf = pf;
+      wv = w;
     } catch (e) {
       error = e instanceof Error ? e.message : "Failed to load overview.";
     }
@@ -345,6 +348,34 @@
                   {/each}
                 </div>
               {/if}
+            {/if}
+          </Card.Content>
+        </Card.Root>
+      </div>
+
+      <div class="min-w-0 xl:col-span-4">
+        <Card.Root class="gap-0">
+          <Card.Header>
+            <div class="flex items-center gap-2">
+              <Gauge class="text-muted-foreground size-4" />
+              <Card.Title class="text-sm">Web Vitals (p75)</Card.Title>
+            </div>
+            <Card.Description>Core Web Vitals from stored browser transactions.</Card.Description>
+          </Card.Header>
+          <Card.Content>
+            {#if !wv}
+              <Skeleton class="h-14 w-full" />
+            {:else if wv.count === 0}
+              <p class="py-6 text-center text-sm text-muted-foreground">No browser transaction measurements yet — enable SDK tracing with Web Vitals.</p>
+            {:else}
+              <div class="flex flex-wrap items-baseline gap-x-6 gap-y-1 text-sm">
+                <div><p class="text-2xl font-semibold tabular-nums">{wv.lcpP75.toFixed(0)} ms</p><p class="text-muted-foreground text-xs">LCP</p></div>
+                <div><p class="text-2xl font-semibold tabular-nums">{wv.inpP75.toFixed(0)} ms</p><p class="text-muted-foreground text-xs">INP</p></div>
+                <div><p class="text-2xl font-semibold tabular-nums">{wv.clsP75.toFixed(3)}</p><p class="text-muted-foreground text-xs">CLS</p></div>
+                <div><p class="text-2xl font-semibold tabular-nums">{wv.fcpP75.toFixed(0)} ms</p><p class="text-muted-foreground text-xs">FCP</p></div>
+                <div><p class="text-2xl font-semibold tabular-nums">{wv.ttfbP75.toFixed(0)} ms</p><p class="text-muted-foreground text-xs">TTFB</p></div>
+              </div>
+              <p class="mt-1 text-xs text-muted-foreground">{wv.count.toLocaleString()} transactions with measurements</p>
             {/if}
           </Card.Content>
         </Card.Root>

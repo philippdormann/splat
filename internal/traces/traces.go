@@ -126,6 +126,7 @@ func (s *Store) Insert(projectID int64, defaultEnv string, txn *sentryprotocol.T
 		env = defaultEnv
 	}
 	tc := txn.Trace()
+	lcp, inp, cls, fcp, ttfb := txn.WebVitals()
 	start, _ := parseTime(txn.StartTimestamp)
 	end, ok := parseTime(txn.Timestamp)
 	if !ok {
@@ -165,14 +166,14 @@ func (s *Store) Insert(projectID int64, defaultEnv string, txn *sentryprotocol.T
 		var id int64
 		err := s.db.QueryRow(`INSERT INTO transactions
 			(event_id, project_id, name, trace_id, span_id, status, platform, release, environment,
-			 start_timestamp, timestamp, duration_ms, span_count)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 start_timestamp, timestamp, duration_ms, span_count, lcp_ms, inp_ms, cls, fcp_ms, ttfb_ms)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (event_id) DO NOTHING
 			RETURNING id`,
 			eventID, projectID, name, tc.TraceID, tc.SpanID, tc.Status, txn.Platform,
 			release, env,
 			start.UTC().Format(time.RFC3339Nano), end.UTC().Format(time.RFC3339Nano),
-			durationMS, len(spans)).Scan(&id)
+			durationMS, len(spans), nullFloat(lcp), nullFloat(inp), nullFloat(cls), nullFloat(fcp), nullFloat(ttfb)).Scan(&id)
 		if err != nil {
 			// DO NOTHING yields no row on conflict: already stored.
 			if strings.Contains(err.Error(), "no rows") {
@@ -184,13 +185,13 @@ func (s *Store) Insert(projectID int64, defaultEnv string, txn *sentryprotocol.T
 	}
 	res, err := s.db.Exec(`INSERT INTO transactions
 		(event_id, project_id, name, trace_id, span_id, status, platform, release, environment,
-		 start_timestamp, timestamp, duration_ms, span_count)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 start_timestamp, timestamp, duration_ms, span_count, lcp_ms, inp_ms, cls, fcp_ms, ttfb_ms)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (event_id) DO NOTHING`,
 		eventID, projectID, name, tc.TraceID, tc.SpanID, tc.Status, txn.Platform,
 		release, env,
 		start.UTC().Format(time.RFC3339Nano), end.UTC().Format(time.RFC3339Nano),
-		durationMS, len(spans))
+		durationMS, len(spans), nullFloat(lcp), nullFloat(inp), nullFloat(cls), nullFloat(fcp), nullFloat(ttfb))
 	if err != nil {
 		return err
 	}

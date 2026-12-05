@@ -148,6 +148,29 @@ type Transaction struct {
 	Timestamp      json.RawMessage `json:"timestamp"` // end timestamp
 	Contexts       json.RawMessage `json:"contexts"`
 	Spans          Spans           `json:"spans"`
+	Measurements   json.RawMessage `json:"measurements"`
+}
+
+// WebVitals extracts LCP/INP/CLS/FCP/TTFB from a transaction's measurements.
+// Missing or malformed values come back as zero.
+func (t *Transaction) WebVitals() (lcp, inp, cls, fcp, ttfb float64) {
+	if len(t.Measurements) == 0 {
+		return
+	}
+	var m map[string]struct {
+		Value float64 `json:"value"`
+		Unit  string  `json:"unit"`
+	}
+	if err := json.Unmarshal(t.Measurements, &m); err != nil {
+		return
+	}
+	get := func(key string) float64 {
+		if v, ok := m[key]; ok {
+			return v.Value
+		}
+		return 0
+	}
+	return get("lcp"), get("inp"), get("cls"), get("fcp"), get("ttfb")
 }
 
 // TraceContext is the decoded contexts.trace object.

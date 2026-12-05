@@ -378,6 +378,40 @@ func (s *Server) apiProjectNPlusOne(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"period": period, "items": out})
 }
 
+// apiProjectWebVitals serves p75 of each Core Web Vital from stored
+// transactions that reported them.
+func (s *Server) apiProjectWebVitals(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if _, err := s.Projects.Get(id); err != nil {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if !s.canAccessProject(r, id) {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if s.Traces == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "traces not configured")
+		return
+	}
+	period, since := overviewPeriod(r)
+	sum, err := s.Traces.WebVitals(id, since)
+	if err != nil {
+		s.Logger.Error("project web vitals", "error", err)
+		writeAPIError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"period": period, "count": sum.Count,
+		"lcpP75": sum.LCP, "inpP75": sum.INP, "clsP75": sum.CLS,
+		"fcpP75": sum.FCP, "ttfbP75": sum.TTFB,
+	})
+}
+
 func (s *Server) apiProjectTraceDetail(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
