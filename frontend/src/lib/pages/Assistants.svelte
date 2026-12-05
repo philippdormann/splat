@@ -18,6 +18,9 @@
   let showNew = false;
   let newName = "";
   let newScopes: string[] = ["read"];
+  let projects: { id: number; name: string }[] = [];
+  let restrictProjects = false;
+  let selectedProjectIds: number[] = [];
   let freshToken = "";
   let copied = false;
   let toDisconnect: MCPConnection | null = null;
@@ -25,6 +28,7 @@
   async function load() {
     try {
       data = await api.mcpConnections();
+      projects = await api.projects();
     } catch (e) {
       error = e instanceof Error ? e.message : "Could not load connected assistants.";
     }
@@ -38,15 +42,37 @@
       : [...newScopes, scope];
   }
 
+  function toggleProject(id: number) {
+    selectedProjectIds = selectedProjectIds.includes(id)
+      ? selectedProjectIds.filter((p) => p !== id)
+      : [...selectedProjectIds, id];
+  }
+
+  function projectName(id: number): string {
+    return projects.find((p) => p.id === id)?.name ?? `#${id}`;
+  }
+
+  function projectScopeLabel(c: MCPConnection): string {
+    const ids = c.projectIds ?? (c.projectId != null ? [c.projectId] : null);
+    if (!ids || ids.length === 0) return "all projects";
+    return ids.map(projectName).join(", ");
+  }
+
   async function connect(e: Event) {
     e.preventDefault();
     if (!newName.trim()) return;
     busy = "connect";
     try {
-      const created = await api.createMCPConnection({ name: newName.trim(), scopes: newScopes });
+      const created = await api.createMCPConnection({
+        name: newName.trim(),
+        scopes: newScopes,
+        projectIds: restrictProjects ? selectedProjectIds : null,
+      });
       freshToken = created.token ?? "";
       newName = "";
       newScopes = ["read"];
+      restrictProjects = false;
+      selectedProjectIds = [];
       showNew = false;
       await load();
       toast.success("Assistant connected — copy the token now, it will never be shown again.");
@@ -162,7 +188,7 @@
               <div class="flex flex-wrap items-center justify-between gap-2 p-2 text-xs">
                 <span>
                   <span class="font-medium">{c.name}</span>
-                  <span class="block font-mono text-muted-foreground">{c.prefix}… · {c.scopes.join(", ")} · created {relTime(c.createdAt)} · used {relTime(c.lastUsedAt)}</span>
+                  <span class="block font-mono text-muted-foreground">{c.prefix}… · {c.scopes.join(", ")} · {projectScopeLabel(c)} · created {relTime(c.createdAt)} · used {relTime(c.lastUsedAt)}</span>
                 </span>
                 <Button size="sm" variant="outline" on:click={() => (toDisconnect = c)}>Disconnect</Button>
               </div>
@@ -186,8 +212,31 @@
                 </div>
                 <p class="text-xs text-muted-foreground">Write includes everything read can do, plus triage actions. Leave it off unless the assistant needs to make changes.</p>
               </div>
+              <div class="space-y-1">
+                <p class="text-xs">Project access</p>
+                <label class="flex items-center gap-1.5 text-sm">
+                  <input type="checkbox" bind:checked={restrictProjects} />
+                  Restrict to specific projects
+                </label>
+                {#if restrictProjects}
+                  <div class="max-h-32 overflow-y-auto rounded-md border border-border p-2 text-xs">
+                    {#each projects as p}
+                      <label class="flex items-center gap-1.5">
+                        <input type="checkbox" checked={selectedProjectIds.includes(p.id)} on:change={() => toggleProject(p.id)} />
+                        {p.name}
+                      </label>
+                    {/each}
+                    {#if projects.length === 0}
+                      <p class="text-muted-foreground">No projects yet.</p>
+                    {/if}
+                  </div>
+                  <p class="text-xs text-muted-foreground">Leave unchecked projects inaccessible to this assistant. Select at least one.</p>
+                {:else}
+                  <p class="text-xs text-muted-foreground">All projects you can access.</p>
+                {/if}
+              </div>
               <div class="flex gap-2">
-                <Button type="submit" size="sm" disabled={busy === "connect" || newScopes.length === 0}>{busy === "connect" ? "Connecting…" : "Connect assistant"}</Button>
+                <Button type="submit" size="sm" disabled={busy === "connect" || newScopes.length === 0 || (restrictProjects && selectedProjectIds.length === 0)}>{busy === "connect" ? "Connecting…" : "Connect assistant"}</Button>
                 <Button size="sm" variant="outline" on:click={() => (showNew = false)}>Cancel</Button>
               </div>
             </form>

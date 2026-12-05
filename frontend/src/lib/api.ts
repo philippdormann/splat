@@ -878,6 +878,8 @@ export interface MCPConnection {
   name: string;
   prefix: string;
   scopes: string[];
+  projectIds?: number[] | null;
+  projectId?: number | null;
   createdAt: string;
   lastUsedAt?: string;
   token?: string;
@@ -890,6 +892,8 @@ export interface MCPConnections extends MCPSettings {
 export interface MCPConnectionInput {
   name: string;
   scopes: string[];
+  projectId?: number | null;
+  projectIds?: number[] | null;
 }
 
 export interface StorageUsage {
