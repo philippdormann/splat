@@ -233,6 +233,7 @@ func (s *Server) routes() {
 	s.mux.Handle("POST /api/v1/passkeys/register/begin", rateLimit(twofaLimiter, s.requireSession(s.apiPasskeyRegisterBegin)))
 	s.mux.Handle("POST /api/v1/passkeys/register/finish", rateLimit(twofaLimiter, s.requireSession(s.apiPasskeyRegisterFinish)))
 	s.mux.Handle("DELETE /api/v1/passkeys/{id}", s.requireSession(s.apiPasskeyDelete))
+	s.mux.Handle("PATCH /api/v1/passkeys/{id}", s.requireSession(s.apiPasskeyRename))
 	s.mux.Handle("POST /api/v1/passkeys/passwordless/enable", rateLimit(twofaLimiter, s.requireSession(s.apiPasskeyPasswordlessEnable)))
 	s.mux.Handle("POST /api/v1/passkeys/passwordless/disable", rateLimit(twofaLimiter, s.requireSession(s.apiPasskeyPasswordlessDisable)))
 	s.mux.Handle("POST /api/v1/passkeys/recovery-codes/regenerate", rateLimit(twofaLimiter, s.requireSession(s.apiPasskeyRecoveryRegenerate)))

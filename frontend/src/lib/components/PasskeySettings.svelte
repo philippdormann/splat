@@ -75,6 +75,23 @@
     }
   }
 
+  async function rename(passkey: PasskeyRecord) {
+    const next = window.prompt("New name for this passkey:", passkey.name);
+    if (next === null) return;
+    const trimmed = next.trim();
+    if (!trimmed || trimmed === passkey.name) return;
+    busy = `rename-${passkey.id}`;
+    try {
+      await api.passkeyRename(passkey.id, trimmed);
+      await load();
+      toast.success("Passkey renamed.");
+    } catch (err) {
+      toast.error(message(err, "Could not rename the passkey."));
+    } finally {
+      busy = "";
+    }
+  }
+
   async function enablePasswordless(e: Event) {
     e.preventDefault();
     busy = "enable";
@@ -178,9 +195,14 @@
                     <Button size="sm" variant="outline" on:click={() => (pendingDelete = null)}>Cancel</Button>
                   </div>
                 {:else}
-                  <Button size="sm" variant="outline" on:click={() => (pendingDelete = passkey)} aria-label={`Remove passkey ${passkey.name}`}>
-                    <Trash2 class="size-3.5" /> Remove
-                  </Button>
+                  <div class="flex items-center gap-2">
+                    <Button size="sm" variant="outline" disabled={busy !== ""} on:click={() => rename(passkey)} aria-label={`Rename passkey ${passkey.name}`}>
+                      Rename
+                    </Button>
+                    <Button size="sm" variant="outline" on:click={() => (pendingDelete = passkey)} aria-label={`Remove passkey ${passkey.name}`}>
+                      <Trash2 class="size-3.5" /> Remove
+                    </Button>
+                  </div>
                 {/if}
               </li>
             {/each}

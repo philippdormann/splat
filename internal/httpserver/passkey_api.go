@@ -126,6 +126,34 @@ func (s *Server) apiPasskeyDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+func (s *Server) apiPasskeyRename(w http.ResponseWriter, r *http.Request) {
+	if !s.passkeyEnabled(w) {
+		return
+	}
+	userID, ok := s.passkeyUser(r)
+	if !ok {
+		writeAPIError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	var input struct {
+		Name string `json:"name"`
+	}
+	if !decodeJSON(r, &input) || input.Name == "" {
+		writeAPIError(w, http.StatusBadRequest, "name is required")
+		return
+	}
+	if err := s.Passkeys.Rename(userID, id, input.Name); err != nil {
+		writeAPIError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 // jsonString quotes a value for embedding in an audit detail string.
 func jsonString(v string) string {
 	b, _ := json.Marshal(v)

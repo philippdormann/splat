@@ -471,6 +471,26 @@ func (s *PasskeyStore) Delete(userID, passkeyID int64) error {
 	return nil
 }
 
+// Rename updates the display name of a passkey owned by userID.
+func (s *PasskeyStore) Rename(userID, passkeyID int64, name string) error {
+	if !s.Enabled() {
+		return errors.New("passkeys are not available")
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return errors.New("name is required")
+	}
+	res, err := s.db.Exec(`UPDATE passkeys SET name = ? WHERE id = ? AND user_id = ?`, name, passkeyID, userID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n != 1 {
+		return errors.New("passkey not found")
+	}
+	return nil
+}
+
 // ResetAll removes every passkey, handle and recovery code for a user and
 // restores password login. Used by admins to recover a locked-out account.
 func (s *PasskeyStore) ResetAll(userID int64) error {

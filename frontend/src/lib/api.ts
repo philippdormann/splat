@@ -81,6 +81,8 @@ export const api = {
     }),
   passkeyDelete: (id: number) =>
     req<{ ok: boolean }>(`/api/v1/passkeys/${id}`, { method: "DELETE" }),
+  passkeyRename: (id: number, name: string) =>
+    req<{ ok: boolean }>(`/api/v1/passkeys/${id}`, { method: "PATCH", body: JSON.stringify({ name }) }),
   passkeyLoginBegin: (conditional = false) =>
     req<PasskeyLoginBegin>("/api/v1/passkeys/login/begin", {
       method: "POST",
