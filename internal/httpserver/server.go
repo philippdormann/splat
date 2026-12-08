@@ -54,6 +54,7 @@ type IssueCloser interface {
 
 type Server struct {
 	Auth          *auth.Store
+	Passkeys      *auth.PasskeyStore // nil disables WebAuthn endpoints
 	Projects      *projects.Store
 	Issues        *issues.Store
 	Events        *events.Store
@@ -202,6 +203,10 @@ func (s *Server) routes() {
 	// read vs write API-key scopes enforced per endpoint.
 	s.mux.Handle("POST /api/v1/login", s.loginRateLimit(http.HandlerFunc(s.apiLogin)))
 	s.mux.Handle("POST /api/v1/login/2fa", rateLimit(s.loginIPLimiter, http.HandlerFunc(s.apiLogin2FA)))
+	s.mux.Handle("POST /api/v1/passkeys/login/begin", rateLimit(s.loginIPLimiter, http.HandlerFunc(s.apiPasskeyLoginBegin)))
+	s.mux.Handle("POST /api/v1/passkeys/login/finish", rateLimit(s.loginIPLimiter, http.HandlerFunc(s.apiPasskeyLoginFinish)))
+	s.mux.Handle("POST /api/v1/passkeys/login/recovery", s.loginRateLimit(http.HandlerFunc(s.apiPasskeyLoginRecovery)))
+	s.mux.HandleFunc("GET /api/v1/passkeys/config", s.apiPasskeyConfig)
 	s.mux.HandleFunc("GET /api/v1/me", s.apiMe)
 	s.mux.HandleFunc("PATCH /api/v1/me", s.apiMeUpdate)
 	s.mux.HandleFunc("POST /api/v1/logout", s.apiLogout)
@@ -220,6 +225,17 @@ func (s *Server) routes() {
 	s.mux.Handle("POST /api/v1/2fa/setup/confirm", rateLimit(twofaLimiter, http.HandlerFunc(s.api2FASetupConfirm)))
 	s.mux.Handle("POST /api/v1/2fa/disable", rateLimit(twofaLimiter, http.HandlerFunc(s.api2FADisable)))
 	s.mux.Handle("POST /api/v1/2fa/recovery-codes/regenerate", rateLimit(twofaLimiter, http.HandlerFunc(s.api2FARegenerateCodes)))
+
+	// Passkeys: manage your own credentials in Settings → Security. The
+	// ceremony endpoints share the 2FA limiter (they mint and redeem
+	// single-use challenges); login ceremonies share the login limiter.
+	s.mux.HandleFunc("GET /api/v1/passkeys/status", s.requireSession(s.apiPasskeyStatus))
+	s.mux.Handle("POST /api/v1/passkeys/register/begin", rateLimit(twofaLimiter, s.requireSession(s.apiPasskeyRegisterBegin)))
+	s.mux.Handle("POST /api/v1/passkeys/register/finish", rateLimit(twofaLimiter, s.requireSession(s.apiPasskeyRegisterFinish)))
+	s.mux.Handle("DELETE /api/v1/passkeys/{id}", s.requireSession(s.apiPasskeyDelete))
+	s.mux.Handle("POST /api/v1/passkeys/passwordless/enable", rateLimit(twofaLimiter, s.requireSession(s.apiPasskeyPasswordlessEnable)))
+	s.mux.Handle("POST /api/v1/passkeys/passwordless/disable", rateLimit(twofaLimiter, s.requireSession(s.apiPasskeyPasswordlessDisable)))
+	s.mux.Handle("POST /api/v1/passkeys/recovery-codes/regenerate", rateLimit(twofaLimiter, s.requireSession(s.apiPasskeyRecoveryRegenerate)))
 
 	// Instance security policy (2FA enforcement): same visibility as the
 	// other instance settings.
@@ -331,6 +347,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PUT /api/v1/users/{id}/role", s.requireAdmin(s.apiUsersSetRole))
 	s.mux.HandleFunc("PUT /api/v1/users/{id}/password", s.requireAdmin(s.apiUsersSetPassword))
 	s.mux.HandleFunc("POST /api/v1/users/{id}/2fa/reset", s.requireAdmin(s.apiUsersReset2FA))
+	s.mux.HandleFunc("POST /api/v1/users/{id}/passkeys/reset", s.requireAdmin(s.apiUsersResetPasskeys))
 	s.mux.HandleFunc("GET /api/v1/audit-log", s.requireAdmin(s.apiAuditList))
 	s.mux.HandleFunc("GET /api/v1/teams", s.requireAdmin(s.apiTeamsList))
 	s.mux.HandleFunc("POST /api/v1/teams", s.requireAdmin(s.apiTeamsCreate))

@@ -12,12 +12,24 @@ import (
 type twoFAEmailKind string
 
 const (
-	twoFAEnabled      twoFAEmailKind = "enabled"
-	twoFADisabled     twoFAEmailKind = "disabled"
-	twoFAReset        twoFAEmailKind = "reset"
-	twoFACodesRolled  twoFAEmailKind = "codes_rolled"
-	twoFATooManyCodes twoFAEmailKind = "too_many_wrong_codes"
+	twoFAEnabled           twoFAEmailKind = "enabled"
+	twoFADisabled          twoFAEmailKind = "disabled"
+	twoFAReset             twoFAEmailKind = "reset"
+	twoFACodesRolled       twoFAEmailKind = "codes_rolled"
+	twoFATooManyCodes      twoFAEmailKind = "too_many_wrong_codes"
+	passkeyAdded           twoFAEmailKind = "passkey_added"
+	passkeyRemoved         twoFAEmailKind = "passkey_removed"
+	passkeyPasswordlessOn  twoFAEmailKind = "passkey_passwordless_enabled"
+	passkeyPasswordlessOff twoFAEmailKind = "passkey_passwordless_disabled"
+	passkeyCodesRolled     twoFAEmailKind = "passkey_codes_regenerated"
+	passkeysReset          twoFAEmailKind = "passkeys_reset"
 )
+
+// notifyPasskeyChange reuses the best-effort security-email path so a
+// passkey change is announced exactly like a TOTP change.
+func (s *Server) notifyPasskeyChange(userID int64, kind twoFAEmailKind) {
+	s.notify2FAChange(userID, kind)
+}
 
 // notify2FAChange emails the affected user (when they have an address) about
 // a change to their second factor or a run of rejected codes.
@@ -58,6 +70,24 @@ func (s *Server) twoFAEmail(userID int64, kind twoFAEmailKind) (subject, body st
 	case twoFATooManyCodes:
 		return "Multiple failed two-factor attempts",
 			fmt.Sprintf("Hi %s,\n\nWe rejected several incorrect two-factor codes for your Splat account at %s.\nIf someone else is trying to sign in as you, change your password or contact your administrator.\n", username, at)
+	case passkeyAdded:
+		return "Passkey added",
+			fmt.Sprintf("Hi %s,\n\nA passkey was added to your Splat account at %s.\nIf this was not you, remove it under Security settings immediately.\n", username, at)
+	case passkeyRemoved:
+		return "Passkey removed",
+			fmt.Sprintf("Hi %s,\n\nA passkey was removed from your Splat account at %s.\n", username, at)
+	case passkeyPasswordlessOn:
+		return "Password sign-in disabled for your account",
+			fmt.Sprintf("Hi %s,\n\nYour Splat account now signs in with a passkey at %s.\nTen single-use recovery codes were generated; store them somewhere safe in case you lose all your devices.\n", username, at)
+	case passkeyPasswordlessOff:
+		return "Password sign-in restored for your account",
+			fmt.Sprintf("Hi %s,\n\nPassword sign-in was restored for your Splat account at %s.\nYour passkey recovery codes were discarded.\n", username, at)
+	case passkeyCodesRolled:
+		return "Passkey recovery codes replaced",
+			fmt.Sprintf("Hi %s,\n\nYour Splat passkey recovery codes were replaced at %s.\nThe old codes no longer work; store the new ones somewhere safe.\n", username, at)
+	case passkeysReset:
+		return "Passkeys reset by an administrator",
+			fmt.Sprintf("Hi %s,\n\nAn administrator removed all passkeys and passkey recovery codes from your Splat account at %s.\nAsk them for a new password before signing in again.\n", username, at)
 	default:
 		return "Two-factor authentication security notice", fmt.Sprintf("Hi %s,\n", username)
 	}

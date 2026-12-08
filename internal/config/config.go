@@ -3,6 +3,8 @@ package config
 
 import (
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -39,6 +41,13 @@ type Config struct {
 	// check unless the ID token asserts MFA via amr/acr. Off by default so
 	// existing deployments keep trusting the provider as before.
 	OIDCTrustProviderMFA bool
+	// PasskeyRPID overrides the WebAuthn Relying Party ID. By default it is
+	// the hostname of SPLAT_PUBLIC_URL (without scheme or port).
+	PasskeyRPID string
+	// PasskeyOrigins overrides the allowed WebAuthn origins (comma-separated).
+	// By default only SPLAT_PUBLIC_URL's origin is accepted. Add an entry per
+	// additional domain that serves this instance's UI.
+	PasskeyOrigins []string
 	// CookieSecure marks the session cookie Secure. True by default;
 	// set SPLAT_COOKIE_SECURE=false for plaintext local http dev only.
 	CookieSecure bool
@@ -97,7 +106,9 @@ func Load() (Config, error) {
 		NPlusOneEnabled:                getenvBool("SPLAT_N_PLUS_ONE_ENABLED", true),
 		NPlusOneMinQueries:             getenvPositiveInt("SPLAT_N_PLUS_ONE_MIN_QUERIES", 3),
 		NPlusOneMaxSpans:               getenvPositiveInt("SPLAT_N_PLUS_ONE_MAX_SPANS", 500),
-		OIDCTrustProviderMFA:           getenvBool("SPLAT_OIDC_TRUST_PROVIDER_MFA", false)}
+		OIDCTrustProviderMFA:           getenvBool("SPLAT_OIDC_TRUST_PROVIDER_MFA", false),
+		PasskeyRPID:                    strings.TrimSpace(getenv("SPLAT_WEBAUTHN_RPID", "")),
+		PasskeyOrigins:                 splitCSV(getenv("SPLAT_WEBAUTHN_ORIGINS", ""))}
 	if c.SessionSecret == "" {
 		return c, fmt.Errorf("SPLAT_SESSION_SECRET must be set (random 32+ byte string)")
 	}
@@ -116,6 +127,35 @@ func Load() (Config, error) {
 		return c, fmt.Errorf("unknown SPLAT_DB_DRIVER %q (want sqlite or postgres)", c.DBDriver)
 	}
 	return c, nil
+}
+
+// WebAuthnRP derives the passkey Relying Party ID and the origins whose
+// ceremonies this instance accepts. The RP ID is the public host without a
+// port; browsers require a registrable domain (or localhost) and reject bare
+// IP addresses. The origin keeps the port, so local HTTPS-on-8080 setups
+// still work. Explicit overrides allow multi-domain deployments.
+func (c Config) WebAuthnRP() (string, []string, error) {
+	u, err := url.Parse(strings.TrimSuffix(c.PublicURL, "/"))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "", nil, fmt.Errorf("SPLAT_PUBLIC_URL must be an absolute URL for passkeys (got %q)", c.PublicURL)
+	}
+	rpID := u.Hostname()
+	if override := strings.TrimSpace(c.PasskeyRPID); override != "" {
+		rpID = override
+	}
+	origins := []string{u.Scheme + "://" + u.Host}
+	if len(c.PasskeyOrigins) > 0 {
+		origins = append([]string(nil), c.PasskeyOrigins...)
+	}
+	// A host:port is not a valid RP ID; strip it from the default too in
+	// case a nonstandard PublicURL slipped through.
+	if h, _, err := net.SplitHostPort(rpID); err == nil {
+		rpID = h
+	}
+	if rpID == "" {
+		return "", nil, fmt.Errorf("cannot determine passkey Relying Party ID from %q", c.PublicURL)
+	}
+	return rpID, origins, nil
 }
 
 // getenv reads a SPLAT_* variable, falling back when unset.

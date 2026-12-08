@@ -1354,6 +1354,198 @@
         }
       }
     },
+    "/api/v1/passkeys/config": {
+      "get": {
+        "summary": "Whether passkeys are available and the WebAuthn relying party ID",
+        "security": [],
+        "responses": {
+          "200": { "description": "enabled and rpId." }
+        }
+      }
+    },
+    "/api/v1/passkeys/status": {
+      "get": {
+        "summary": "Current user's passkeys and passwordless status",
+        "responses": {
+          "200": { "description": "Credential list, passwordless flag and remaining recovery codes." },
+          "401": { "description": "No valid session." }
+        }
+      }
+    },
+    "/api/v1/passkeys/register/begin": {
+      "post": {
+        "summary": "Start registering a passkey",
+        "responses": {
+          "200": { "description": "publicKey creation options and a single-use ceremony token." },
+          "401": { "description": "No valid session." },
+          "404": { "description": "Passkeys are unavailable." }
+        }
+      }
+    },
+    "/api/v1/passkeys/register/finish": {
+      "post": {
+        "summary": "Finish registering a passkey",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["ceremony", "credential"],
+                "properties": {
+                  "ceremony": { "type": "string" },
+                  "name": { "type": "string" },
+                  "credential": { "type": "object", "description": "PublicKeyCredential JSON from navigator.credentials.create." }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Passkey stored." },
+          "400": { "description": "Invalid or replayed ceremony, or invalid attestation." }
+        }
+      }
+    },
+    "/api/v1/passkeys/{id}": {
+      "delete": {
+        "summary": "Remove one of your passkeys",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "responses": {
+          "200": { "description": "Passkey removed." },
+          "400": { "description": "Passkey not found, or it is the last one on a passwordless account." }
+        }
+      }
+    },
+    "/api/v1/passkeys/login/begin": {
+      "post": {
+        "summary": "Start a discoverable passkey login (optionally conditional/autofill)",
+        "security": [],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": { "conditional": { "type": "boolean" } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "publicKey request options, mediation and a single-use ceremony token." }
+        }
+      }
+    },
+    "/api/v1/passkeys/login/finish": {
+      "post": {
+        "summary": "Complete a passkey login; issues a session directly",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["ceremony", "credential"],
+                "properties": {
+                  "ceremony": { "type": "string" },
+                  "credential": { "type": "object", "description": "PublicKeyCredential JSON from navigator.credentials.get." }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Signed in; session cookie set." },
+          "401": { "description": "Invalid assertion, expired ceremony or unknown credential." }
+        }
+      }
+    },
+    "/api/v1/passkeys/login/recovery": {
+      "post": {
+        "summary": "Sign in to a passwordless account with a single-use passkey recovery code",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["username", "code"],
+                "properties": {
+                  "username": { "type": "string" },
+                  "code": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Signed in; session cookie set." },
+          "401": { "description": "Invalid recovery code." }
+        }
+      }
+    },
+    "/api/v1/passkeys/passwordless/enable": {
+      "post": {
+        "summary": "Opt into passwordless sign-in; returns ten one-time recovery codes",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "type": "object", "required": ["password"], "properties": { "password": { "type": "string" } } }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Password sign-in disabled; recoveryCodes shown once." },
+          "400": { "description": "No passkey registered yet." },
+          "401": { "description": "Invalid password." }
+        }
+      }
+    },
+    "/api/v1/passkeys/passwordless/disable": {
+      "post": {
+        "summary": "Restore password sign-in and discard passkey recovery codes",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "type": "object", "required": ["password"], "properties": { "password": { "type": "string" } } }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Password sign-in restored." }
+        }
+      }
+    },
+    "/api/v1/passkeys/recovery-codes/regenerate": {
+      "post": {
+        "summary": "Replace a passwordless account's single-use recovery codes",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "type": "object", "required": ["password"], "properties": { "password": { "type": "string" } } }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "New recoveryCodes shown once." }
+        }
+      }
+    },
+    "/api/v1/users/{id}/passkeys/reset": {
+      "post": {
+        "summary": "Admin: remove a user's passkeys and recovery codes and restore password sign-in",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "responses": {
+          "200": { "description": "Passkeys reset; set a new password for the user." }
+        }
+      }
+    },
     "/api/v1/2fa/status": {
       "get": {
         "summary": "Current user's 2FA status",

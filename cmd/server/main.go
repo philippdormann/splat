@@ -150,6 +150,20 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Passkeys are tied to the public host and origin. A misconfiguration
+	// disables the feature with a warning rather than taking the tracker
+	// offline; password/SSO sign-in keeps working.
+	var passkeyStore *auth.PasskeyStore
+	rpID, origins, err := cfg.WebAuthnRP()
+	if err != nil {
+		logger.Warn("passkeys disabled", "error", err)
+	} else if passkeyStore, err = auth.NewPasskeyStore(db, cfg.SessionSecret, rpID, origins); err != nil {
+		logger.Warn("passkeys disabled", "error", err)
+		passkeyStore = nil
+	} else {
+		logger.Info("passkeys configured", "rpId", rpID, "origins", origins)
+	}
+
 	notif := notifications.NewStore(db, logger, cfg.SessionSecret)
 	// Seal any legacy plaintext integration secrets written before
 	// at-rest encryption (best-effort: alerts still work without it).
@@ -254,6 +268,7 @@ func main() {
 
 	srv, err := httpserver.New(&httpserver.Server{
 		Auth:          authStore,
+		Passkeys:      passkeyStore,
 		Projects:      projectStore,
 		Issues:        issueStore,
 		Events:        events.NewStore(db),

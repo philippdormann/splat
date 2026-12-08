@@ -164,15 +164,17 @@ func (s *Store) DeleteSessionsForUser(userID int64) error {
 // --- user management (admin callers only; enforced in httpserver) ---
 
 type User struct {
-	ID          int64
-	Username    string
-	Role        string
-	CreatedAt   string
-	TOTPEnabled bool
-	Email       string
-	SSO         bool
-	LastLogin   string
-	IsPrimary   bool
+	ID           int64
+	Username     string
+	Role         string
+	CreatedAt    string
+	TOTPEnabled  bool
+	Email        string
+	SSO          bool
+	LastLogin    string
+	IsPrimary    bool
+	PasskeyCount int
+	Passwordless bool
 }
 
 // RoleOf returns the instance role for a user id ("admin"/"member").
@@ -246,7 +248,9 @@ func (s *Store) SetClock24h(userID int64, value *bool) error {
 
 func (s *Store) ListUsers() ([]User, error) {
 	rows, err := s.db.Query(`SELECT id, username, role, created_at, email, last_login, (sso_subject IS NOT NULL),
-		EXISTS(SELECT 1 FROM user_totp WHERE user_id = users.id AND enabled) AS totp_enabled
+		EXISTS(SELECT 1 FROM user_totp WHERE user_id = users.id AND enabled) AS totp_enabled,
+		(SELECT COUNT(*) FROM passkeys WHERE user_id = users.id) AS passkey_count,
+		password_disabled
 		FROM users ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -260,17 +264,17 @@ func (s *Store) ListUsers() ([]User, error) {
 		var u User
 		var email, lastLogin sql.NullString
 		if s.db.IsPostgres() {
-			var sso, totp bool
-			if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.CreatedAt, &email, &lastLogin, &sso, &totp); err != nil {
+			var sso, totp, passwordless bool
+			if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.CreatedAt, &email, &lastLogin, &sso, &totp, &u.PasskeyCount, &passwordless); err != nil {
 				return nil, err
 			}
-			u.SSO, u.TOTPEnabled = sso, totp
+			u.SSO, u.TOTPEnabled, u.Passwordless = sso, totp, passwordless
 		} else {
-			var sso, enabled int
-			if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.CreatedAt, &email, &lastLogin, &sso, &enabled); err != nil {
+			var sso, enabled, passwordless int
+			if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.CreatedAt, &email, &lastLogin, &sso, &enabled, &u.PasskeyCount, &passwordless); err != nil {
 				return nil, err
 			}
-			u.SSO, u.TOTPEnabled = sso != 0, enabled != 0
+			u.SSO, u.TOTPEnabled, u.Passwordless = sso != 0, enabled != 0, passwordless != 0
 		}
 		u.Email = email.String
 		u.LastLogin = lastLogin.String

@@ -77,6 +77,7 @@ func (s *Server) writeMe(w http.ResponseWriter, userID int64) {
 		"role":          s.Auth.RoleOf(userID),
 		"totpEnabled":   s.Auth.TOTPEnabled(userID),
 		"totpRequired":  s.Auth.TOTPRequired(),
+		"passwordless":  s.Passkeys.Passwordless(userID),
 		// nil (JSON null) tells the SPA to derive 12h/24h from the locale.
 		"clock24h": s.Auth.Clock24h(userID),
 	})
@@ -144,11 +145,12 @@ func (s *Server) apiLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userID, err := s.Auth.Authenticate(input.Username, input.Password)
-	if err != nil {
+	if err != nil || s.Passkeys.Passwordless(userID) {
 		// One generic failure for every rejected login: unknown account,
 		// wrong password, or an account whose password cannot be used (e.g.
-		// SSO-only). None of those states may be revealed before a correct
-		// password, and even then the response stays the same.
+		// SSO-only or passwordless). None of those states may be revealed
+		// before a correct password, and even then the response stays the
+		// same.
 		s.auditAs(0, input.Username, clientIP(r), audit.LoginFailed, "user", "", `{"via":"password"}`)
 		writeAPIError(w, http.StatusUnauthorized, "invalid username or password")
 		return

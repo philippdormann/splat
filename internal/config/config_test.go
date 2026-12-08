@@ -25,6 +25,49 @@ func TestLoadReadsSplatEnv(t *testing.T) {
 	}
 }
 
+func TestWebAuthnRP(t *testing.T) {
+	t.Setenv("SPLAT_SESSION_SECRET", "test-secret-0123456789abcdef01234567")
+	t.Setenv("SPLAT_PUBLIC_URL", "https://errors.example.com")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rpID, origins, err := c.WebAuthnRP()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rpID != "errors.example.com" || !reflect.DeepEqual(origins, []string{"https://errors.example.com"}) {
+		t.Fatalf("derived rp = %q, origins = %v", rpID, origins)
+	}
+
+	t.Setenv("SPLAT_PUBLIC_URL", "http://localhost:8080")
+	c, _ = Load()
+	rpID, origins, err = c.WebAuthnRP()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rpID != "localhost" || !reflect.DeepEqual(origins, []string{"http://localhost:8080"}) {
+		t.Fatalf("local rp = %q, origins = %v", rpID, origins)
+	}
+
+	t.Setenv("SPLAT_WEBAUTHN_RPID", "splat.example.com")
+	t.Setenv("SPLAT_WEBAUTHN_ORIGINS", "https://splat.example.com, https://alt.example.com")
+	c, _ = Load()
+	rpID, origins, err = c.WebAuthnRP()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rpID != "splat.example.com" || !slices.Equal(origins, []string{"https://splat.example.com", "https://alt.example.com"}) {
+		t.Fatalf("overridden rp = %q, origins = %v", rpID, origins)
+	}
+
+	t.Setenv("SPLAT_PUBLIC_URL", "not-a-url")
+	c, _ = Load()
+	if _, _, err := c.WebAuthnRP(); err == nil {
+		t.Fatal("expected an error for a non-absolute public URL")
+	}
+}
+
 func TestLoadReadsSelfDSN(t *testing.T) {
 	t.Setenv("SPLAT_SESSION_SECRET", "test-secret-0123456789abcdef01234567")
 	t.Setenv("SPLAT_SELF_DSN", " https://key@errors.example.com/1 ")

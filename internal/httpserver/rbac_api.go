@@ -16,7 +16,7 @@ import (
 // granted to them directly or through a team.
 
 func rbacUserJSON(u auth.User) map[string]any {
-	return map[string]any{"id": u.ID, "username": u.Username, "role": u.Role, "createdAt": u.CreatedAt, "totpEnabled": u.TOTPEnabled, "email": u.Email, "sso": u.SSO, "lastLogin": u.LastLogin, "isPrimary": u.IsPrimary}
+	return map[string]any{"id": u.ID, "username": u.Username, "role": u.Role, "createdAt": u.CreatedAt, "totpEnabled": u.TOTPEnabled, "email": u.Email, "sso": u.SSO, "lastLogin": u.LastLogin, "isPrimary": u.IsPrimary, "passkeyCount": u.PasskeyCount, "passwordless": u.Passwordless}
 }
 
 func (s *Server) apiUsersList(w http.ResponseWriter, r *http.Request) {
