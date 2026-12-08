@@ -196,6 +196,16 @@ func (s *Store) UsernameOf(userID int64) string {
 	return username
 }
 
+// EmailOf returns the user's address for security notices. Unset email and
+// unknown users both read as empty, and callers skip the send.
+func (s *Store) EmailOf(userID int64) string {
+	var email sql.NullString
+	if err := s.db.QueryRow(`SELECT email FROM users WHERE id = ?`, userID).Scan(&email); err != nil {
+		return ""
+	}
+	return email.String
+}
+
 // Clock24h returns the user's explicit clock-format preference. nil means
 // unset: the viewer's language/locale decides 12h vs 24h. Missing users and
 // query errors fail closed to the locale default, like the other accessors.

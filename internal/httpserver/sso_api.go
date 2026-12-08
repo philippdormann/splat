@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -19,8 +20,10 @@ import (
 // one provider from SPLAT_OIDC_* env vars. First login auto-provisions
 // a member: an existing issuer+subject links straight in, otherwise the
 // verified email matches (and links) a pre-created account, otherwise a
-// fresh member is created. Local TOTP is bypassed for SSO sessions —
-// MFA, if any, lives at the identity provider.
+// fresh member is created. By default local TOTP is bypassed for SSO
+// sessions — MFA, if any, lives at the identity provider. With
+// SPLAT_OIDC_TRUST_PROVIDER_MFA on, an ID token that does not assert MFA
+// (amr/acr) must finish a local TOTP step before a session is issued.
 
 // ssoEnabled reports whether SSO can actually be used: a configured
 // provider is only exposed after its metadata has been discovered.
@@ -100,6 +103,22 @@ func (s *Server) apiSSOCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.syncSSORole(r, &user, &claims)
+	if s.OIDCTrustProviderMFA && !claims.MFAAsserted() {
+		// No session yet: the signed challenge carries the SSO proof to
+		// the local 2FA step (or to inline enrollment if no factor exists).
+		challenge, err := s.Auth.IssueLoginChallenge(user.ID)
+		if err != nil {
+			s.Logger.Error("sso second factor", "error", err)
+			s.ssoFail(w, r, "server")
+			return
+		}
+		q := url.Values{"challenge": {challenge}, "username": {user.Username}}
+		if !s.Auth.TOTPEnabled(user.ID) {
+			q.Set("enroll", "1")
+		}
+		http.Redirect(w, r, "/login?"+q.Encode(), http.StatusFound)
+		return
+	}
 	token, expires, err := s.Auth.CreateSession(user.ID)
 	if err != nil {
 		s.Logger.Error("sso session", "error", err)

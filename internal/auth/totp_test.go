@@ -223,6 +223,39 @@ func TestTOTPRequiredFlag(t *testing.T) {
 	}
 }
 
+func Test2FAFailureCounterAlertsOncePerWindow(t *testing.T) {
+	s := totpTestStore(t, "test-secret-1234567890")
+	id := mustUser(t, s, "guessed")
+
+	for i := 1; i < twoFAFailureAlertAfter; i++ {
+		if s.Record2FAFailure(id) {
+			t.Fatalf("alert on failure %d, before threshold", i)
+		}
+	}
+	if !s.Record2FAFailure(id) {
+		t.Fatalf("no alert at threshold %d", twoFAFailureAlertAfter)
+	}
+	if s.Record2FAFailure(id) {
+		t.Fatal("second alert in the same window")
+	}
+
+	s.Clear2FAFailures(id)
+	if s.Record2FAFailure(id) {
+		t.Fatal("alert immediately after a successful verification clears the counter")
+	}
+
+	// A window older than the alert window starts a fresh counter even if
+	// the stored attempt count is already at the threshold.
+	stale := time.Now().UTC().Add(-2 * twoFAFailureWindow).Format(time.RFC3339Nano)
+	if _, err := s.db.Exec(`UPDATE user_2fa_failures SET window_started_at = ?, attempts = ?, notified_at = '' WHERE user_id = ?`,
+		stale, twoFAFailureAlertAfter-1, id); err != nil {
+		t.Fatal(err)
+	}
+	if s.Record2FAFailure(id) {
+		t.Fatal("stale window must not alert")
+	}
+}
+
 func TestListUsersIncludesTOTP(t *testing.T) {
 	s := totpTestStore(t, "test-secret-1234567890")
 	id := mustUser(t, s, "frank")

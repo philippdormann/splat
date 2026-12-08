@@ -41,6 +41,15 @@
       error = ssoErrors[ssoError] ?? "Single sign-on failed.";
       window.history.replaceState({}, "", "/login");
     }
+    // An SSO login that needs the local second factor arrives here with a
+    // signed challenge instead of a session (provider MFA not asserted).
+    const pendingChallenge = params.get("challenge");
+    if (pendingChallenge) {
+      challenge = pendingChallenge;
+      enrollRequired = params.get("enroll") === "1";
+      username = params.get("username") ?? "";
+      window.history.replaceState({}, "", "/login");
+    }
     try {
       sso = await api.ssoConfig();
     } catch {

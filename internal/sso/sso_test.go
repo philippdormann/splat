@@ -435,3 +435,54 @@ func TestRunDiscoveryCancelDuringRequest(t *testing.T) {
 		t.Fatal("in-flight discovery blocked shutdown")
 	}
 }
+
+func TestMFAAssertionFromClaims(t *testing.T) {
+	cases := []struct {
+		name string
+		c    Claims
+		want bool
+	}{
+		{"no claims", Claims{}, false},
+		{"password only", Claims{AMR: []string{"pwd"}}, false},
+		{"email only", Claims{AMR: []string{"email"}}, false},
+		{"amr mfa", Claims{AMR: []string{"pwd", "mfa"}}, true},
+		{"amr otp", Claims{AMR: []string{"otp"}}, true},
+		{"amr webauthn", Claims{AMR: []string{"pwd", "webauthn"}}, true},
+		{"amr hardware key", Claims{AMR: []string{"hwk"}}, true},
+		{"acr aal2", Claims{ACR: "aal2"}, true},
+		{"acr mfa case insensitive", Claims{ACR: " MFA "}, true},
+		{"acr microsoft", Claims{ACR: "http://schemas.microsoft.com/claims/multipleauthn"}, true},
+		{"acr single factor", Claims{ACR: "aal1"}, false},
+		{"acr lookalike", Claims{ACR: "https://example.com/not-mfa"}, false},
+	}
+	for _, tc := range cases {
+		if got := tc.c.MFAAsserted(); got != tc.want {
+			t.Errorf("%s: MFAAsserted = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestMFAAssertionParsedFromIDToken(t *testing.T) {
+	f := newFakeIdP(t)
+	p := testProvider(t, f)
+	ctx := context.Background()
+
+	tok := f.idToken(map[string]any{"amr": []any{"pwd", "otp"}, "acr": "aal2"})
+	c, err := p.VerifyIDToken(ctx, tok, "test-nonce")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.AMR) != 2 || c.AMR[1] != "otp" || c.ACR != "aal2" || !c.MFAAsserted() {
+		t.Fatalf("claims = %+v", c)
+	}
+
+	// A single-string amr and a malformed acr do not assert MFA by accident.
+	tok = f.idToken(map[string]any{"amr": "pwd", "acr": map[string]any{"level": "mfa"}})
+	c, err = p.VerifyIDToken(ctx, tok, "test-nonce")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.AMR) != 1 || c.AMR[0] != "pwd" || c.ACR != "" || c.MFAAsserted() {
+		t.Fatalf("claims = %+v", c)
+	}
+}

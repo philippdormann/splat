@@ -101,6 +101,26 @@ func TestLoadOIDCAdditionalTrustedAudiencesAlias(t *testing.T) {
 	}
 }
 
+func TestLoadOIDCTrustProviderMFA(t *testing.T) {
+	t.Setenv("SPLAT_SESSION_SECRET", "test-secret-0123456789abcdef01234567")
+	t.Setenv("SPLAT_OIDC_TRUST_PROVIDER_MFA", "")
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if c.OIDCTrustProviderMFA {
+		t.Fatal("provider MFA trust must default to false")
+	}
+	t.Setenv("SPLAT_OIDC_TRUST_PROVIDER_MFA", "true")
+	c, err = Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !c.OIDCTrustProviderMFA {
+		t.Fatal("SPLAT_OIDC_TRUST_PROVIDER_MFA=true ignored")
+	}
+}
+
 func TestLoadRequiresSessionSecret(t *testing.T) {
 	t.Setenv("SPLAT_SESSION_SECRET", "")
 	if _, err := Load(); err == nil {

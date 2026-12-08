@@ -355,6 +355,170 @@ func TestSSOBypassesLocalTOTP(t *testing.T) {
 	}
 }
 
+// ssoCallbackNoSession runs the browser flow up to the callback and returns
+// its response, without assuming a session was issued.
+func ssoCallbackNoSession(t *testing.T, s *Server, f *fakeOIDC) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := get(t, s, "/api/v1/sso/login", "")
+	if rec.Code != http.StatusFound {
+		t.Fatalf("sso login = %d", rec.Code)
+	}
+	loc, err := url.Parse(rec.Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := loc.Query().Get("state")
+	nonce, ok := s.SSO.NonceForState(state)
+	if !ok {
+		t.Fatalf("state = %q", state)
+	}
+	f.claims["nonce"] = nonce
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/sso/callback?code=authcode&state="+url.QueryEscape(state), nil)
+	cb := httptest.NewRecorder()
+	s.Handler().ServeHTTP(cb, req)
+	if cb.Code != http.StatusFound {
+		t.Fatalf("callback = %d %s", cb.Code, cb.Body.String())
+	}
+	return cb
+}
+
+func challengeFromRedirect(t *testing.T, location string) string {
+	t.Helper()
+	u, err := url.Parse(location)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Path != "/login" || u.Query().Get("challenge") == "" {
+		t.Fatalf("not a 2FA redirect: %q", location)
+	}
+	return u.Query().Get("challenge")
+}
+
+func TestSSOTrustProviderMFARequiresLocalFactor(t *testing.T) {
+	s, a, _, _ := fullTestServer(t)
+	s.OIDCTrustProviderMFA = true
+	f := newFakeOIDC(t)
+	attachSSO(t, f, s)
+
+	// No factor yet: the callback redirects to inline enrollment with a
+	// signed challenge and must not set a session cookie.
+	cb := ssoCallbackNoSession(t, s, f)
+	challenge := challengeFromRedirect(t, cb.Header().Get("Location"))
+	if !strings.Contains(cb.Header().Get("Location"), "enroll=1") || hasSessionCookie(cb) {
+		t.Fatalf("enrollment redirect = %q, cookie=%v", cb.Header().Get("Location"), hasSessionCookie(cb))
+	}
+	rec := postJSON(t, s, http.MethodPost, "/api/v1/2fa/setup/begin", "", `{"challenge":"`+challenge+`"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("enroll begin = %d %s", rec.Code, rec.Body.String())
+	}
+	var begun struct {
+		Secret string `json:"secret"`
+	}
+	jsonBody(t, rec.Body.Bytes(), &begun)
+	rec = postJSON(t, s, http.MethodPost, "/api/v1/2fa/setup/confirm", "", `{"challenge":"`+challenge+`","code":"`+totpCode(t, begun.Secret)+`"}`)
+	if rec.Code != http.StatusOK || !hasSessionCookie(rec) {
+		t.Fatalf("enroll confirm = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// A later SSO login with no provider MFA assertion still needs the
+	// local code, this time without enrollment.
+	cb = ssoCallbackNoSession(t, s, f)
+	challenge = challengeFromRedirect(t, cb.Header().Get("Location"))
+	if strings.Contains(cb.Header().Get("Location"), "enroll=1") || hasSessionCookie(cb) {
+		t.Fatalf("2FA redirect = %q, cookie=%v", cb.Header().Get("Location"), hasSessionCookie(cb))
+	}
+	// An arbitrary code cannot complete a challenge without a local factor
+	// check shortcut.
+	rec = postJSON(t, s, http.MethodPost, "/api/v1/login/2fa", "", `{"challenge":"`+challenge+`","code":"bad"}`)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong code = %d, want 401", rec.Code)
+	}
+	rec = postJSON(t, s, http.MethodPost, "/api/v1/login/2fa", "", `{"challenge":"`+challenge+`","code":"`+totpCode(t, begun.Secret)+`"}`)
+	if rec.Code != http.StatusOK || !hasSessionCookie(rec) {
+		t.Fatalf("sso local 2fa = %d %s", rec.Code, rec.Body.String())
+	}
+
+	users, _ := a.ListUsers()
+	if len(users) != 1 || !users[0].TOTPEnabled {
+		t.Fatalf("users = %+v", users)
+	}
+}
+
+func TestSSOTrustProviderMFAHonorsAssertion(t *testing.T) {
+	s, a, _, _ := fullTestServer(t)
+	s.OIDCTrustProviderMFA = true
+	f := newFakeOIDC(t)
+	attachSSO(t, f, s)
+
+	// An existing account with a local factor: an amr that asserts MFA
+	// trusts the provider and issues the session directly.
+	u, _ := a.CreateUser("jane", "password123", auth.RoleMember)
+	if err := a.LinkSSO(u.ID, "sso@example.com", f.issuer, "sso-sub-1"); err != nil {
+		t.Fatal(err)
+	}
+	key, err := a.BeginTOTPSetup(u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := totp.GenerateCode(key.Secret(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.ConfirmTOTPSetup(u.ID, code); err != nil {
+		t.Fatal(err)
+	}
+
+	f.claims["amr"] = []string{"pwd", "otp"}
+	cookie, location := ssoLogin(t, s, f)
+	if location != "/" || cookie == "" {
+		t.Fatalf("amr otp login = %q cookie=%v", location, cookie != "")
+	}
+	f.claims["amr"] = nil
+	f.claims["acr"] = "aal2"
+	cookie, location = ssoLogin(t, s, f)
+	if location != "/" || cookie == "" {
+		t.Fatalf("acr aal2 login = %q cookie=%v", location, cookie != "")
+	}
+
+	// A single-factor assertion is not MFA: local TOTP is required.
+	f.claims["acr"] = "aal1"
+	cb := ssoCallbackNoSession(t, s, f)
+	challenge := challengeFromRedirect(t, cb.Header().Get("Location"))
+	if hasSessionCookie(cb) {
+		t.Fatal("single-factor assertion bypassed local TOTP")
+	}
+	rec := postJSON(t, s, http.MethodPost, "/api/v1/login/2fa", "", `{"challenge":"`+challenge+`","code":"`+code+`"}`)
+	if rec.Code != http.StatusOK || !hasSessionCookie(rec) {
+		t.Fatalf("local 2fa = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestSSODefaultKeepsProviderTrust(t *testing.T) {
+	s, a, _, _ := fullTestServer(t)
+	f := newFakeOIDC(t)
+	attachSSO(t, f, s)
+	u, _ := a.CreateUser("jane", "password123", auth.RoleMember)
+	if err := a.LinkSSO(u.ID, "sso@example.com", f.issuer, "sso-sub-1"); err != nil {
+		t.Fatal(err)
+	}
+	key, err := a.BeginTOTPSetup(u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := totp.GenerateCode(key.Secret(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.ConfirmTOTPSetup(u.ID, code); err != nil {
+		t.Fatal(err)
+	}
+	// No amr/acr claim and trust off: SSO still bypasses local TOTP.
+	cookie, location := ssoLogin(t, s, f)
+	if location != "/" || cookie == "" {
+		t.Fatalf("default sso login = %q cookie=%v", location, cookie != "")
+	}
+}
+
 func TestUnreachableProviderKeepsOtherPathsWorking(t *testing.T) {
 	s, a, _, ps := fullTestServer(t)
 	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))

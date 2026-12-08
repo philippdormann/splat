@@ -289,6 +289,9 @@ func main() {
 		SelfDSN:       cfg.SelfDSN,
 		CookieSecure:  cfg.CookieSecure,
 		Version:       version,
+
+		// Provider MFA trust is opt-in; unset keeps the previous SSO behavior.
+		OIDCTrustProviderMFA: cfg.OIDCTrustProviderMFA,
 	})
 	if err != nil {
 		logger.Error("init http server", "error", err)

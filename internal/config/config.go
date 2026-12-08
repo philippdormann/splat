@@ -35,6 +35,10 @@ type Config struct {
 	// group from OIDCGroupsClaim matches. Empty leaves roles untouched.
 	OIDCAdminGroups []string
 	OIDCGroupsClaim string
+	// OIDCTrustProviderMFA makes SSO logins pass an additional local TOTP
+	// check unless the ID token asserts MFA via amr/acr. Off by default so
+	// existing deployments keep trusting the provider as before.
+	OIDCTrustProviderMFA bool
 	// CookieSecure marks the session cookie Secure. True by default;
 	// set SPLAT_COOKIE_SECURE=false for plaintext local http dev only.
 	CookieSecure bool
@@ -92,7 +96,8 @@ func Load() (Config, error) {
 		OIDCGroupsClaim:                getenvEither("groups", "SPLAT_OIDC_GROUPS_CLAIM", "OIDC_GROUPS_CLAIM"),
 		NPlusOneEnabled:                getenvBool("SPLAT_N_PLUS_ONE_ENABLED", true),
 		NPlusOneMinQueries:             getenvPositiveInt("SPLAT_N_PLUS_ONE_MIN_QUERIES", 3),
-		NPlusOneMaxSpans:               getenvPositiveInt("SPLAT_N_PLUS_ONE_MAX_SPANS", 500)}
+		NPlusOneMaxSpans:               getenvPositiveInt("SPLAT_N_PLUS_ONE_MAX_SPANS", 500),
+		OIDCTrustProviderMFA:           getenvBool("SPLAT_OIDC_TRUST_PROVIDER_MFA", false)}
 	if c.SessionSecret == "" {
 		return c, fmt.Errorf("SPLAT_SESSION_SECRET must be set (random 32+ byte string)")
 	}

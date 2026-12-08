@@ -76,6 +76,32 @@ type Claims struct {
 	Name              string
 	PreferredUsername string
 	Groups            []string
+	// AMR and ACR come from the ID token only: an operator may require
+	// local TOTP unless the provider itself asserts multi-factor auth.
+	AMR []string
+	ACR string
+}
+
+// MFAAsserted reports whether the ID token says the user already passed a
+// second factor. AMR values follow RFC 8176 (otp, sms, hardware/software
+// keys, WebAuthn) plus the widely used "mfa" shorthand; password and email
+// alone are single factors and never count. ACR is matched against the
+// common multi-factor levels, not substring-matched, so a token cannot
+// claim MFA by embedding "mfa" in an unrelated value.
+func (c Claims) MFAAsserted() bool {
+	for _, method := range c.AMR {
+		switch strings.ToLower(strings.TrimSpace(method)) {
+		case "mfa", "otp", "totp", "hotp", "sms", "webauthn", "hwk", "swk", "fido2", "u2f":
+			return true
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(c.ACR)) {
+	case "mfa", "2fa", "2", "aal2", "aal3", "eidas2", "eidas3",
+		"urn:mace:incommon:iap:silver",
+		"http://schemas.microsoft.com/claims/multipleauthn":
+		return true
+	}
+	return false
 }
 
 // Provider caches discovery + signing keys for one issuer.
@@ -230,6 +256,19 @@ func groupsFromClaim(raw json.RawMessage) []string {
 		return []string{s}
 	}
 	return nil
+}
+
+// stringClaim reads a single string claim. Malformed or non-string values
+// are ignored: an unusable ACR never asserts MFA.
+func stringClaim(raw json.RawMessage) string {
+	var s string
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	if json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	return strings.TrimSpace(s)
 }
 
 // discovery fetches and caches the provider metadata.
@@ -621,6 +660,8 @@ func (p *Provider) VerifyIDToken(ctx context.Context, raw, nonce string) (Claims
 		Name: c.Name, PreferredUsername: c.PreferredUsername,
 		EmailVerified: true,
 		Groups:        groupsFromClaim(fields[p.groupsClaim()]),
+		AMR:           groupsFromClaim(fields["amr"]),
+		ACR:           stringClaim(fields["acr"]),
 	}
 	if c.EmailVerified != nil {
 		out.EmailVerified = *c.EmailVerified

@@ -36,7 +36,11 @@ func (s *Server) twofaCaller(r *http.Request, challenge string) (userID int64, v
 	if !valid {
 		return 0, false, false
 	}
-	if !s.Auth.TOTPEnabled(id) && !s.Auth.TOTPRequired() {
+	// A challenge is only minted after a password proof or a verified SSO
+	// login. With provider-MFA trust off, the only challenge worth accepting
+	// is one for an enabled/required factor. With it on, an SSO login may
+	// also use the challenge to enroll a missing local factor.
+	if !s.Auth.TOTPEnabled(id) && !s.Auth.TOTPRequired() && !s.OIDCTrustProviderMFA {
 		return 0, false, false
 	}
 	return id, true, true
@@ -60,21 +64,26 @@ func (s *Server) apiLogin2FA(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusUnauthorized, "login challenge expired - sign in again")
 		return
 	}
-	if s.Auth.TOTPEnabled(userID) {
-		recovery, valid := s.Auth.VerifySecondFactor(userID, input.Code)
-		if !valid {
-			s.auditAs(userID, s.Auth.UsernameOf(userID), clientIP(r), audit.LoginFailed, "user", strconv.FormatInt(userID, 10), `{"via":"2fa"}`)
-			writeAPIError(w, http.StatusUnauthorized, "invalid two-factor code")
-			return
-		}
-		if recovery {
-			s.auditAs(userID, s.Auth.UsernameOf(userID), clientIP(r), audit.Login, "user", strconv.FormatInt(userID, 10), `{"via":"recovery_code"}`)
-		} else {
-			s.auditAs(userID, s.Auth.UsernameOf(userID), clientIP(r), audit.Login, "user", strconv.FormatInt(userID, 10), `{"via":"totp"}`)
-		}
-	} else if s.Auth.TOTPRequired() {
-		writeAPIError(w, http.StatusForbidden, "two-factor setup is required on this instance")
+	if !s.Auth.TOTPEnabled(userID) {
+		// A challenge without a factor can only mean enrollment is due;
+		// completing it with an arbitrary code must never issue a session.
+		writeAPIError(w, http.StatusForbidden, "two-factor setup is required before signing in")
 		return
+	}
+	recovery, valid := s.Auth.VerifySecondFactor(userID, input.Code)
+	if !valid {
+		s.auditAs(userID, s.Auth.UsernameOf(userID), clientIP(r), audit.LoginFailed, "user", strconv.FormatInt(userID, 10), `{"via":"2fa"}`)
+		if s.Auth.Record2FAFailure(userID) {
+			s.notify2FAChange(userID, twoFATooManyCodes)
+		}
+		writeAPIError(w, http.StatusUnauthorized, "invalid two-factor code")
+		return
+	}
+	s.Auth.Clear2FAFailures(userID)
+	if recovery {
+		s.auditAs(userID, s.Auth.UsernameOf(userID), clientIP(r), audit.Login, "user", strconv.FormatInt(userID, 10), `{"via":"recovery_code"}`)
+	} else {
+		s.auditAs(userID, s.Auth.UsernameOf(userID), clientIP(r), audit.Login, "user", strconv.FormatInt(userID, 10), `{"via":"totp"}`)
 	}
 	token, expires, err := s.Auth.CreateSession(userID)
 	if err != nil {
@@ -155,6 +164,7 @@ func (s *Server) api2FASetupConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, audit.TOTPEnabled, "user", strconv.FormatInt(userID, 10), "{}")
+	s.notify2FAChange(userID, twoFAEnabled)
 	// Enrollment during login completes the login: no session exists yet.
 	if viaChallenge {
 		token, expires, err := s.Auth.CreateSession(userID)
@@ -208,6 +218,8 @@ func (s *Server) api2FADisable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, audit.TOTPDisabled, "user", strconv.FormatInt(userID, 10), "{}")
+	s.Auth.Clear2FAFailures(userID)
+	s.notify2FAChange(userID, twoFADisabled)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -233,6 +245,7 @@ func (s *Server) api2FARegenerateCodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, audit.TOTPCodesRolled, "user", strconv.FormatInt(userID, 10), "{}")
+	s.notify2FAChange(userID, twoFACodesRolled)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "recoveryCodes": codes})
 }
 
@@ -251,6 +264,8 @@ func (s *Server) apiUsersReset2FA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, audit.TOTPReset, "user", strconv.FormatInt(id, 10), "{}")
+	s.Auth.Clear2FAFailures(id)
+	s.notify2FAChange(id, twoFAReset)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

@@ -253,6 +253,7 @@ All configuration is environment variables (see `internal/config/config.go`):
 | `SPLAT_OIDC_ADDITIONAL_TRUSTED_AUDIENCES` | - | comma-separated extra `aud` values accepted in ID tokens (alias: `OIDC_ADDITIONAL_TRUSTED_AUDIENCES`); for Zitadel/Keycloak tokens that carry additional audiences |
 | `SPLAT_OIDC_ADMIN_GROUPS` | - | comma/semicolon-separated IdP group names; when set, SSO logins become admins iff a group matches, otherwise members; unset leaves roles untouched (bare `OIDC_ADMIN_GROUPS` also works) |
 | `SPLAT_OIDC_GROUPS_CLAIM` | `groups` | ID-token claim holding the user's groups (bare `OIDC_GROUPS_CLAIM` also works) |
+| `SPLAT_OIDC_TRUST_PROVIDER_MFA` | `false` | require a local TOTP step after SSO unless the ID token asserts MFA via `amr`/`acr`; leave off to keep trusting the provider completely |
 
 ### Self-reporting (dogfooding)
 
@@ -765,6 +766,14 @@ are AES-256-GCM encrypted in the database (keyed by
 `SPLAT_SESSION_SECRET`); recovery codes are stored as hashes. API keys
 are separate automation credentials and are unaffected by 2FA.
 
+With an SMTP integration configured, plain-text security emails go to the
+affected user (when their account has an address) when 2FA is enabled or
+disabled, when an admin resets it, when recovery codes are replaced, and
+after five wrong second-factor codes in a 15-minute window (at most one
+per window). Enabling 2FA also generates the first set of recovery codes;
+replacing them later sends its own notice. Email is best-effort: no SMTP
+setup means the change still succeeds.
+
 **Single sign-on** (generic OIDC: Keycloak, Authentik, Google, …):
 set `SPLAT_OIDC_ISSUER`, `SPLAT_OIDC_CLIENT_ID`, and
 `SPLAT_OIDC_CLIENT_SECRET` (optionally `SPLAT_OIDC_NAME`,
@@ -773,9 +782,16 @@ tokens whose `aud` carries extra audiences), register
 `{SPLAT_PUBLIC_URL}/api/v1/sso/callback` at the provider, and restart.
 First login auto-provisions a member; a matching verified email links
 a pre-created account (admins can set the email at user creation).
-Local TOTP is bypassed for SSO sessions — MFA lives at the provider.
-Admins can disable password login in Settings → General for SSO-only
-mode (refused until a provider is configured, so nobody locks the
+Local TOTP is bypassed for SSO sessions by default — MFA lives at the
+provider. Set `SPLAT_OIDC_TRUST_PROVIDER_MFA=true` to require a local
+TOTP step after SSO unless the ID token itself asserts MFA: an `amr`
+entry of `mfa`, `otp`, `totp`, `hotp`, `sms`, `webauthn`, `hwk`, `swk`,
+`fido2` or `u2f`, or an `acr` of `mfa`, `2fa`, `2`, `aal2`, `aal3`,
+`eidas2`, `eidas3`, `urn:mace:incommon:iap:silver` or
+`http://schemas.microsoft.com/claims/multipleauthn` (case-insensitive).
+Users without a local factor enroll one inline at that point, so the
+setting also works in SSO-only mode. Admins can disable password login in
+Settings → General for SSO-only mode (refused until a provider is configured, so nobody locks the
 instance out). Only RS256 ID tokens are accepted; the flow uses
 HMAC-bound state, nonce, and PKCE, and every SSO sign-in is
 audit-logged.
@@ -837,8 +853,10 @@ backoff/cooldowns across all channels and their independence from
 each other, retention deletion vs. issue summary preservation, and
 multi-user/team access scoping (grants, team grants, admin-only instance
 routes, 404-not-403 for ungranted projects), invites, TOTP 2FA
-(setup/verify/recovery codes, required-2FA enrollment, admin reset), OIDC
-SSO (PKCE/state/nonce, auto-provisioning, email linking), audit logging,
+(setup/verify/recovery codes, required-2FA enrollment, admin reset,
+security emails and wrong-code alerts), OIDC
+SSO (PKCE/state/nonce, auto-provisioning, email linking, amr/acr MFA
+assertions), audit logging,
 ingestion quotas (hourly/daily windows, 429 + breach alerts),
 log/transaction ingestion and
 per-trace assembly, forge issue creation and closure against stub APIs for

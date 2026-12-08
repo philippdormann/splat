@@ -91,6 +91,10 @@ type Server struct {
 	Version       string
 	StartedAt     time.Time
 
+	// OIDCTrustProviderMFA requires a local second factor after SSO unless
+	// the ID token asserts MFA. Off preserves the existing SSO bypass.
+	OIDCTrustProviderMFA bool
+
 	mux            *http.ServeMux
 	ingest         *ingestion.Handler
 	loginIPLimiter *ipRateLimiter
