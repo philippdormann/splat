@@ -320,13 +320,38 @@ func (s *Server) requireInstance(next http.HandlerFunc) http.HandlerFunc {
 }
 
 // requireAdmin restricts an endpoint to the admin session cookie. Used
-// for API key management: keys must never mint, rotate, revoke or delete
-// keys, or a leaked automation key could entrench itself.
+// for API key management: keys must never rotate, revoke or delete keys,
+// or a leaked automation key could entrench itself.
 func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := s.Auth.ValidateSession(auth.SessionTokenFromRequest(r))
 		if !ok || s.Auth.RoleOf(userID) != auth.RoleAdmin {
 			writeAPIError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		next(w, r)
+	}
+}
+
+// requireKeyCreate guards the key-creation endpoint: an admin session or a
+// Bearer key carrying tokens:create. Other key-management routes stay
+// admin-only. The handler derives the parent from the presenting token;
+// the store enforces that every child capability is a subset.
+func (s *Server) requireKeyCreate(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.Auth != nil {
+			if userID, ok := s.Auth.ValidateSession(auth.SessionTokenFromRequest(r)); ok && s.Auth.RoleOf(userID) == auth.RoleAdmin {
+				next(w, r)
+				return
+			}
+		}
+		a := s.authenticateBearer(r)
+		if a.key == nil {
+			writeAPIError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		if !a.key.HasScope(apikeys.ScopeCreateTokens) {
+			writeAPIError(w, http.StatusForbidden, "key lacks tokens:create scope")
 			return
 		}
 		next(w, r)

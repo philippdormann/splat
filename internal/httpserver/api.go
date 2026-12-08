@@ -1898,7 +1898,10 @@ func apiKeyJSON(k apikeys.Key) map[string]any {
 	out := map[string]any{
 		"id": k.ID, "name": k.Name, "prefix": k.Prefix,
 		"projectId": k.ProjectIDJSON(), "scopes": k.Scopes,
-		"expiresAt": k.ExpiresAt, "revoked": k.Revoked,
+		"pluginPermissions": k.PluginPermissions,
+		"createdBy":         k.CreatedByJSON(), "createdByName": k.CreatedByName,
+		"createdByPrefix": k.CreatedByPrefix,
+		"expiresAt":       k.ExpiresAt, "revoked": k.Revoked,
 		"lastUsedAt": k.LastUsed, "createdAt": k.CreatedAt,
 	}
 	if k.Secret != "" {
@@ -1923,10 +1926,11 @@ func (s *Server) apiKeysList(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) apiKeysCreate(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Name      string   `json:"name"`
-		ProjectID *int64   `json:"projectId"`
-		Scopes    []string `json:"scopes"`
-		ExpiresAt string   `json:"expiresAt"`
+		Name              string   `json:"name"`
+		ProjectID         *int64   `json:"projectId"`
+		Scopes            []string `json:"scopes"`
+		PluginPermissions []string `json:"pluginPermissions"`
+		ExpiresAt         string   `json:"expiresAt"`
 	}
 	if !decodeJSON(r, &input) {
 		writeAPIError(w, http.StatusBadRequest, "invalid JSON")
@@ -1940,13 +1944,34 @@ func (s *Server) apiKeysCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		projectID = sql.NullInt64{Int64: *input.ProjectID, Valid: true}
 	}
-	k, err := s.APIKeys.Create(input.Name, projectID, input.Scopes, input.ExpiresAt)
+	// The creator is taken from the presented credential, never from the
+	// request body: a token cannot name a different (more powerful) parent.
+	var parent *apikeys.Key
+	if a := s.authenticate(r); a.key != nil {
+		if !a.key.HasScope(apikeys.ScopeCreateTokens) {
+			writeAPIError(w, http.StatusForbidden, "key lacks tokens:create scope")
+			return
+		}
+		parent = a.key
+	}
+	k, err := s.APIKeys.CreateWith(apikeys.CreateOptions{
+		Name:              input.Name,
+		ProjectID:         projectID,
+		Scopes:            input.Scopes,
+		PluginPermissions: input.PluginPermissions,
+		ExpiresAt:         input.ExpiresAt,
+		Parent:            parent,
+	})
 	if err != nil {
 		s.Logger.Error("create api key", "error", err)
 		writeAPIError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.audit(r, audit.APIKeyChanged, "api_key", strconv.FormatInt(k.ID, 10), `{"op":"create"}`)
+	detail := `{"op":"create"}`
+	if parent != nil {
+		detail = `{"op":"create","parent":` + strconv.FormatInt(parent.ID, 10) + `}`
+	}
+	s.audit(r, audit.APIKeyChanged, "api_key", strconv.FormatInt(k.ID, 10), detail)
 	writeJSON(w, http.StatusCreated, apiKeyJSON(k))
 }
 

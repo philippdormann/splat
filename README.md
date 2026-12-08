@@ -112,8 +112,9 @@ command.
   exception types (SQLite FTS5), filter by project/environment/status
   (including muted), bulk resolve/ignore/mute.
 - **API keys with scopes** - `egt_…` Bearer tokens for automation
-  (`ingest`/`read`/`write`), optionally project-bound and expiring, hashes
-  only on disk, secret shown once.
+  (`ingest`/`read`/`write`/`tokens:create`), optionally project-bound and
+  expiring, hashes only on disk, secret shown once. Tokens can mint
+  narrower children; revoking a parent revokes its whole subtree.
 - **MCP endpoint for AI assistants** - opt-in JSON-RPC endpoint at `/mcp`
   with tools for triage and read-only investigation; assistants use either
   an existing API key or a token approved in the browser on the Assistants
@@ -534,6 +535,21 @@ project's ingestion and reads; instance routes stay admin/unbound) and can
 expire. Only SHA256 hashes are stored - the secret is shown once at
 creation/rotation; rotate, revoke, or delete any time.
 
+**Narrower child tokens.** A key with the `tokens:create` scope can create
+other keys through `POST /api/v1/api-keys` by presenting its own Bearer
+token (admin sessions still create ordinary root keys). The creating token
+is derived from the request credential, never from the body, and is shown
+by name/prefix in Settings and in each key's `createdBy` field. A child can
+never exceed its creator: its scopes and plugin permissions must be
+subsets, its project binding must stay within the creator's binding, and
+its `expiresAt` cannot be later (an unexpiring child of a finite parent is
+refused). Plugin permissions are comma-separated capability keys for
+extension integrations; a child may keep only those its creator has.
+Revoking or deleting a key revokes/deletes its entire subtree, and a child
+stops validating if any ancestor is revoked or expired. Rotation keeps a
+key in its place in the tree; listing, rotation, revocation and deletion
+remain admin-session-only, so a leaked automation key cannot widen itself.
+
 ## MCP server
 
 Splat exposes a [Model Context Protocol](https://modelcontextprotocol.io/)
@@ -829,7 +845,7 @@ internal/traces/       transactions and spans, per-trace assembly
 internal/forge/        GitHub/GitLab/Gitea/Forgejo issue APIs
 internal/repolink/     linked repos and external issue links (storage)
 internal/forgeclose/   durable, throttled closure of linked external issues
-internal/apikeys/      Bearer keys, scopes, expiry, rotation
+internal/apikeys/      Bearer keys, scopes, expiry, rotation, narrower child tokens
 internal/mcp/          assistant connections, one-time tokens, instance switch
 internal/sourcemaps/   upload + dependency-free v3 resolution
 internal/storage/      usage reporting, manual sweep + vacuum

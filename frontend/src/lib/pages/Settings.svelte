@@ -42,7 +42,13 @@
   let projects: { id: number; name: string }[] = [];
   let editingRule: (AlertRuleInput & { id?: number }) | null = null;
   let keys: APIKey[] = [];
-  let newKey = { name: "", projectId: null as number | null, scopes: ["read"] as string[], expiresAt: "" };
+  let newKey = {
+    name: "",
+    projectId: null as number | null,
+    scopes: ["read"] as string[],
+    pluginPermissions: "",
+    expiresAt: "",
+  };
   let freshSecret = "";
   let users: User[] = [];
   let teams: Team[] = [];
@@ -107,7 +113,7 @@
     return users.find((u) => u.id === id)?.username ?? `User ${id}`;
   }
 
-  const allScopes = ["ingest", "read", "write", "releases"];
+  const allScopes = ["ingest", "read", "write", "releases", "tokens:create"];
   const providers = ["telegram", "slack", "discord", "teams", "sheets", "smtp", "generic", "mattermost"];
 
   function credSummary(i: Integration): string {
@@ -410,16 +416,21 @@
     let expires = newKey.expiresAt.trim();
     // Accept a plain date as shorthand for midnight UTC.
     if (/^\d{4}-\d{2}-\d{2}$/.test(expires)) expires += "T00:00:00Z";
+    const perms = newKey.pluginPermissions
+      .split(",")
+      .map((p) => p.trim())
+      .filter(Boolean);
     const k = await api.createAPIKey({
       name: newKey.name,
       projectId: newKey.projectId,
       scopes: newKey.scopes,
+      pluginPermissions: perms,
       expiresAt: expires || undefined,
     });
     freshSecret = k.secret ?? "";
     keys = await api.apiKeys();
     showNewKey = false;
-    newKey = { name: "", projectId: null, scopes: ["read"], expiresAt: "" };
+    newKey = { name: "", projectId: null, scopes: ["read"], pluginPermissions: "", expiresAt: "" };
     toast.success("API key created — copy the secret now, it will never be shown again.");
   }
 
@@ -1175,7 +1186,7 @@
     <CardUI.Root class="gap-0">
       <CardUI.Header>
         <CardUI.Title>API keys</CardUI.Title>
-        <CardUI.Description>Bearer tokens for automation: <span class="font-mono">ingest</span> posts events without a DSN, <span class="font-mono">read</span>/<span class="font-mono">write</span> use the management API without a session, <span class="font-mono">releases</span> opens the release automation route. Optionally bound to one project and with an expiry. Secrets are shown once — only hashes are stored.</CardUI.Description>
+        <CardUI.Description>Bearer tokens for automation: <span class="font-mono">ingest</span> posts events without a DSN, <span class="font-mono">read</span>/<span class="font-mono">write</span> use the management API without a session, <span class="font-mono">releases</span> opens the release automation route. <span class="font-mono">tokens:create</span> mints children that can never exceed the creator; created-by is shown below. Optionally bound to one project and with an expiry. Secrets are shown once — only hashes are stored.</CardUI.Description>
       </CardUI.Header>
       <CardUI.Content>
       <div class="space-y-3">
@@ -1198,7 +1209,7 @@
                 <span>
                   <span class="font-medium">{k.name || "(unnamed)"}</span>
                   {#if k.revoked}<span class="text-destructive"> · revoked</span>{/if}
-                  <span class="block font-mono text-muted-foreground">{k.prefix}… · {k.scopes.join(", ")} · {k.projectId === null ? "all projects" : projectName(k.projectId)}{k.expiresAt ? ` · expires ${k.expiresAt}` : ""}{k.lastUsedAt ? ` · used ${k.lastUsedAt}` : " · never used"}</span>
+                  <span class="block font-mono text-muted-foreground">{k.prefix}… · {k.scopes.join(", ")}{k.pluginPermissions.length ? ` · permissions: ${k.pluginPermissions.join(", ")}` : ""} · {k.projectId === null ? "all projects" : projectName(k.projectId)}{k.createdBy ? ` · created by ${k.createdByName || k.createdByPrefix || `#${k.createdBy}`}` : ""}{k.expiresAt ? ` · expires ${k.expiresAt}` : ""}{k.lastUsedAt ? ` · used ${k.lastUsedAt}` : " · never used"}</span>
                 </span>
                 <span class="flex gap-2">
                   {#if !k.revoked}
@@ -1224,6 +1235,7 @@
                   </select>
                 </div>
                 <div class="space-y-1"><label class="text-xs" for="expires-optional-yyyy-mm-dd-21">Expires (optional, YYYY-MM-DD)</label><Input id="expires-optional-yyyy-mm-dd-21" bind:value={newKey.expiresAt} placeholder="" /></div>
+                <div class="space-y-1"><label class="text-xs" for="key-plugin-permissions">Plugin permissions (comma-separated, optional)</label><Input id="key-plugin-permissions" bind:value={newKey.pluginPermissions} placeholder="releases, alerts" /></div>
               </div>
               <div class="space-y-1">
                 <p class="text-xs">Scopes</p>

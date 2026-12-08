@@ -307,10 +307,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/projects/{id}/sourcemaps", s.requireScope(s.apiSourceMapsUpload))
 	s.mux.HandleFunc("DELETE /api/v1/projects/{id}/sourcemaps/{mapId}", s.requireScope(s.apiSourceMapsDelete))
 
-	// API key management is admin-session-only: keys must never mint,
-	// rotate or revoke keys (privilege escalation by construction).
+	// API key listing and lifecycle are admin-session-only: keys must
+	// never rotate, revoke or delete keys. Creation additionally accepts a
+	// key holding tokens:create, which may only mint narrower children.
 	s.mux.HandleFunc("GET /api/v1/api-keys", s.requireAdmin(s.apiKeysList))
-	s.mux.HandleFunc("POST /api/v1/api-keys", s.requireAdmin(s.apiKeysCreate))
+	s.mux.HandleFunc("POST /api/v1/api-keys", s.requireKeyCreate(s.apiKeysCreate))
 	s.mux.HandleFunc("POST /api/v1/api-keys/{id}/rotate", s.requireAdmin(s.apiKeysRotate))
 	s.mux.HandleFunc("POST /api/v1/api-keys/{id}/revoke", s.requireAdmin(s.apiKeysRevoke))
 	s.mux.HandleFunc("DELETE /api/v1/api-keys/{id}", s.requireAdmin(s.apiKeysDelete))

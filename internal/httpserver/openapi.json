@@ -1125,9 +1125,32 @@
               "enum": [
                 "ingest",
                 "read",
-                "write"
+                "write",
+                "tokens:create"
               ]
             }
+          },
+          "pluginPermissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Extension capability keys; a child may keep only a subset."
+          },
+          "createdBy": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Id of the token that created this one, or null."
+          },
+          "createdByName": {
+            "type": "string",
+            "description": "Name of the creating token, when it still exists."
+          },
+          "createdByPrefix": {
+            "type": "string",
+            "description": "Prefix of the creating token, when it still exists."
           },
           "expiresAt": {
             "type": "string",
@@ -2760,7 +2783,8 @@
         }
       },
       "post": {
-        "summary": "Create API key (admin session only; secret shown once)",
+        "summary": "Create API key (admin session or a key with tokens:create; secret shown once)",
+        "description": "A Bearer key with tokens:create mints a child: scopes, pluginPermissions and projectId must be subsets of its own, expiresAt cannot be later, and the child is linked to its creator. Admin sessions mint root keys.",
         "requestBody": {
           "required": true,
           "content": {
@@ -2784,13 +2808,21 @@
                       "enum": [
                         "ingest",
                         "read",
-                        "write"
+                        "write",
+                        "tokens:create"
                       ]
                     }
                   },
+                  "pluginPermissions": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Subset of the creating token's plugin permissions."
+                  },
                   "expiresAt": {
                     "type": "string",
-                    "description": "RFC3339, or empty for never."
+                    "description": "RFC3339, or empty for never; never later than the creating token's expiry."
                   }
                 }
               }
@@ -2840,7 +2872,7 @@
     },
     "/api/v1/api-keys/{id}/revoke": {
       "post": {
-        "summary": "Revoke API key (admin session only)",
+        "summary": "Revoke API key and every token it created (admin session only)",
         "parameters": [
           {
             "name": "id",

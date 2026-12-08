@@ -487,7 +487,13 @@ export const api = {
     req<{ ok: boolean }>(`/api/v1/rules/${id}`, { method: "DELETE" }),
 
   apiKeys: () => req<APIKey[]>("/api/v1/api-keys"),
-  createAPIKey: (input: { name: string; projectId?: number | null; scopes?: string[]; expiresAt?: string }) =>
+  createAPIKey: (input: {
+    name: string;
+    projectId?: number | null;
+    scopes?: string[];
+    pluginPermissions?: string[];
+    expiresAt?: string;
+  }) =>
     req<APIKey>("/api/v1/api-keys", {
       method: "POST",
       body: JSON.stringify(input),
@@ -1039,6 +1045,10 @@ export interface APIKey {
   prefix: string;
   projectId: number | null;
   scopes: string[];
+  pluginPermissions: string[];
+  createdBy: number | null;
+  createdByName?: string;
+  createdByPrefix?: string;
   expiresAt: string;
   revoked: boolean;
   lastUsedAt: string;
