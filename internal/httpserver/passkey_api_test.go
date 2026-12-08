@@ -287,6 +287,9 @@ func TestPasskeyRegistrationLoginAndRecovery(t *testing.T) {
 	if s.Passkeys.Count(u.ID) != 0 || s.Passkeys.Passwordless(u.ID) {
 		t.Fatal("admin reset left passkeys or passwordless mode behind")
 	}
+	if _, ok := a.ValidateSession(token); ok {
+		t.Fatal("admin reset left a pre-reset session valid")
+	}
 	if pw := postPasskey(t, s, http.MethodPost, "/api/v1/login", "", `{"username":"alice","password":"password123"}`); pw.Code != http.StatusOK {
 		t.Fatalf("password login after admin reset: %d %s", pw.Code, pw.Body.String())
 	}

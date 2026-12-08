@@ -145,7 +145,10 @@ func (s *Server) apiLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userID, err := s.Auth.Authenticate(input.Username, input.Password)
-	if err != nil || s.Passkeys.Passwordless(userID) {
+	// Only enforce passwordless mode while passkeys are actually available:
+	// a broken RP configuration must not lock accounts out of their only
+	// remaining sign-in method.
+	if err != nil || (s.Passkeys.Enabled() && s.Passkeys.Passwordless(userID)) {
 		// One generic failure for every rejected login: unknown account,
 		// wrong password, or an account whose password cannot be used (e.g.
 		// SSO-only or passwordless). None of those states may be revealed
