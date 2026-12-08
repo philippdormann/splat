@@ -10,7 +10,7 @@
   import { loadPersisted, savePersisted, isStringIn } from "$lib/persisted";
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import Dialog from "$lib/components/Dialog.svelte";
-  import { Bell, KeyRound, Database, SlidersHorizontal, ScrollText, Users, TriangleAlert, ShieldCheck, History, UserPlus, Copy, X, Mail, Trash2, Settings2, Pencil, Search, Loader2, Bot } from "lucide-svelte";
+  import { Bell, KeyRound, Database, SlidersHorizontal, ScrollText, Users, TriangleAlert, ShieldCheck, History, UserPlus, Copy, X, Mail, Trash2, Settings2, Pencil, Search, Loader2, Bot, Fingerprint } from "lucide-svelte";
 
   export let navigate: (to: string) => void;
 
@@ -548,6 +548,19 @@
         await api.resetUser2fa(id);
         await reloadUsersTeams();
         toast.success("Two-factor authentication reset.");
+      },
+    };
+  }
+
+  function resetUserPasskeys(id: number, username: string) {
+    confirmBox = {
+      title: `Reset passkeys for “${username}”?`,
+      description: "All their passkeys and passkey recovery codes stop working and password sign-in is restored. Ask them to set a new password before signing in again.",
+      label: "Reset passkeys",
+      run: async () => {
+        await api.resetUserPasskeys(id);
+        await reloadUsersTeams();
+        toast.success("Passkeys reset. Set a new password for this user.");
       },
     };
   }
@@ -1296,6 +1309,7 @@
                 <tr>
                   <td class="px-2 py-2"><span class="font-medium">{u.username}</span>{#if u.username === meUsername}<span class="text-muted-foreground"> (you)</span>{/if}<br /><span class="font-mono text-xs text-muted-foreground">{u.email || "—"}</span>
                     {#if u.totpEnabled}<span class="ml-1 rounded-md bg-green-600/15 px-1.5 py-0.5 text-[11px] font-medium text-green-700 dark:text-green-400">2FA</span>{/if}
+                    {#if u.passkeyCount > 0}<span class="ml-1 rounded-md bg-violet-600/15 px-1.5 py-0.5 text-[11px] font-medium text-violet-700 dark:text-violet-400">Passkey{u.passwordless ? " only" : ""}</span>{/if}
                     {#if u.sso}<span class="ml-1 rounded-md bg-blue-600/15 px-1.5 py-0.5 text-[11px] font-medium text-blue-700 dark:text-blue-400">SSO</span>{/if}
                   </td>
                   <td class="px-2 py-2"><span class={`rounded-md px-2 py-0.5 text-xs font-medium ${roleBadge(u.role)}`}>{u.role}</span></td>
@@ -1312,6 +1326,7 @@
                     <span class="inline-flex gap-1">
                       <Button size="sm" variant="outline" on:click={() => (resetPw = { id: u.id, username: u.username, password: "" })}>Reset password</Button>
                       {#if u.totpEnabled}<Button size="sm" variant="outline" on:click={() => resetUser2fa(u.id, u.username)}>Reset 2FA</Button>{/if}
+                      {#if u.passkeyCount > 0}<Button size="sm" variant="outline" on:click={() => resetUserPasskeys(u.id, u.username)} aria-label={`Reset passkeys for ${u.username}`}><Fingerprint class="size-3.5" /> Reset passkeys</Button>{/if}
                       {#if !isLocked(u)}<Button size="sm" variant="outline" aria-label={`Delete user ${u.username}`} on:click={() => confirmDeleteMember(u)}><Trash2 class="size-3.5" /></Button>{/if}
                     </span>
                   </td>
@@ -1326,7 +1341,8 @@
               <div class="flex items-start justify-between gap-2">
                 <div class="min-w-0"><p class="truncate text-sm font-medium">{u.username}{#if u.username === meUsername}<span class="text-muted-foreground"> (you)</span>{/if}</p>
                 <p class="truncate font-mono text-xs text-muted-foreground">{u.email || "—"}</p>
-                <p class="text-xs text-muted-foreground">{u.lastLogin ? `last login ${relTime(u.lastLogin)}` : "never logged in"}</p></div>
+                <p class="text-xs text-muted-foreground">{u.lastLogin ? `last login ${relTime(u.lastLogin)}` : "never logged in"}</p>
+                {#if u.passkeyCount > 0}<button class="text-left text-[11px] font-medium text-violet-700 hover:underline dark:text-violet-400" on:click={() => resetUserPasskeys(u.id, u.username)}>Passkey{u.passwordless ? " only" : ""} · reset</button>{/if}</div>
                 <span class={`shrink-0 rounded-md px-2 py-0.5 text-xs font-medium ${roleBadge(u.role)}`}>{u.role}</span>
               </div>
               <div class="flex items-center gap-2">

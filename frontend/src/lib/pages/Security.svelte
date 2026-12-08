@@ -6,6 +6,7 @@
   import Input from "$lib/components/input.svelte";
   import Button from "$lib/components/button.svelte";
   import TwoFASetup from "$lib/components/TwoFASetup.svelte";
+  import PasskeySettings from "$lib/components/PasskeySettings.svelte";
   import { toast } from "svelte-sonner";
   import { TriangleAlert, ShieldCheck, ShieldOff, KeyRound, Check } from "lucide-svelte";
 
@@ -79,7 +80,7 @@
 <div class="mx-auto w-full max-w-2xl space-y-4">
   <div>
     <h1 class="text-lg font-semibold">Security</h1>
-    <p class="text-sm text-muted-foreground">Two-factor authentication for your account. API keys are separate credentials and are unaffected.</p>
+    <p class="text-sm text-muted-foreground">Passkeys and two-factor authentication for your account. API keys are separate credentials and are unaffected.</p>
   </div>
 
   {#if error}
@@ -91,6 +92,7 @@
   {:else if !status}
     <p class="text-sm text-muted-foreground">Loading…</p>
   {:else}
+    <PasskeySettings />
     <CardUI.Root class="gap-0">
       <CardUI.Header>
         <CardUI.Title class="flex items-center gap-2">

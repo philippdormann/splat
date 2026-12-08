@@ -67,6 +67,56 @@ export const api = {
   logout: () =>
     req<{ ok: boolean }>("/api/v1/logout", { method: "POST", body: "{}" }),
 
+  passkeyConfig: () => req<PasskeyConfig>("/api/v1/passkeys/config"),
+  passkeyStatus: () => req<PasskeyStatus>("/api/v1/passkeys/status"),
+  passkeyRegisterBegin: () =>
+    req<PasskeyRegisterBegin>("/api/v1/passkeys/register/begin", {
+      method: "POST",
+      body: "{}",
+    }),
+  passkeyRegisterFinish: (ceremony: string, name: string, credential: unknown) =>
+    req<{ ok: boolean; passkey: PasskeyRecord }>("/api/v1/passkeys/register/finish", {
+      method: "POST",
+      body: JSON.stringify({ ceremony, name, credential }),
+    }),
+  passkeyDelete: (id: number) =>
+    req<{ ok: boolean }>(`/api/v1/passkeys/${id}`, { method: "DELETE" }),
+  passkeyLoginBegin: (conditional = false) =>
+    req<PasskeyLoginBegin>("/api/v1/passkeys/login/begin", {
+      method: "POST",
+      body: JSON.stringify({ conditional }),
+    }),
+  passkeyLoginFinish: (ceremony: string, credential: unknown) =>
+    req<{ ok: boolean }>("/api/v1/passkeys/login/finish", {
+      method: "POST",
+      body: JSON.stringify({ ceremony, credential }),
+    }),
+  passkeyRecoveryLogin: (username: string, code: string) =>
+    req<{ ok: boolean }>("/api/v1/passkeys/login/recovery", {
+      method: "POST",
+      body: JSON.stringify({ username, code }),
+    }),
+  passkeyPasswordlessEnable: (password: string) =>
+    req<{ ok: boolean; recoveryCodes: string[] }>("/api/v1/passkeys/passwordless/enable", {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    }),
+  passkeyPasswordlessDisable: (password: string) =>
+    req<{ ok: boolean }>("/api/v1/passkeys/passwordless/disable", {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    }),
+  passkeyRecoveryRegenerate: (password: string) =>
+    req<{ ok: boolean; recoveryCodes: string[] }>("/api/v1/passkeys/recovery-codes/regenerate", {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    }),
+  resetUserPasskeys: (id: number) =>
+    req<{ ok: boolean }>(`/api/v1/users/${id}/passkeys/reset`, {
+      method: "POST",
+      body: "{}",
+    }),
+
   twofaStatus: () => req<TwoFAStatus>("/api/v1/2fa/status"),
   twofaBegin: (challenge?: string) =>
     req<TwoFABegin>("/api/v1/2fa/setup/begin", {
@@ -1100,6 +1150,8 @@ export interface User {
   sso: boolean;
   lastLogin: string;
   isPrimary: boolean;
+  passkeyCount: number;
+  passwordless: boolean;
 }
 
 export interface Invitation {
@@ -1196,6 +1248,7 @@ export interface MeResponse {
   role?: string;
   totpEnabled?: boolean;
   totpRequired?: boolean;
+  passwordless?: boolean;
   // null means "follow the viewer's language/locale".
   clock24h?: boolean | null;
 }
@@ -1205,6 +1258,66 @@ export interface LoginResponse {
   twoFactorRequired?: boolean;
   enrollRequired?: boolean;
   challenge?: string;
+}
+
+export interface PasskeyConfig {
+  enabled: boolean;
+  rpId: string;
+}
+
+// The browser needs base64url strings converted to ArrayBuffers before it
+// can pass these options to navigator.credentials; see webauthn.ts.
+export interface WebAuthnDescriptorJSON {
+  type: PublicKeyCredentialType;
+  id: string;
+  transports?: AuthenticatorTransport[];
+}
+
+export interface WebAuthnCreationOptionsJSON {
+  rp: { id: string; name: string };
+  user: { id: string; name: string; displayName: string };
+  challenge: string;
+  pubKeyCredParams: PublicKeyCredentialParameters[];
+  timeout?: number;
+  excludeCredentials?: WebAuthnDescriptorJSON[];
+  authenticatorSelection?: AuthenticatorSelectionCriteria;
+  attestation?: AttestationConveyancePreference;
+}
+
+export interface WebAuthnRequestOptionsJSON {
+  challenge: string;
+  rpId?: string;
+  timeout?: number;
+  userVerification?: UserVerificationRequirement;
+  allowCredentials?: WebAuthnDescriptorJSON[];
+  hints?: string[];
+}
+
+export interface PasskeyRegisterBegin {
+  publicKey: WebAuthnCreationOptionsJSON;
+  ceremony: string;
+}
+
+export interface PasskeyLoginBegin {
+  publicKey: WebAuthnRequestOptionsJSON;
+  mediation?: string;
+  ceremony: string;
+}
+
+export interface PasskeyRecord {
+  id: number;
+  name: string;
+  credentialId: string;
+  createdAt: string;
+  lastUsedAt: string;
+}
+
+export interface PasskeyStatus {
+  enabled: boolean;
+  rpId: string;
+  passkeys: PasskeyRecord[];
+  passwordless: boolean;
+  recoveryCodesRemaining: number;
 }
 
 export interface TwoFAStatus {

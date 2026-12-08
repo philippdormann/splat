@@ -254,6 +254,8 @@ All configuration is environment variables (see `internal/config/config.go`):
 | `SPLAT_OIDC_ADMIN_GROUPS` | - | comma/semicolon-separated IdP group names; when set, SSO logins become admins iff a group matches, otherwise members; unset leaves roles untouched (bare `OIDC_ADMIN_GROUPS` also works) |
 | `SPLAT_OIDC_GROUPS_CLAIM` | `groups` | ID-token claim holding the user's groups (bare `OIDC_GROUPS_CLAIM` also works) |
 | `SPLAT_OIDC_TRUST_PROVIDER_MFA` | `false` | require a local TOTP step after SSO unless the ID token asserts MFA via `amr`/`acr`; leave off to keep trusting the provider completely |
+| `SPLAT_WEBAUTHN_RPID` | host of `SPLAT_PUBLIC_URL` | optional Relying Party ID override for passkeys (no scheme or port) |
+| `SPLAT_WEBAUTHN_ORIGINS` | origin of `SPLAT_PUBLIC_URL` | optional comma-separated origins whose passkey ceremonies are accepted; add each domain that serves this instance |
 
 ### Self-reporting (dogfooding)
 
@@ -785,6 +787,36 @@ per window). Enabling 2FA also generates the first set of recovery codes;
 replacing them later sends its own notice. Email is best-effort: no SMTP
 setup means the change still succeeds.
 
+**Passkeys** (WebAuthn): each user can add as many passkeys as they like
+under Security — "Add passkey" asks the browser to create a discoverable
+credential with user verification and excludes credentials already
+registered. "Sign in with a passkey" at login then works without a username
+or password, and a native autofill prompt appears in the username field on
+browsers with conditional mediation support. A passkey is a possession plus
+user-verification factor, so it satisfies the instance's "require 2FA"
+policy on its own: no TOTP step follows a passkey login. Registration and
+login ceremonies use single-use, HMAC-signed challenges with a five-minute
+TTL and a nonce burned in the database; replaying an assertion cannot mint
+a second session. Credentials are scoped to a Relying Party ID derived from
+`SPLAT_PUBLIC_URL` (override with `SPLAT_WEBAUTHN_RPID` /
+`SPLAT_WEBAUTHN_ORIGINS` when several domains serve the instance). Browsers
+require a secure context and a real domain or `localhost` — passkeys do not
+work on a bare IP address or over plaintext HTTP except on localhost.
+Changing the RP ID leaves existing credentials unusable but never locks an
+account: password or SSO sign-in still works.
+
+A user can opt into **passwordless sign-in** under Security with a password
+confirmation: password login is then refused for that account and ten
+separate single-use recovery codes are issued (shown once, stored as
+hashes). "Lost all your passkeys? Use a recovery code" on the login page
+redeems one; the last passkey cannot be removed while passwordless is on,
+and losing both passkeys and codes needs an admin reset in Settings → Users
+& Teams. The reset removes all passkeys and codes, restores password login,
+and asks the admin to set a fresh password. Passkey changes (added, removed,
+passwordless on/off, codes replaced or admin reset) are audit-logged and
+emailed to the user when an address and SMTP integration are configured.
+API keys and SSO sessions are unaffected by passwordless mode.
+
 **Single sign-on** (generic OIDC: Keycloak, Authentik, Google, …):
 set `SPLAT_OIDC_ISSUER`, `SPLAT_OIDC_CLIENT_ID`, and
 `SPLAT_OIDC_CLIENT_SECRET` (optionally `SPLAT_OIDC_NAME`,
@@ -865,7 +897,9 @@ each other, retention deletion vs. issue summary preservation, and
 multi-user/team access scoping (grants, team grants, admin-only instance
 routes, 404-not-403 for ungranted projects), invites, TOTP 2FA
 (setup/verify/recovery codes, required-2FA enrollment, admin reset,
-security emails and wrong-code alerts), OIDC
+security emails and wrong-code alerts), WebAuthn
+passkeys (discoverable credentials, conditional autofill, passwordless
+opt-in with recovery codes, admin reset), OIDC
 SSO (PKCE/state/nonce, auto-provisioning, email linking, amr/acr MFA
 assertions), audit logging,
 ingestion quotas (hourly/daily windows, 429 + breach alerts),
@@ -983,7 +1017,7 @@ internal/notifications/   alert rules, durable per-channel queue
 internal/email/        stdlib SMTP delivery
 internal/telegram/ + internal/webhooks/   channel-specific formatting/delivery clients
 internal/tracing/      trace_id -> external tracing backend URL correlation
-internal/auth/         users, instance roles, login sessions, CSRF, TOTP 2FA
+internal/auth/         users, instance roles, login sessions, CSRF, TOTP 2FA, passkeys
 internal/teams/        teams, memberships, project grants, access checks
 internal/invites/      invite tokens, acceptance flow
 internal/quotas/       ingestion quotas, hourly/daily windows, breach alerts

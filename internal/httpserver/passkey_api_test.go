@@ -254,7 +254,7 @@ func TestPasskeyRegistrationLoginAndRecovery(t *testing.T) {
 	listBody := get(t, s, "/api/v1/passkeys/status", cookie)
 	var list struct {
 		Passkeys []struct {
-			ID int64 `json:"ID"`
+			ID int64 `json:"id"`
 		} `json:"passkeys"`
 	}
 	_ = json.Unmarshal(listBody.Body.Bytes(), &list)

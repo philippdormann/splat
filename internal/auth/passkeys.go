@@ -33,11 +33,11 @@ const (
 // Passkey is the safe, public view of a credential row. Raw key material
 // never leaves the store.
 type Passkey struct {
-	ID           int64
-	Name         string
-	CredentialID string
-	CreatedAt    string
-	LastUsedAt   string
+	ID           int64  `json:"id"`
+	Name         string `json:"name"`
+	CredentialID string `json:"credentialId"`
+	CreatedAt    string `json:"createdAt"`
+	LastUsedAt   string `json:"lastUsedAt"`
 }
 
 // PasskeyStore is nil-disabled: callers check Enabled before exposing the
