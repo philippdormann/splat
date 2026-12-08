@@ -926,7 +926,7 @@ docker compose -f compose.postgres.yaml up -d --build
 ```
 
 Runs as a non-root user (uid 65532) on a `scratch` runtime image built
-from `golang:1.27.3-alpine3.24` - no OS layer, so no OS CVEs to track,
+from `golang:1.27.5-alpine3.24` - no OS layer, so no OS CVEs to track,
 with the CA bundle copied in for HTTPS notifications. SQLite data on
 a named volume (or set `SPLAT_DB_DRIVER=postgres` +
 `SPLAT_DATABASE_URL` in `.env` to use the bundled `postgres` service
