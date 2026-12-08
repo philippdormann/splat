@@ -259,7 +259,10 @@ installs (Python, Node, Java), not just hand-crafted payloads - see
 - `X-Sentry-Auth` header and DSN-embedded key authentication.
 - Error events: exception type/value/module, full stacktrace (file, line,
   function, module, context line + surrounding source, captured local
-  variables, in-app flag), chained exceptions.
+  variables, in-app flag), chained exceptions. Stack traces are capped at
+  250 frames on ingestion: the oldest 50 and newest 200 frames are kept and
+  the middle dropped, so one oversized payload cannot grow a stored event or
+  issue page without bound (older events are capped when read too).
 - Timestamps (unix float or ISO8601), level, logger, platform, release,
   environment, transaction/culprit.
 - Tags (object or legacy array form), extra context, breadcrumbs (with

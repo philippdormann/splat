@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/philippdormann/splat/internal/database"
+	"github.com/philippdormann/splat/internal/sentryprotocol"
 	"strings"
 	"time"
 )
@@ -41,13 +42,17 @@ type Store struct{ db *database.DB }
 func NewStore(db *database.DB) *Store { return &Store{db: db} }
 
 func (s *Store) Insert(e *Event) error {
+	// Last line of defence: a caller that constructs an event directly (rather
+	// than going through payload parsing) must not be able to persist an
+	// unbounded frame list either.
+	stacktraceJSON := string(sentryprotocol.CapExceptionFramesJSON([]byte(e.StacktraceJSON)))
 	_, err := s.db.Exec(`
 		INSERT INTO events (event_id, issue_id, project_id, environment, release, timestamp, message,
 			exception_type, exception_value, culprit, transaction_name, stacktrace_json, tags_json, extra_json,
 			breadcrumbs_json, user_json, sdk_json, request_json, contexts_json)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.EventID, e.IssueID, e.ProjectID, e.Environment, e.Release, e.Timestamp.UTC().Format(time.RFC3339Nano), e.Message,
-		e.ExceptionType, e.ExceptionValue, e.Culprit, e.TransactionName, e.StacktraceJSON, e.TagsJSON, e.ExtraJSON,
+		e.ExceptionType, e.ExceptionValue, e.Culprit, e.TransactionName, stacktraceJSON, e.TagsJSON, e.ExtraJSON,
 		e.BreadcrumbsJSON, e.UserJSON, e.SDKJSON, e.RequestJSON, e.ContextsJSON)
 	if err != nil {
 		return fmt.Errorf("insert event: %w", err)

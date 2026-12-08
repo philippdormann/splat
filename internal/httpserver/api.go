@@ -437,12 +437,15 @@ func (s *Server) apiIssueDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Capping on read as well keeps issues ingested before the frame limit
+	// existed from growing the API response without bound.
+	stacktraceJSON := string(sentryprotocol.CapExceptionFramesJSON([]byte(event.StacktraceJSON)))
 	var excValues sentryprotocol.ExceptionValues
-	_ = json.Unmarshal([]byte(event.StacktraceJSON), &excValues)
+	_ = json.Unmarshal([]byte(stacktraceJSON), &excValues)
 	var frames []sentryprotocol.Frame
 	if len(excValues.Values) > 0 {
 		if st := excValues.Values[len(excValues.Values)-1].Stacktrace; st != nil {
-			frames = st.Frames
+			frames = sentryprotocol.CapStacktraceFrames(st.Frames)
 		}
 	}
 	var tags map[string]string
@@ -505,9 +508,9 @@ func (s *Server) apiIssueDetail(w http.ResponseWriter, r *http.Request) {
 			}
 			return s.SourceMaps.Resolve(issue.ProjectID, event.Release, file, line, col)
 		}),
-		"stacktraceJSON": event.StacktraceJSON,
+		"stacktraceJSON": stacktraceJSON,
 		"exception": func() any {
-			raw := strings.TrimSpace(event.StacktraceJSON)
+			raw := strings.TrimSpace(stacktraceJSON)
 			if raw == "" || raw == "[]" || raw == "{}" {
 				if event.ExceptionType == "" && event.ExceptionValue == "" {
 					return nil
@@ -600,7 +603,7 @@ func rawEventJSON(event *events.Event, issue *issues.Issue) map[string]any {
 		out["transaction"] = event.TransactionName
 	}
 	if event.ExceptionType != "" || event.ExceptionValue != "" {
-		if ex := raw(event.StacktraceJSON); ex != nil {
+		if ex := raw(string(sentryprotocol.CapExceptionFramesJSON([]byte(event.StacktraceJSON)))); ex != nil {
 			out["exception"] = ex
 		} else {
 			out["exception"] = map[string]any{

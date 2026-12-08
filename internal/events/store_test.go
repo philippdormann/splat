@@ -2,6 +2,8 @@ package events
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -9,6 +11,7 @@ import (
 	"github.com/philippdormann/splat/internal/database"
 	"github.com/philippdormann/splat/internal/issues"
 	"github.com/philippdormann/splat/internal/projects"
+	"github.com/philippdormann/splat/internal/sentryprotocol"
 )
 
 func setup(t *testing.T) (*database.DB, int64, int64) {
@@ -93,6 +96,48 @@ func TestNeighborNavigation(t *testing.T) {
 	next, err := store.Neighbor(issueID, mid.Timestamp, "next")
 	if err != nil || next.EventID != "e3" {
 		t.Fatalf("next = %+v, err=%v", next, err)
+	}
+}
+
+func TestInsertCapsStacktraceFrames(t *testing.T) {
+	db, projectID, issueID := setup(t)
+	store := NewStore(db)
+
+	const total = sentryprotocol.MaxStacktraceFrames + 17
+	frames := make([]map[string]any, total)
+	for i := range frames {
+		frames[i] = map[string]any{"function": fmt.Sprintf("fn-%03d", i)}
+	}
+	frameJSON, err := json.Marshal(frames)
+	if err != nil {
+		t.Fatalf("marshal frames: %v", err)
+	}
+	raw := fmt.Sprintf(`{"values":[{"type":"E","stacktrace":{"frames":%s}}]}`, frameJSON)
+
+	if err := store.Insert(&Event{
+		EventID: "capped", IssueID: issueID, ProjectID: projectID, Environment: "production",
+		Timestamp: time.Now(), Message: "boom", StacktraceJSON: raw,
+	}); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	got, err := store.Get("capped")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	var exc sentryprotocol.ExceptionValues
+	if err := json.Unmarshal([]byte(got.StacktraceJSON), &exc); err != nil {
+		t.Fatalf("unmarshal stored stacktrace: %v", err)
+	}
+	st := exc.Values[0].Stacktrace
+	if len(st.Frames) != sentryprotocol.MaxStacktraceFrames {
+		t.Fatalf("stored %d frames, want %d", len(st.Frames), sentryprotocol.MaxStacktraceFrames)
+	}
+	if st.Frames[0].Function != "fn-000" {
+		t.Fatalf("oldest stored frame = %q", st.Frames[0].Function)
+	}
+	if want := fmt.Sprintf("fn-%03d", total-1); st.Frames[len(st.Frames)-1].Function != want {
+		t.Fatalf("newest stored frame = %q, want %q", st.Frames[len(st.Frames)-1].Function, want)
 	}
 }
 

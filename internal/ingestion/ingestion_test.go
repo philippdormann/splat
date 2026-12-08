@@ -20,6 +20,7 @@ import (
 	"github.com/philippdormann/splat/internal/logs"
 	"github.com/philippdormann/splat/internal/notifications"
 	"github.com/philippdormann/splat/internal/projects"
+	"github.com/philippdormann/splat/internal/sentryprotocol"
 	"github.com/philippdormann/splat/internal/sessions"
 	"github.com/philippdormann/splat/internal/traces"
 )
@@ -118,6 +119,50 @@ func TestEnvelopeIngestsDjangoLikeException(t *testing.T) {
 	}
 	if issueList[0].EventCount != 1 {
 		t.Fatalf("event count = %d", issueList[0].EventCount)
+	}
+}
+
+func TestStoreCapsOversizedStacktrace(t *testing.T) {
+	h, p := newTestHandler(t)
+	srv := httptest.NewServer(mux(h))
+	defer srv.Close()
+
+	const total = sentryprotocol.MaxStacktraceFrames + 20
+	frames := make([]map[string]any, total)
+	for i := range frames {
+		frames[i] = map[string]any{"function": fmt.Sprintf("fn-%03d", i), "filename": "app.py"}
+	}
+	frameJSON, _ := json.Marshal(frames)
+	payload := fmt.Sprintf(`{"event_id":"cccccccccccccccccccccccccccccccc","timestamp":%d,"exception":{"values":[{"type":"ValueError","value":"boom","stacktrace":{"frames":%s}}]}}`, time.Now().Unix(), frameJSON)
+
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/"+strconv.FormatInt(p.ID, 10)+"/store/", strings.NewReader(payload))
+	req.Header.Set("X-Sentry-Auth", "Sentry sentry_version=7, sentry_key="+p.PublicKey)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("post store: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+
+	ev, err := h.Events.Get("cccccccccccccccccccccccccccccccc")
+	if err != nil {
+		t.Fatalf("event not stored: %v", err)
+	}
+	var exc sentryprotocol.ExceptionValues
+	if err := json.Unmarshal([]byte(ev.StacktraceJSON), &exc); err != nil {
+		t.Fatalf("unmarshal stacktrace: %v", err)
+	}
+	st := exc.Values[0].Stacktrace
+	if len(st.Frames) != sentryprotocol.MaxStacktraceFrames {
+		t.Fatalf("stored %d frames, want %d", len(st.Frames), sentryprotocol.MaxStacktraceFrames)
+	}
+	if st.Frames[0].Function != "fn-000" {
+		t.Fatalf("oldest frame = %q", st.Frames[0].Function)
+	}
+	if want := fmt.Sprintf("fn-%03d", total-1); st.Frames[len(st.Frames)-1].Function != want {
+		t.Fatalf("newest frame = %q, want %q", st.Frames[len(st.Frames)-1].Function, want)
 	}
 }
 
