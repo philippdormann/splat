@@ -38,6 +38,7 @@ import (
 	"github.com/philippdormann/splat/internal/repolink"
 	"github.com/philippdormann/splat/internal/retention"
 	"github.com/philippdormann/splat/internal/savedviews"
+	"github.com/philippdormann/splat/internal/selfreport"
 	"github.com/philippdormann/splat/internal/sessions"
 	"github.com/philippdormann/splat/internal/sourcemaps"
 	"github.com/philippdormann/splat/internal/sso"
@@ -103,6 +104,18 @@ func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: parseLogLevel(cfg.LogLevel),
 	}))
+
+	// Opt-in dogfooding: report Splat's own errors to a Sentry-compatible
+	// tracker (usually this instance). A broken DSN must never keep the
+	// error tracker itself from starting, so it only disables reporting.
+	if cfg.SelfDSN != "" {
+		if err := selfreport.Init(cfg.SelfDSN, "splat@"+version); err != nil {
+			logger.Warn("self-reporting disabled", "error", err)
+		} else {
+			defer selfreport.Flush(selfreport.FlushTimeout)
+			logger.Info("self-reporting enabled")
+		}
+	}
 
 	if cfg.DBDriver == "postgres" {
 		logger.Info("database backend", "driver", "postgres")
@@ -236,6 +249,7 @@ func main() {
 		DB:            db,
 		Logger:        logger,
 		PublicURL:     cfg.PublicURL,
+		SelfDSN:       cfg.SelfDSN,
 		CookieSecure:  cfg.CookieSecure,
 		Version:       version,
 	})

@@ -19,6 +19,7 @@ services:
       SPLAT_SESSION_SECRET: ${SPLAT_SESSION_SECRET}
       SPLAT_DB_DRIVER: postgres
       SPLAT_DATABASE_URL: postgres://${POSTGRES_USER:-splat}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-splat}?sslmode=disable
+      SPLAT_SELF_DSN: ${SPLAT_SELF_DSN:-}
     depends_on:
       postgres:
         condition: service_healthy

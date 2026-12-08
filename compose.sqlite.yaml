@@ -19,6 +19,7 @@ services:
       SPLAT_SESSION_SECRET: ${SPLAT_SESSION_SECRET}
       SPLAT_DB_DRIVER: sqlite
       SPLAT_DB_PATH: /data/splat.db
+      SPLAT_SELF_DSN: ${SPLAT_SELF_DSN:-}
     healthcheck:
       test: ["CMD", "/app/splat", "-healthcheck"]
       interval: 30s

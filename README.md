@@ -220,6 +220,7 @@ All configuration is environment variables (see `internal/config/config.go`):
 | `SPLAT_SHUTDOWN_TIMEOUT` | `10s` | graceful shutdown grace period |
 | `SPLAT_COOKIE_SECURE` | `true` | set `false` for plaintext local HTTP dev only; `https://` public URL implies `Secure` |
 | `SPLAT_METRICS` | off | `1`/`true` exposes Prometheus metrics at `GET /metrics` |
+| `SPLAT_SELF_DSN` | - | DSN Splat reports its own errors to (dogfooding): backend panics and 5xx responses plus uncaught dashboard errors; point it at a project on this instance, empty disables it |
 | `SPLAT_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 | `SPLAT_OIDC_ISSUER` / `SPLAT_OIDC_CLIENT_ID` / `SPLAT_OIDC_CLIENT_SECRET` | - | generic OIDC SSO (Keycloak, Authentik, Google, …); empty issuer disables SSO |
 | `SPLAT_OIDC_NAME` | `SSO` | label shown on the sign-in button |
@@ -227,6 +228,16 @@ All configuration is environment variables (see `internal/config/config.go`):
 | `SPLAT_OIDC_ADDITIONAL_TRUSTED_AUDIENCES` | - | comma-separated extra `aud` values accepted in ID tokens (alias: `OIDC_ADDITIONAL_TRUSTED_AUDIENCES`); for Zitadel/Keycloak tokens that carry additional audiences |
 | `SPLAT_OIDC_ADMIN_GROUPS` | - | comma/semicolon-separated IdP group names; when set, SSO logins become admins iff a group matches, otherwise members; unset leaves roles untouched (bare `OIDC_ADMIN_GROUPS` also works) |
 | `SPLAT_OIDC_GROUPS_CLAIM` | `groups` | ID-token claim holding the user's groups (bare `OIDC_GROUPS_CLAIM` also works) |
+
+### Self-reporting (dogfooding)
+
+Splat can report its own errors to any Sentry-compatible tracker - usually
+itself. Create a project on your instance, put its DSN into
+`SPLAT_SELF_DSN`, and restart: recovered backend panics, HTTP 5xx responses
+and uncaught dashboard errors then show up as issues tagged
+`component: backend` or `component: frontend`. The browser SDK is only
+loaded when a DSN is configured; the dashboard reads it from the public
+`GET /api/v1/meta` endpoint.
 
 ## Sentry protocol compatibility
 

@@ -3,6 +3,7 @@ module github.com/philippdormann/splat
 go 1.27.4
 
 require (
+	github.com/getsentry/sentry-go v0.50.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/pquerna/otp v1.5.0
 	golang.org/x/crypto v0.59.0

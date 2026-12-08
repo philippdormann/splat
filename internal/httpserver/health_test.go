@@ -95,6 +95,32 @@ func TestMetaExposesBuildInfo(t *testing.T) {
 	if up, _ := body["uptimeSeconds"].(float64); up < 59 {
 		t.Fatalf("uptimeSeconds = %v, want >= 59", up)
 	}
+	if body["selfDsn"] != "" {
+		t.Fatalf("selfDsn = %v, want empty when self-reporting is off", body["selfDsn"])
+	}
+}
+
+func TestSelfReportingDSNReachesMetaAndCSP(t *testing.T) {
+	s := testHealthServer(t)
+	s.SelfDSN = "https://public@errors.example.com/42"
+
+	rec := httptest.NewRecorder()
+	s.apiMeta(rec, httptest.NewRequest("GET", "/api/v1/meta", nil))
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("meta is not JSON: %v", err)
+	}
+	if body["selfDsn"] != s.SelfDSN {
+		t.Fatalf("selfDsn = %v, want %q", body["selfDsn"], s.SelfDSN)
+	}
+
+	// The browser SDK posts to the DSN origin, so CSP must allow it.
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/healthz", nil))
+	csp := rec.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "connect-src 'self' https://errors.example.com") {
+		t.Fatalf("Content-Security-Policy = %q", csp)
+	}
 }
 
 func TestRobotsDisallowsAll(t *testing.T) {

@@ -25,6 +25,18 @@ func TestLoadReadsSplatEnv(t *testing.T) {
 	}
 }
 
+func TestLoadReadsSelfDSN(t *testing.T) {
+	t.Setenv("SPLAT_SESSION_SECRET", "test-secret-0123456789abcdef01234567")
+	t.Setenv("SPLAT_SELF_DSN", " https://key@errors.example.com/1 ")
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if c.SelfDSN != "https://key@errors.example.com/1" {
+		t.Fatalf("SelfDSN = %q", c.SelfDSN)
+	}
+}
+
 func TestLoadReadsOIDCAdditionalTrustedAudiences(t *testing.T) {
 	t.Setenv("SPLAT_SESSION_SECRET", "test-secret-0123456789abcdef01234567")
 	t.Setenv("SPLAT_OIDC_ADDITIONAL_TRUSTED_AUDIENCES", " aud-one, aud-two ,, ")

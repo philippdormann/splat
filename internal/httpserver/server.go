@@ -72,6 +72,7 @@ type Server struct {
 	DB            *database.DB
 	Logger        *slog.Logger
 	PublicURL     string
+	SelfDSN       string // DSN Splat reports its own errors to; empty disables self-reporting
 	CookieSecure  bool
 	Version       string
 	StartedAt     time.Time
@@ -94,7 +95,7 @@ func New(s *Server) (*Server, error) {
 func (s *Server) Handler() http.Handler {
 	// Logging sits inside security headers so its `next` is the mux
 	// itself, letting request metrics resolve route patterns.
-	return recoverMiddleware(s.Logger, securityHeadersMiddleware(s.CookieSecure, loggingMiddleware(s.Logger, s.Metrics, s.mux)))
+	return recoverMiddleware(s.Logger, securityHeadersMiddleware(s.CookieSecure, s.SelfDSN, loggingMiddleware(s.Logger, s.Metrics, s.mux)))
 }
 
 func (s *Server) routes() {
@@ -468,6 +469,9 @@ func (s *Server) apiMeta(w http.ResponseWriter, r *http.Request) {
 		"dbDriver":      driver,
 		"startedAt":     s.StartedAt.UTC().Format(time.RFC3339),
 		"uptimeSeconds": int64(time.Since(s.StartedAt).Seconds()),
+		// Public by design (a Sentry DSN is embedded in client apps): the
+		// dashboard uses it to self-report browser errors when configured.
+		"selfDsn": s.SelfDSN,
 	})
 }
 

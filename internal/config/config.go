@@ -41,6 +41,10 @@ type Config struct {
 	// MetricsEnabled exposes GET /metrics (Prometheus text format).
 	// Off by default: the endpoint leaks operational counts.
 	MetricsEnabled bool
+	// SelfDSN, when set, makes Splat report its own errors (backend panics
+	// and 5xx responses, frontend errors) - typically to the Splat instance
+	// itself, i.e. dogfooding. Empty disables self-reporting.
+	SelfDSN string
 	// LogLevel is the slog level name (debug, info, warn, error).
 	LogLevel string
 }
@@ -66,6 +70,7 @@ func Load() (Config, error) {
 		OIDCAdditionalTrustedAudiences: splitCSV(oidcAdditionalAudiencesEnv()),
 		ShutdownTimeout:                getenvDuration("SPLAT_SHUTDOWN_TIMEOUT", 10*time.Second),
 		MetricsEnabled:                 getenvBool("SPLAT_METRICS", false),
+		SelfDSN:                        strings.TrimSpace(os.Getenv("SPLAT_SELF_DSN")),
 		LogLevel:                       getenv("SPLAT_LOG_LEVEL", "info"),
 		CookieSecure:                   getenvBool("SPLAT_COOKIE_SECURE", true),
 		OIDCAdminGroups:                parseGroupList(getenvEither("", "SPLAT_OIDC_ADMIN_GROUPS", "OIDC_ADMIN_GROUPS")),

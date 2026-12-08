@@ -2,6 +2,10 @@ import "./app.css";
 import "@fontsource-variable/oxanium";
 import App from "./App.svelte";
 import { mount } from "svelte";
+import { initSelfReporting } from "./lib/selfreport";
+
+// Fire-and-forget: the meta lookup runs while the app mounts.
+void initSelfReporting();
 
 const el = document.getElementById("app");
 if (el) {

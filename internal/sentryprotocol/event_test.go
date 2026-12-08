@@ -82,6 +82,25 @@ func TestParseEventPayloadSkipsBadAndStaleBreadcrumbs(t *testing.T) {
 	}
 }
 
+func TestParseEventPayloadAcceptsSentryGoBareExceptionArray(t *testing.T) {
+	// sentry-go marshals `exception` as []Exception, not {"values": [...]}.
+	raw := `{"level":"error","exception":[{"type":"errors.errorString","value":"boom","stacktrace":{"frames":[{"filename":"main.go","function":"main","lineno":12,"in_app":true}]}}]}`
+	ev, err := ParseEventPayload([]byte(raw))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if ev.Exception == nil || len(ev.Exception.Values) != 1 {
+		t.Fatalf("exception values = %+v", ev.Exception)
+	}
+	v := ev.Exception.Values[0]
+	if v.Type != "errors.errorString" || v.Value != "boom" {
+		t.Fatalf("exception = %+v", v)
+	}
+	if v.Stacktrace == nil || len(v.Stacktrace.Frames) != 1 || v.Stacktrace.Frames[0].Function != "main" {
+		t.Fatalf("stacktrace = %+v", v.Stacktrace)
+	}
+}
+
 func TestParseEventPayloadHandlesNullFields(t *testing.T) {
 	raw := `{
 		"message": null,

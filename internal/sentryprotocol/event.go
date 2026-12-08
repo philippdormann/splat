@@ -92,16 +92,30 @@ type ExceptionValues struct {
 }
 
 // UnmarshalJSON skips null slots in the values array so a sentry-ruby
-// payload carrying one doesn't materialize an empty exception entry.
+// payload carrying one doesn't materialize an empty exception entry. Like
+// breadcrumbs, it accepts both Sentry's {"values": [...]} shape and a bare
+// array: sentry-go marshals `exception` as a plain []Exception, which
+// otherwise makes the whole event fail to parse (seen when Splat reports
+// its own panics through sentry-go).
 func (e *ExceptionValues) UnmarshalJSON(raw []byte) error {
+	e.Values = nil
+	var list []json.RawMessage
+	if err := json.Unmarshal(raw, &list); err == nil {
+		e.appendValid(list)
+		return nil
+	}
 	var obj struct {
 		Values []json.RawMessage `json:"values"`
 	}
 	if err := json.Unmarshal(raw, &obj); err != nil {
-		return err
+		return fmt.Errorf("exception: unsupported shape: %w", err)
 	}
-	e.Values = nil
-	for _, rv := range obj.Values {
+	e.appendValid(obj.Values)
+	return nil
+}
+
+func (e *ExceptionValues) appendValid(values []json.RawMessage) {
+	for _, rv := range values {
 		if strings.TrimSpace(string(rv)) == "" || strings.TrimSpace(string(rv)) == "null" {
 			continue
 		}
@@ -111,7 +125,6 @@ func (e *ExceptionValues) UnmarshalJSON(raw []byte) error {
 		}
 		e.Values = append(e.Values, v)
 	}
-	return nil
 }
 
 type ExceptionValue struct {
