@@ -25,6 +25,7 @@ type Project struct {
 	DefaultEnvironment string
 	RetentionDays      int
 	Platform           string
+	Logo               string
 	CreatedAt          time.Time
 	// AutoResolveAfterSeconds is the inactivity window for automatic issue
 	// resolution. 0 (default) leaves the feature off; non-zero values are
@@ -111,7 +112,7 @@ func scanProject(row interface{ Scan(...any) error }) (*Project, error) {
 	var p Project
 	var enabled int
 	var createdAt string
-	if err := row.Scan(&p.ID, &p.Name, &p.Slug, &p.PublicKey, &enabled, &p.DefaultEnvironment, &p.RetentionDays, &p.Platform, &createdAt, &p.AutoResolveAfterSeconds); err != nil {
+	if err := row.Scan(&p.ID, &p.Name, &p.Slug, &p.PublicKey, &enabled, &p.DefaultEnvironment, &p.RetentionDays, &p.Platform, &createdAt, &p.AutoResolveAfterSeconds, &p.Logo); err != nil {
 		return nil, err
 	}
 	p.Enabled = enabled != 0
@@ -138,7 +139,7 @@ func parseCreatedAt(s string) time.Time {
 	return time.Time{}
 }
 
-const selectCols = `id, name, slug, public_key, enabled, default_environment, retention_days, platform, created_at, auto_resolve_after_seconds`
+const selectCols = `id, name, slug, public_key, enabled, default_environment, retention_days, platform, created_at, auto_resolve_after_seconds, logo`
 
 func (s *Store) Get(id int64) (*Project, error) {
 	row := s.db.QueryRow(`SELECT `+selectCols+` FROM projects WHERE id = ? AND deleting = 0`, id)
@@ -195,6 +196,13 @@ func (s *Store) SetEnabled(id int64, enabled bool) error {
 		flag = 1
 	}
 	_, err := s.db.Exec(`UPDATE projects SET enabled = ? WHERE id = ?`, flag, id)
+	return err
+}
+
+// SetLogo replaces the project's logo. An empty string clears it. Values are
+// expected to have gone through NormalizeLogo at the API boundary.
+func (s *Store) SetLogo(id int64, logo string) error {
+	_, err := s.db.Exec(`UPDATE projects SET logo = ? WHERE id = ?`, logo, id)
 	return err
 }
 

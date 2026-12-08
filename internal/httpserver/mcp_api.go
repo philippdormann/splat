@@ -502,12 +502,13 @@ var mcpTools = []mcpTool{
 		}, "ids", "status"),
 	},
 	{
-		Name: "update_project", Write: true, Description: "Update a project's name, platform, environment, retention or enabled flag.",
+		Name: "update_project", Write: true, Description: "Update a project's name, platform, environment, retention, logo or enabled flag.",
 		Method: http.MethodPatch, Path: "/api/v1/projects/{id}",
 		Schema: mcpObject(map[string]any{
 			"id": mcpInteger("Project id."), "name": mcpString("New name."),
 			"defaultEnvironment": mcpString("New default environment."), "platform": mcpString("New platform id."),
 			"retentionDays": mcpInteger("Event retention in days."), "enabled": mcpBool("Enable or disable ingestion."),
+			"logo": mcpString("Logo as an http(s) URL or image data URI; empty string clears it."),
 		}, "id"),
 	},
 	{

@@ -291,7 +291,7 @@ func main() {
 //
 //	{
 //	  "admin": {"username":"admin","password":"...","email":"..."},
-//	  "projects": [{"name":"app","slug":"app","platform":"python-django","defaultEnvironment":"production","retentionDays":30}]
+//	  "projects": [{"name":"app","slug":"app","platform":"python-django","defaultEnvironment":"production","retentionDays":30,"logo":"https://example.com/logo.png"}]
 //	}
 func runBootstrap(logger *slog.Logger, authStore *auth.Store, projectStore *projects.Store, path string) error {
 	raw, err := os.ReadFile(path)
@@ -310,6 +310,7 @@ func runBootstrap(logger *slog.Logger, authStore *auth.Store, projectStore *proj
 			Platform           string `json:"platform"`
 			DefaultEnvironment string `json:"defaultEnvironment"`
 			RetentionDays      int    `json:"retentionDays"`
+			Logo               string `json:"logo"`
 		} `json:"projects"`
 	}
 	if err := json.Unmarshal(raw, &cfg); err != nil {
@@ -328,8 +329,18 @@ func runBootstrap(logger *slog.Logger, authStore *auth.Store, projectStore *proj
 		if _, err := projectStore.GetBySlug(p.Slug); err == nil {
 			continue // already exists
 		}
-		if _, err := projectStore.Create(p.Name, p.Slug, p.DefaultEnvironment, p.Platform, p.RetentionDays); err != nil {
+		logo, err := projects.NormalizeLogo(p.Logo)
+		if err != nil {
 			return err
+		}
+		created, err := projectStore.Create(p.Name, p.Slug, p.DefaultEnvironment, p.Platform, p.RetentionDays)
+		if err != nil {
+			return err
+		}
+		if logo != "" {
+			if err := projectStore.SetLogo(created.ID, logo); err != nil {
+				return err
+			}
 		}
 		logger.Info("bootstrapped project", "slug", p.Slug)
 	}

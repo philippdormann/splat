@@ -426,13 +426,13 @@ func (s *Server) apiIssueDetail(w http.ResponseWriter, r *http.Request) {
 		// Issue with no events yet (possible right after grouping edge
 		// cases): return the issue without event detail.
 		writeJSON(w, http.StatusOK, map[string]any{
-			"issue":        issueJSON(issue),
-			"project":      map[string]any{"id": project.ID, "name": project.Name},
-			"tags":         []map[string]string{},
-			"contexts":     []map[string]any{},
-			"breadcrumbs":  []map[string]any{},
-			"stacktrace":   []map[string]any{},
-			"events":       []map[string]any{},
+			"issue":       issueJSON(issue),
+			"project":     map[string]any{"id": project.ID, "name": project.Name},
+			"tags":        []map[string]string{},
+			"contexts":    []map[string]any{},
+			"breadcrumbs": []map[string]any{},
+			"stacktrace":  []map[string]any{},
+			"events":      []map[string]any{},
 		})
 		return
 	}
@@ -1102,8 +1102,8 @@ func (s *Server) apiProjectsList(w http.ResponseWriter, r *http.Request) {
 			"id": p.ID, "name": p.Name, "slug": p.Slug,
 			"defaultEnvironment": p.DefaultEnvironment, "enabled": p.Enabled,
 			"retentionDays": p.RetentionDays, "platform": p.Platform,
-			"autoResolveAfterSeconds": p.AutoResolveAfterSeconds,
-			"platformLabel":           plat.Label, "createdAt": p.CreatedAt,
+			"autoResolveAfterSeconds": p.AutoResolveAfterSeconds, "logo": p.Logo,
+			"platformLabel": plat.Label, "createdAt": p.CreatedAt,
 		}
 		if statsOn && batch != nil {
 			if st, ok := batch[p.ID]; ok {
@@ -1139,6 +1139,7 @@ func (s *Server) apiProjectCreate(w http.ResponseWriter, r *http.Request) {
 		DefaultEnvironment string `json:"defaultEnvironment"`
 		Platform           string `json:"platform"`
 		RetentionDays      int    `json:"retentionDays"`
+		Logo               string `json:"logo"`
 	}
 	if !decodeJSON(r, &input) {
 		writeAPIError(w, http.StatusBadRequest, "invalid JSON")
@@ -1146,6 +1147,11 @@ func (s *Server) apiProjectCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(input.Name) == "" || strings.TrimSpace(input.Slug) == "" {
 		writeAPIError(w, http.StatusBadRequest, "name and slug are required")
+		return
+	}
+	logo, err := projects.NormalizeLogo(input.Logo)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	p, err := s.Projects.Create(input.Name, input.Slug, input.DefaultEnvironment, input.Platform, input.RetentionDays)
@@ -1157,6 +1163,13 @@ func (s *Server) apiProjectCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		writeAPIError(w, http.StatusInternalServerError, "could not create project")
 		return
+	}
+	if logo != "" {
+		if err := s.Projects.SetLogo(p.ID, logo); err != nil {
+			s.Logger.Error("set project logo", "error", err)
+			writeAPIError(w, http.StatusInternalServerError, "could not create project")
+			return
+		}
 	}
 	s.Notifications.UpsertDefaultRule(p.ID)
 	s.audit(r, audit.ProjectCreated, "project", strconv.FormatInt(p.ID, 10), "{}")
@@ -1188,7 +1201,7 @@ func (s *Server) apiProjectDetailByID(w http.ResponseWriter, r *http.Request, id
 			"defaultEnvironment": p.DefaultEnvironment, "enabled": p.Enabled,
 			"retentionDays": p.RetentionDays, "platform": p.Platform,
 			"autoResolveAfterSeconds": p.AutoResolveAfterSeconds,
-			"createdAt": p.CreatedAt,
+			"logo":                    p.Logo, "createdAt": p.CreatedAt,
 		},
 		"dsn": dsn, "stats": map[string]any{"events7d": stats.Events7d, "unresolved": stats.Unresolved},
 		"environments": envs, "platformLabel": platform.Label,
@@ -1214,6 +1227,7 @@ func (s *Server) apiProjectUpdate(w http.ResponseWriter, r *http.Request) {
 		RetentionDays           *int    `json:"retentionDays"`
 		AutoResolveAfterSeconds *int    `json:"autoResolveAfterSeconds"`
 		Enabled                 *bool   `json:"enabled"`
+		Logo                    *string `json:"logo"`
 	}
 	if !decodeJSON(r, &input) {
 		writeAPIError(w, http.StatusBadRequest, "invalid JSON")
@@ -1223,6 +1237,14 @@ func (s *Server) apiProjectUpdate(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeAPIError(w, http.StatusNotFound, "not found")
 		return
+	}
+	logo := p.Logo
+	if input.Logo != nil {
+		logo, err = projects.NormalizeLogo(*input.Logo)
+		if err != nil {
+			writeAPIError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	name := p.Name
 	if input.Name != nil {
@@ -1257,6 +1279,13 @@ func (s *Server) apiProjectUpdate(w http.ResponseWriter, r *http.Request) {
 		s.Logger.Error("update project settings", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal error")
 		return
+	}
+	if input.Logo != nil {
+		if err := s.Projects.SetLogo(id, logo); err != nil {
+			s.Logger.Error("update project logo", "error", err)
+			writeAPIError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
 	}
 	s.audit(r, audit.ProjectUpdated, "project", strconv.FormatInt(id, 10), "{}")
 	s.apiProjectDetailByID(w, r, id)

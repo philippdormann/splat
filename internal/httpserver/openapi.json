@@ -624,6 +624,10 @@
           "platform": {
             "type": "string"
           },
+          "logo": {
+            "type": "string",
+            "description": "Logo as an http(s) URL or a data:image/...;base64 URI; empty means no logo."
+          },
           "platformLabel": {
             "type": "string"
           },
@@ -2060,6 +2064,10 @@
                   "retentionDays": {
                     "type": "integer",
                     "description": "0 keeps events forever (the default)."
+                  },
+                  "logo": {
+                    "type": "string",
+                    "description": "Optional logo: an http(s) URL or a data:image/...;base64 URI (max 512 KiB decoded)."
                   }
                 }
               }
@@ -2147,6 +2155,10 @@
                   },
                   "enabled": {
                     "type": "boolean"
+                  },
+                  "logo": {
+                    "type": "string",
+                    "description": "Logo as an http(s) URL or a data:image/...;base64 URI (max 512 KiB decoded); empty string clears it."
                   }
                 }
               }
