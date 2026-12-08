@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1.29.0
 
 # --- frontend: Svelte 5 + shadcn-svelte UI built with bun ---
 # Built once on the build host ($BUILDPLATFORM) and reused for every target
