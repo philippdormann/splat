@@ -20,6 +20,7 @@
   import { api, onUnauthorized, type MeResponse } from "$lib/api";
   import { clock24h } from "$lib/time";
   import logoUrl from "$lib/assets/splat-long.png";
+  import ProjectLogo from "$lib/components/ProjectLogo.svelte";
   import { Toaster, toast } from "svelte-sonner";
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
   import Login from "$lib/pages/Login.svelte";
@@ -69,7 +70,7 @@
   let shortcutsOpen = false;
   let gPending = false;
   let gTimer: ReturnType<typeof setTimeout>;
-  let navProjects: { id: number; name: string }[] = [];
+  let navProjects: { id: number; name: string; logo?: string; platform?: string }[] = [];
   let deferredInstall: BeforeInstallPromptEvent | null = null;
   let installAvailable = false;
   let installPending = false;
@@ -293,6 +294,7 @@
               <DropdownMenu.Separator />
               {#each navProjects as p (p.id)}
                 <DropdownMenu.Item onSelect={() => navigate(`/projects/${p.id}`)}>
+                  <ProjectLogo logo={p.logo ?? ""} platform={p.platform ?? ""} size={16} />
                   <span class="truncate">{p.name}</span>
                 </DropdownMenu.Item>
               {/each}

@@ -12,6 +12,7 @@
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import Dialog from "$lib/components/Dialog.svelte";
   import PlatformIcon from "$lib/components/PlatformIcon.svelte";
+  import ProjectLogo from "$lib/components/ProjectLogo.svelte";
   import { loadPersisted, savePersisted, isStringIn } from "$lib/persisted";
   import { queryParam, replaceQuery } from "$lib/urlquery";
   import ProjectOverview from "$lib/pages/ProjectOverview.svelte";
@@ -23,6 +24,9 @@
   export let id: string;
   export let navigate: (path: string) => void;
   export let initialTab: string = "";
+
+  const MAX_LOGO_BYTES = 512 * 1024;
+  const LOGO_ACCEPT = "image/png,image/jpeg,image/gif,image/webp,image/svg+xml";
 
   let data: ProjectDetail | null = null;
   let error = "";
@@ -326,19 +330,59 @@
     }
   }
 
+  function setLogo(value: string) {
+    if (!data) return;
+    data = { ...data, project: { ...data.project, logo: value } };
+  }
+
+  function readLogo(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => (typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Could not read that image.")));
+      reader.onerror = () => reject(new Error("Could not read that image."));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function pickLogo(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      if (!file.type.startsWith("image/")) throw new Error("Choose an image file.");
+      if (file.size > MAX_LOGO_BYTES) throw new Error(`Logo must be at most ${MAX_LOGO_BYTES / 1024} KiB.`);
+      setLogo(await readLogo(file));
+      toast.success("Logo selected — press Save to apply it.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      input.value = "";
+    }
+  }
+
+  function removeLogo() {
+    setLogo("");
+    toast.success("Logo removed — press Save to apply.");
+  }
+
   async function save(e: Event) {
     e.preventDefault();
     if (!data) return;
-    const updated = await api.updateProject(id, {
-      name: data.project.name,
-      defaultEnvironment: data.project.defaultEnvironment,
-      platform: data.project.platform,
-      retentionDays: data.project.retentionDays,
-      autoResolveAfterSeconds: data.project.autoResolveAfterSeconds,
-      enabled: data.project.enabled,
-    });
-    data = updated;
-    toast.success("Saved.");
+    try {
+      const updated = await api.updateProject(id, {
+        name: data.project.name,
+        defaultEnvironment: data.project.defaultEnvironment,
+        platform: data.project.platform,
+        retentionDays: data.project.retentionDays,
+        autoResolveAfterSeconds: data.project.autoResolveAfterSeconds,
+        enabled: data.project.enabled,
+        logo: data.project.logo,
+      });
+      data = updated;
+      toast.success("Saved.");
+    } catch (err) {
+      toast.error(`Save failed: ${err instanceof Error ? err.message : err}`);
+    }
   }
 
   function quotaLimitText(q: ProjectQuota, window: "hour" | "day"): string {
@@ -432,7 +476,7 @@
     />
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="flex min-w-0 items-center gap-3">
-        <PlatformIcon platform={data.project.platform} size={32} />
+        <ProjectLogo logo={data.project.logo} platform={data.project.platform} size={32} />
         <div class="min-w-0">
           <h2 class="truncate text-2xl font-semibold tracking-tight">{data.project.name}</h2>
           <div class="mt-1 flex flex-wrap items-center gap-2">
@@ -528,6 +572,19 @@
       </CardUI.Header>
       <CardUI.Content>
       <form on:submit={save} class="space-y-3">
+        <div class="flex flex-wrap items-start gap-3">
+          <div class="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-md border bg-muted">
+            <ProjectLogo logo={data.project.logo} platform={data.project.platform} size={40} />
+          </div>
+          <div class="min-w-0 flex-1 space-y-1">
+            <label class="text-xs" for="project-logo">Logo</label>
+            <input id="project-logo" type="file" accept={LOGO_ACCEPT} class="block w-full text-xs" on:change={pickLogo} />
+            <p class="text-xs text-muted-foreground">PNG, JPEG, GIF, WebP or SVG, up to {MAX_LOGO_BYTES / 1024} KiB. Stored with the project; press Save to apply.</p>
+          </div>
+          {#if data.project.logo}
+            <Button type="button" size="sm" variant="outline" on:click={removeLogo}>Remove logo</Button>
+          {/if}
+        </div>
         <div class="grid grid-cols-2 gap-3">
           <div class="space-y-1"><label class="text-xs" for="name-1">Name</label><Input id="name-1" bind:value={data.project.name} /></div>
           <div class="space-y-1"><label class="text-xs" for="default-environment-2">Default environment</label><Input id="default-environment-2" bind:value={data.project.defaultEnvironment} /></div>

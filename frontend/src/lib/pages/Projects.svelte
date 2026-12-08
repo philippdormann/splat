@@ -9,7 +9,7 @@
   import { Root as Skeleton } from "$lib/components/ui/skeleton/index.js";
   import Input from "$lib/components/input.svelte";
   import Button from "$lib/components/button.svelte";
-  import PlatformIcon from "$lib/components/PlatformIcon.svelte";
+  import ProjectLogo from "$lib/components/ProjectLogo.svelte";
   import TrendSparkline from "$lib/components/TrendSparkline.svelte";
   import DeleteProjectsDialog from "$lib/components/DeleteProjectsDialog.svelte";
   import TablePagination from "$lib/components/TablePagination.svelte";
@@ -224,7 +224,7 @@
                 aria-label={`Select ${p.name}`}
               />
             </span>
-            <span role="cell" class="shrink-0"><PlatformIcon platform={p.platform ?? ""} size={28} /></span>
+            <span role="cell" class="shrink-0"><ProjectLogo logo={p.logo ?? ""} platform={p.platform ?? ""} size={28} /></span>
             <div role="cell" class="min-w-0 flex-[3]">
               <button on:click={() => navigate(`/projects/${p.id}`)} class="block min-w-0 text-left transition-colors group-hover:text-link">
                 <div class="truncate text-base font-semibold">{p.name}</div>

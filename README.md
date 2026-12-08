@@ -100,7 +100,9 @@ command.
 - **Multi-project, with per-platform setup snippets** - create a project
   from a visual platform picker, get the right install command + init
   code with your real DSN already filled in. A one-click test event
-  verifies the whole pipeline and jumps straight to its issue.
+  verifies the whole pipeline and jumps straight to its issue. Each project
+  can carry a logo (uploaded image or URL), shown in the project list and
+  on its overview.
 - **Search, filters, bulk actions** - full-text search over messages and
   exception types (SQLite FTS5), filter by project/environment/status
   (including muted), bulk resolve/ignore/mute.

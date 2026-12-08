@@ -207,6 +207,7 @@ export const api = {
     defaultEnvironment?: string;
     platform?: string;
     retentionDays?: number;
+    logo?: string;
   }) =>
     req<ProjectDetail>("/api/v1/projects", {
       method: "POST",
@@ -227,6 +228,7 @@ export const api = {
       retentionDays?: number;
       autoResolveAfterSeconds?: number;
       enabled?: boolean;
+      logo?: string;
     },
   ) =>
     req<ProjectDetail>(`/api/v1/projects/${id}`, {
@@ -783,6 +785,7 @@ export interface ProjectListItem {
   enabled: boolean;
   retentionDays: number;
   autoResolveAfterSeconds: number;
+  logo: string;
   platformLabel: string;
   events7d: number;
   unresolved: number;
@@ -798,6 +801,7 @@ export interface ProjectDetail {
     retentionDays: number;
     autoResolveAfterSeconds: number;
     platform: string;
+    logo: string;
     createdAt: string;
   };
   dsn: string;
