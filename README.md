@@ -234,6 +234,9 @@ All configuration is environment variables (see `internal/config/config.go`):
 | `SPLAT_RETENTION_SWEEP` | `1h` | how often the retention sweeper runs |
 | `SPLAT_AUTO_RESOLVE_SWEEP` | `5m` | how often the auto-resolve sweeper checks for quiet issues |
 | `SPLAT_SHUTDOWN_TIMEOUT` | `10s` | graceful shutdown grace period |
+| `SPLAT_N_PLUS_ONE_ENABLED` | `true` | set `false` to stop deriving performance issues from repeated query spans |
+| `SPLAT_N_PLUS_ONE_MIN_QUERIES` | `3` | how many same-shape queries in one transaction open an issue |
+| `SPLAT_N_PLUS_ONE_MAX_SPANS` | `500` | how many spans of one transaction are inspected for repeated queries |
 | `SPLAT_COOKIE_SECURE` | `true` | set `false` for plaintext local HTTP dev only; `https://` public URL implies `Secure` |
 | `SPLAT_METRICS` | off | `1`/`true` exposes Prometheus metrics at `GET /metrics` |
 | `SPLAT_SELF_DSN` | - | DSN Splat reports its own errors to (dogfooding): backend panics and 5xx responses plus uncaught dashboard errors; point it at a project on this instance, empty disables it |
@@ -419,6 +422,26 @@ carries a `trace_id` (from any SDK configured with distributed tracing),
 the issue page shows it with a copy button, and - if you've configured a
 URL template under Settings (e.g. `https://tempo.example.com/explore?traceID={trace_id}`) -
 a direct link into whatever tracing backend you already run.
+
+## N+1 query detection
+
+When a transaction arrives (as a transaction item or as streamed v2 spans),
+its query spans are grouped by **normalized shape**: literal values, quoted
+strings and bind parameters become placeholders, so `WHERE id = 7` and
+`WHERE id = 8` count as the same query, while a query against another table
+stays separate. Once a shape repeats at least `SPLAT_N_PLUS_ONE_MIN_QUERIES`
+times (default `3`) inside one transaction, Splat opens a regular issue
+(`NPlusOneQuery`, level `warning`) titled with the transaction name and the
+query shape. Repeated occurrences bump that issue instead of opening a new
+one, and alerts are delivered through the same notification rules and durable
+queue as any other issue - new-issue rules fire on the first detection,
+threshold rules on later occurrences, and muting/ignoring the issue suppresses
+its alerts.
+
+Only the first `SPLAT_N_PLUS_ONE_MAX_SPANS` spans (default `500`, matching the
+trace store's cap) are inspected, and non-SQL spans such as cache or HTTP
+calls are ignored. Set `SPLAT_N_PLUS_ONE_ENABLED=false` to turn detection off
+without affecting trace ingestion or the project's N+1 list.
 
 ## Retention
 

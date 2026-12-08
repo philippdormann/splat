@@ -19,6 +19,7 @@ import (
 	"github.com/philippdormann/splat/internal/issues"
 	"github.com/philippdormann/splat/internal/logs"
 	"github.com/philippdormann/splat/internal/notifications"
+	"github.com/philippdormann/splat/internal/nplusone"
 	"github.com/philippdormann/splat/internal/projects"
 	"github.com/philippdormann/splat/internal/sentryprotocol"
 	"github.com/philippdormann/splat/internal/sessions"
@@ -500,6 +501,52 @@ func TestEnvelopeIngestsLogsAndTransactions(t *testing.T) {
 	}
 	txns, spans, err := h.Traces.Trace(p.ID, "t9")
 	if err != nil || len(txns) != 1 || len(spans) != 1 {
+		t.Fatalf("trace = %d/%d, %v", len(txns), len(spans), err)
+	}
+}
+
+func TestEnvelopeOpensNPlusOneIssue(t *testing.T) {
+	h, p := newTestHandler(t)
+	h.Traces.SetObserver(nplusone.New(nplusone.Alerts{
+		Issues: h.Issues, Notifications: h.Notifications, Projects: h.Projects,
+		Logger: h.Logger, PublicURL: h.PublicURL,
+	}, nplusone.Config{MinQueries: 3, MaxSpans: 500}).Observe)
+	srv := httptest.NewServer(mux(h))
+	defer srv.Close()
+
+	header, _ := json.Marshal(map[string]any{"event_id": "cccccccccccccccccccccccccccccccc"})
+	txnPayload := `{"event_id": "cccccccccccccccccccccccccccccccc", "transaction": "GET /users",
+		"start_timestamp": 1719398400.0, "timestamp": 1719398400.5,
+		"contexts": {"trace": {"trace_id": "tn1", "span_id": "sn1", "op": "http.server"}},
+		"spans": [
+			{"span_id": "sn2", "parent_span_id": "sn1", "op": "db", "description": "SELECT * FROM users WHERE id = 1",
+			 "start_timestamp": 1719398400.1, "timestamp": 1719398400.2},
+			{"span_id": "sn3", "parent_span_id": "sn1", "op": "db", "description": "SELECT * FROM users WHERE id = 2",
+			 "start_timestamp": 1719398400.2, "timestamp": 1719398400.3},
+			{"span_id": "sn4", "parent_span_id": "sn1", "op": "db", "description": "SELECT * FROM users WHERE id = 3",
+			 "start_timestamp": 1719398400.3, "timestamp": 1719398400.4}]}`
+	txnItem, _ := json.Marshal(map[string]any{"type": "transaction", "length": len(txnPayload)})
+	body := strings.Join([]string{string(header), string(txnItem), txnPayload, ""}, "\n")
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/"+strconv.FormatInt(p.ID, 10)+"/envelope/", strings.NewReader(body))
+	req.Header.Set("X-Sentry-Auth", "Sentry sentry_version=7, sentry_key="+p.PublicKey)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("post envelope: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+
+	list, total, err := h.Issues.List(issues.ListFilter{ProjectID: p.ID})
+	if err != nil || total != 1 {
+		t.Fatalf("issues = %d, %v", total, err)
+	}
+	if list[0].ExceptionType != "NPlusOneQuery" || !strings.Contains(list[0].Title, "GET /users") {
+		t.Fatalf("issue = %+v", list[0])
+	}
+	txns, spans, err := h.Traces.Trace(p.ID, "tn1")
+	if err != nil || len(txns) != 1 || len(spans) != 3 {
 		t.Fatalf("trace = %d/%d, %v", len(txns), len(spans), err)
 	}
 }

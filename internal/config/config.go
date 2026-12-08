@@ -51,6 +51,16 @@ type Config struct {
 	SelfDSN string
 	// LogLevel is the slog level name (debug, info, warn, error).
 	LogLevel string
+	// NPlusOneEnabled controls derivation of performance issues from repeated
+	// query spans. On by default so the trace list and issue stream agree.
+	NPlusOneEnabled bool
+	// NPlusOneMinQueries is how many same-shape queries in one transaction
+	// open a performance issue. Default 3, matching the trace list's existing
+	// repeated-span threshold.
+	NPlusOneMinQueries int
+	// NPlusOneMaxSpans bounds how many spans of one transaction are inspected.
+	// Default 500, matching the traces store's own per-transaction cap.
+	NPlusOneMaxSpans int
 }
 
 func Load() (Config, error) {
@@ -79,7 +89,10 @@ func Load() (Config, error) {
 		LogLevel:                       getenv("SPLAT_LOG_LEVEL", "info"),
 		CookieSecure:                   getenvBool("SPLAT_COOKIE_SECURE", true),
 		OIDCAdminGroups:                parseGroupList(getenvEither("", "SPLAT_OIDC_ADMIN_GROUPS", "OIDC_ADMIN_GROUPS")),
-		OIDCGroupsClaim:                getenvEither("groups", "SPLAT_OIDC_GROUPS_CLAIM", "OIDC_GROUPS_CLAIM")}
+		OIDCGroupsClaim:                getenvEither("groups", "SPLAT_OIDC_GROUPS_CLAIM", "OIDC_GROUPS_CLAIM"),
+		NPlusOneEnabled:                getenvBool("SPLAT_N_PLUS_ONE_ENABLED", true),
+		NPlusOneMinQueries:             getenvPositiveInt("SPLAT_N_PLUS_ONE_MIN_QUERIES", 3),
+		NPlusOneMaxSpans:               getenvPositiveInt("SPLAT_N_PLUS_ONE_MAX_SPANS", 500)}
 	if c.SessionSecret == "" {
 		return c, fmt.Errorf("SPLAT_SESSION_SECRET must be set (random 32+ byte string)")
 	}
@@ -178,6 +191,15 @@ func getenvInt(key string, fallback int) int {
 		if n, err := strconv.Atoi(v); err == nil {
 			return n
 		}
+	}
+	return fallback
+}
+
+// getenvPositiveInt reads a count that must be at least one. Invalid or
+// non-positive values fall back so a typo can't silently disable detection.
+func getenvPositiveInt(key string, fallback int) int {
+	if n := getenvInt(key, fallback); n > 0 {
+		return n
 	}
 	return fallback
 }

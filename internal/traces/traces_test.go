@@ -77,6 +77,38 @@ func TestInsertRecentAndTrace(t *testing.T) {
 	}
 }
 
+func TestTransactionObserverRunsOncePerStoredTransaction(t *testing.T) {
+	db, err := database.Open(filepath.Join(t.TempDir(), "observer.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO projects (name, slug, public_key) VALUES ('t', 't', 'k')`); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(db)
+	calls := 0
+	s.SetObserver(func(projectID int64, defaultEnv string, txn *sentryprotocol.Transaction) {
+		calls++
+		if projectID != 1 || defaultEnv != "production" || txn.Name != "GET /api/users" {
+			t.Errorf("observer got %d/%q/%q", projectID, defaultEnv, txn.Name)
+		}
+	})
+	txn, err := sentryprotocol.ParseTransaction([]byte(txnPayload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Insert(1, "production", txn); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Insert(1, "production", txn); err != nil {
+		t.Fatalf("duplicate insert: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("observer calls = %d, want 1", calls)
+	}
+}
+
 func TestSpanDescriptionDedupe(t *testing.T) {
 	db, err := database.Open(filepath.Join(t.TempDir(), "dedupe.db"))
 	if err != nil {

@@ -35,6 +35,7 @@ import (
 	"github.com/philippdormann/splat/internal/mcp"
 	"github.com/philippdormann/splat/internal/metrics"
 	"github.com/philippdormann/splat/internal/notifications"
+	"github.com/philippdormann/splat/internal/nplusone"
 	"github.com/philippdormann/splat/internal/projects"
 	"github.com/philippdormann/splat/internal/quotas"
 	"github.com/philippdormann/splat/internal/releases"
@@ -239,6 +240,16 @@ func main() {
 		logger.Warn("backfill query fingerprints", "error", err)
 	} else if n > 0 {
 		logger.Info("sealed legacy query spans", "count", n)
+	}
+	// Repeated query shapes become regular issues, so notification rules
+	// deliver performance alerts through the same queue as error events.
+	if cfg.NPlusOneEnabled {
+		traceStore.SetObserver(nplusone.New(nplusone.Alerts{
+			Issues: issueStore, Notifications: notif, Projects: projectStore,
+			Logger: logger, PublicURL: cfg.PublicURL,
+		}, nplusone.Config{
+			MinQueries: cfg.NPlusOneMinQueries, MaxSpans: cfg.NPlusOneMaxSpans,
+		}).Observe)
 	}
 
 	srv, err := httpserver.New(&httpserver.Server{

@@ -21,12 +21,29 @@ import (
 type Store struct {
 	db       *database.DB
 	segments *SegmentAssembler
+	observer TransactionObserver
 }
+
+// TransactionObserver is called once for each newly stored transaction,
+// after its spans have been written. Duplicate deliveries are not reported.
+// It lets callers derive alerts from both transaction items and streamed v2
+// spans without changing either ingestion path.
+type TransactionObserver func(projectID int64, defaultEnv string, txn *sentryprotocol.Transaction)
 
 func NewStore(db *database.DB) *Store {
 	s := &Store{db: db}
 	s.segments = newSegmentAssembler(s)
 	return s
+}
+
+// SetObserver installs the transaction observer. It is set once at startup,
+// before the HTTP server begins accepting requests.
+func (s *Store) SetObserver(fn TransactionObserver) { s.observer = fn }
+
+func (s *Store) notify(txn *sentryprotocol.Transaction, projectID int64, defaultEnv string) {
+	if s.observer != nil {
+		s.observer(projectID, defaultEnv, txn)
+	}
 }
 
 // IngestSpans reassembles streamed v2 span items into transactions. Child
@@ -181,7 +198,11 @@ func (s *Store) Insert(projectID int64, defaultEnv string, txn *sentryprotocol.T
 			}
 			return err
 		}
-		return s.insertSpans(id, projectID, tc.TraceID, name, spans)
+		if err := s.insertSpans(id, projectID, tc.TraceID, name, spans); err != nil {
+			return err
+		}
+		s.notify(txn, projectID, defaultEnv)
+		return nil
 	}
 	res, err := s.db.Exec(`INSERT INTO transactions
 		(event_id, project_id, name, trace_id, span_id, status, platform, release, environment,
@@ -203,7 +224,11 @@ func (s *Store) Insert(projectID int64, defaultEnv string, txn *sentryprotocol.T
 	if err != nil {
 		return err
 	}
-	return s.insertSpans(id, projectID, tc.TraceID, name, spans)
+	if err := s.insertSpans(id, projectID, tc.TraceID, name, spans); err != nil {
+		return err
+	}
+	s.notify(txn, projectID, defaultEnv)
+	return nil
 }
 
 func (s *Store) insertSpans(txnID, projectID int64, traceID, endpoint string, spans []sentryprotocol.Span) error {

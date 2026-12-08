@@ -37,6 +37,43 @@ func TestLoadReadsSelfDSN(t *testing.T) {
 	}
 }
 
+func TestLoadNPlusOneDefaultsAndOverrides(t *testing.T) {
+	t.Setenv("SPLAT_SESSION_SECRET", "test-secret-0123456789abcdef01234567")
+	t.Setenv("SPLAT_N_PLUS_ONE_ENABLED", "")
+	t.Setenv("SPLAT_N_PLUS_ONE_MIN_QUERIES", "")
+	t.Setenv("SPLAT_N_PLUS_ONE_MAX_SPANS", "")
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !c.NPlusOneEnabled || c.NPlusOneMinQueries != 3 || c.NPlusOneMaxSpans != 500 {
+		t.Fatalf("defaults = %v/%d/%d, want true/3/500", c.NPlusOneEnabled, c.NPlusOneMinQueries, c.NPlusOneMaxSpans)
+	}
+
+	t.Setenv("SPLAT_N_PLUS_ONE_ENABLED", "false")
+	t.Setenv("SPLAT_N_PLUS_ONE_MIN_QUERIES", "7")
+	t.Setenv("SPLAT_N_PLUS_ONE_MAX_SPANS", "42")
+	c, err = Load()
+	if err != nil {
+		t.Fatalf("Load overrides: %v", err)
+	}
+	if c.NPlusOneEnabled || c.NPlusOneMinQueries != 7 || c.NPlusOneMaxSpans != 42 {
+		t.Fatalf("overrides = %v/%d/%d", c.NPlusOneEnabled, c.NPlusOneMinQueries, c.NPlusOneMaxSpans)
+	}
+
+	// A non-positive or malformed threshold falls back instead of silently
+	// turning detection into an always-on flood.
+	t.Setenv("SPLAT_N_PLUS_ONE_MIN_QUERIES", "0")
+	t.Setenv("SPLAT_N_PLUS_ONE_MAX_SPANS", "nope")
+	c, err = Load()
+	if err != nil {
+		t.Fatalf("Load invalid: %v", err)
+	}
+	if c.NPlusOneMinQueries != 3 || c.NPlusOneMaxSpans != 500 {
+		t.Fatalf("fallbacks = %d/%d", c.NPlusOneMinQueries, c.NPlusOneMaxSpans)
+	}
+}
+
 func TestLoadReadsOIDCAdditionalTrustedAudiences(t *testing.T) {
 	t.Setenv("SPLAT_SESSION_SECRET", "test-secret-0123456789abcdef01234567")
 	t.Setenv("SPLAT_OIDC_ADDITIONAL_TRUSTED_AUDIENCES", " aud-one, aud-two ,, ")
