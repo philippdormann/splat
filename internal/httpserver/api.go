@@ -14,6 +14,7 @@
 package httpserver
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -639,6 +640,20 @@ func rawEventJSON(event *events.Event, issue *issues.Issue) map[string]any {
 	return out
 }
 
+// enqueueClose queues external issue closures after a successful resolve.
+// It is strictly best-effort: a queueing error is logged but never changes
+// the response, and delivery happens on a separate throttled worker.
+func (s *Server) enqueueClose(ids ...int64) {
+	if s.Closer == nil || len(ids) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.Closer.EnqueueIssues(ctx, ids); err != nil {
+		s.Logger.Warn("queue external issue close", "error", err, "issues", ids)
+	}
+}
+
 func (s *Server) apiIssueSetStatus(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
@@ -669,6 +684,8 @@ func (s *Server) apiIssueSetStatus(w http.ResponseWriter, r *http.Request) {
 	if status == issues.StatusResolved && (input.StatusDetails.InNextRelease || input.StatusDetails.InRelease != "") {
 		if err := s.Issues.ResolveInRelease(id, input.StatusDetails.InRelease); err != nil {
 			s.Logger.Error("resolve issue in release", "error", err)
+		} else {
+			s.enqueueClose(id)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
@@ -695,6 +712,8 @@ func (s *Server) apiIssueSetStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.Issues.SetStatus(id, status); err != nil {
 		s.Logger.Error("set issue status", "error", err)
+	} else if status == issues.StatusResolved {
+		s.enqueueClose(id)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -838,6 +857,7 @@ func (s *Server) apiIssuesBulk(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
+		s.enqueueClose(input.IDs...)
 	} else if status == issues.StatusMuted && (input.MutedCount > 0 || !mutedUntil.IsZero()) {
 		err := s.Issues.BulkSetMuted(input.IDs, mutedUntil, input.MutedCount)
 		if err != nil {
@@ -849,6 +869,8 @@ func (s *Server) apiIssuesBulk(w http.ResponseWriter, r *http.Request) {
 		s.Logger.Error("bulk set status", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal error")
 		return
+	} else if status == issues.StatusResolved {
+		s.enqueueClose(input.IDs...)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

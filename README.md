@@ -89,7 +89,9 @@ command.
   and description footer; each project can append labels and override the
   prefix/footer. Descriptions carry the latest event's exceptions in a code
   block, capped at GitHub's body limit, and a configured Splat→GitHub login
-  mapping assigns the issue when the filer names a known assignee.
+  mapping assigns the issue when the filer names a known assignee. Resolving
+  a Splat issue closes its linked external issues automatically - see
+  [Linked issue closure](#linked-issue-closure).
 - **Notifications on Telegram, Slack, Discord, Microsoft Teams, Google
   Sheets, email, and generic webhooks** - configure any combination; each delivers independently through a durable
   retry queue, so one channel's outage never blocks or duplicates another's
@@ -407,6 +409,21 @@ resolve - the next event regresses the issue as usual. Reopening an issue by
 hand suppresses auto-resolution for one window, so a human triage decision
 is not immediately undone.
 
+## Linked issue closure
+
+Resolving an issue - from the issue page, a bulk update, an API call, or the
+auto-resolve sweeper - also closes every external issue linked to it on the
+project's forge. The status change is written first: resolution queues one
+small durable job per link and returns immediately, so a forge outage, a
+rate limit or a bad token can never block or roll back the local status.
+A single background worker delivers closures in bounded batches with a pause
+between calls, retries transient failures with backoff, and records a
+`issues.forge_closed` audit entry on success. Reopening and resolving again
+queues a fresh closure; removing an external link leaves the issue on the
+forge untouched. If the project is relinked to a different repository, the
+stored job is failed rather than closing an unrelated issue with the new
+credentials.
+
 ## Storage
 
 SQLite by default via `modernc.org/sqlite` (pure Go, no CGO - a single
@@ -688,8 +705,9 @@ routes, 404-not-403 for ungranted projects), invites, TOTP 2FA
 SSO (PKCE/state/nonce, auto-provisioning, email linking), audit logging,
 ingestion quotas (hourly/daily windows, 429 + breach alerts),
 log/transaction ingestion and
-per-trace assembly, forge issue creation against stub APIs for all four
-providers, and
+per-trace assembly, forge issue creation and closure against stub APIs for
+all four providers, the durable close queue (deduplication, bounded batches,
+throttling, retry/failure and relink safety), and
 JSON-escaping of untrusted event data (a regression test serializes an issue
 with a `<script>` payload in the exception type/tags/project
 name through the JSON API and asserts it never appears unescaped - stored
@@ -810,6 +828,7 @@ internal/logs/         structured SDK log records, level/search/trace queries
 internal/traces/       transactions and spans, per-trace assembly
 internal/forge/        GitHub/GitLab/Gitea/Forgejo issue APIs
 internal/repolink/     linked repos and external issue links (storage)
+internal/forgeclose/   durable, throttled closure of linked external issues
 internal/apikeys/      Bearer keys, scopes, expiry, rotation
 internal/mcp/          assistant connections, one-time tokens, instance switch
 internal/sourcemaps/   upload + dependency-free v3 resolution

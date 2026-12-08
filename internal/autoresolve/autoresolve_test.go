@@ -2,6 +2,7 @@ package autoresolve
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -25,6 +26,52 @@ func testSweeper(t *testing.T) (*Sweeper, *projects.Store, *issues.Store) {
 	t.Cleanup(func() { db.Close() })
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	return NewSweeper(db, logger), projects.NewStore(db), issues.NewStore(db)
+}
+
+type stubCloser struct {
+	ids []int64
+	err error
+}
+
+func (c *stubCloser) EnqueueIssue(_ context.Context, id int64) error {
+	c.ids = append(c.ids, id)
+	return c.err
+}
+
+func TestSweepEnqueuesExternalCloseBestEffort(t *testing.T) {
+	s, projectsStore, issuesStore := testSweeper(t)
+	project := testProject(t, projectsStore, "closer", 60*60)
+	now := time.Now().UTC()
+	quiet := upsertIssue(t, issuesStore, project.ID, "quiet", now.Add(-2*time.Hour))
+	recent := upsertIssue(t, issuesStore, project.ID, "recent", now.Add(-time.Minute))
+
+	closer := &stubCloser{}
+	s.Closer = closer
+	resolved, err := s.SweepNow(context.Background(), now)
+	if err != nil || resolved != 1 {
+		t.Fatalf("sweep = %d, %v; want 1, nil", resolved, err)
+	}
+	if len(closer.ids) != 1 || closer.ids[0] != quiet.ID {
+		t.Fatalf("enqueued = %v, want [%d]", closer.ids, quiet.ID)
+	}
+	if got, _ := issuesStore.Get(recent.ID); got.Status != issues.StatusUnresolved {
+		t.Fatalf("recent issue = %s, want unresolved", got.Status)
+	}
+
+	// A queue failure is logged but must not fail the sweep or undo the
+	// local resolve: the forge is a best-effort side effect.
+	closer.err = errors.New("queue unavailable")
+	second := upsertIssue(t, issuesStore, project.ID, "second", now.Add(-2*time.Hour))
+	resolved, err = s.SweepNow(context.Background(), now)
+	if err != nil || resolved != 1 {
+		t.Fatalf("second sweep = %d, %v; want 1, nil", resolved, err)
+	}
+	if got, _ := issuesStore.Get(second.ID); got.Status != issues.StatusResolved {
+		t.Fatalf("second issue = %s, want resolved", got.Status)
+	}
+	if len(closer.ids) != 2 || closer.ids[1] != second.ID {
+		t.Fatalf("enqueued = %v, want both quiet issues", closer.ids)
+	}
 }
 
 func testProject(t *testing.T, store *projects.Store, slug string, seconds int) *projects.Project {

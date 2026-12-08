@@ -49,6 +49,7 @@ const (
 	ReleaseDeleted           = "releases.deleted"
 	ReleaseCommitsSet        = "releases.commits_set"
 	ReleaseDeployCreated     = "releases.deploy_created"
+	IssueForgeClosed         = "issues.forge_closed"
 )
 
 type Store struct{ db *database.DB }

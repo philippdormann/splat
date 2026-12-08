@@ -44,6 +44,14 @@ import (
 	"github.com/philippdormann/splat/web"
 )
 
+// IssueCloser queues closure of external issue links after a resolve. It is
+// deliberately small so callers can be tested with a stub and so a forge
+// failure can never influence the local status change.
+type IssueCloser interface {
+	EnqueueIssue(ctx context.Context, issueID int64) error
+	EnqueueIssues(ctx context.Context, issueIDs []int64) error
+}
+
 type Server struct {
 	Auth          *auth.Store
 	Projects      *projects.Store
@@ -72,6 +80,7 @@ type Server struct {
 	RepoLinks     *repolink.Store
 	Forwarding    *forwarding.Store // per-project relay configuration
 	Relay         *forwarding.Relay // nil disables event forwarding
+	Closer        IssueCloser       // nil disables automatic external issue closure
 	Metrics       *metrics.Registry // nil disables /metrics
 	MCP           *mcp.Store        // nil disables assistant connections
 	DB            *database.DB

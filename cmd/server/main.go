@@ -26,6 +26,7 @@ import (
 	"github.com/philippdormann/splat/internal/database"
 	"github.com/philippdormann/splat/internal/events"
 	"github.com/philippdormann/splat/internal/feedback"
+	"github.com/philippdormann/splat/internal/forgeclose"
 	"github.com/philippdormann/splat/internal/forwarding"
 	"github.com/philippdormann/splat/internal/httpserver"
 	"github.com/philippdormann/splat/internal/invites"
@@ -208,6 +209,10 @@ func main() {
 	} else if n > 0 {
 		logger.Info("sealed plaintext repo tokens", "rows", n)
 	}
+	// Resolutions enqueue external-issue closures here; the worker below
+	// delivers them in bounded batches, independently of request handling.
+	closer := forgeclose.NewQueue(db, repoLinks, logger)
+	autoResolver.Closer = closer
 
 	projectStore := projects.NewStore(db)
 	// Optional JSON bootstrap file (SPLAT_BOOTSTRAP_FILE): seed the first
@@ -254,6 +259,7 @@ func main() {
 		RepoLinks:     repoLinks,
 		Forwarding:    forwardingStore,
 		Relay:         relay,
+		Closer:        closer,
 		Metrics:       reg,
 		MCP:           mcp.NewStore(db),
 		DB:            db,
@@ -280,6 +286,7 @@ func main() {
 	go sweeper.Run(ctx, cfg.RetentionSweep)
 
 	go autoResolver.Run(ctx, cfg.AutoResolveSweep)
+	go closer.Run(ctx, 30*time.Second)
 	projectCleaner := projects.NewCleaner(db, logger)
 	go projectCleaner.Run(ctx)
 	go cronStore.Run(ctx, 30*time.Second)

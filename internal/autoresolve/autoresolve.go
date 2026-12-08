@@ -18,9 +18,17 @@ import (
 
 const schedulerKey = "auto_resolve"
 
+// IssueCloser queues closure of external issue links after a resolve. The
+// sweeper only enqueues: a forge failure is logged and never turns a
+// successful local resolve into a failed sweep.
+type IssueCloser interface {
+	EnqueueIssue(ctx context.Context, issueID int64) error
+}
+
 type Sweeper struct {
 	db     *database.DB
 	logger *slog.Logger
+	Closer IssueCloser // nil disables automatic external issue closure
 }
 
 func NewSweeper(db *database.DB, logger *slog.Logger) *Sweeper {
@@ -122,6 +130,11 @@ func (s *Sweeper) SweepNow(ctx context.Context, now time.Time) (int64, error) {
 			}
 			if changed {
 				resolved++
+				if s.Closer != nil {
+					if err := s.Closer.EnqueueIssue(ctx, id); err != nil {
+						s.logger.Warn("auto-resolve: queue external issue close", "error", err, "issue_id", id)
+					}
+				}
 			}
 		}
 		select {

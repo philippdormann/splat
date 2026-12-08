@@ -191,6 +191,71 @@ func TestCreateIssueErrors(t *testing.T) {
 	}
 }
 
+// TestCloseIssuePerProvider drives closure against local stubs for all four
+// providers: each has its own path, verb, auth header and state field.
+func TestCloseIssuePerProvider(t *testing.T) {
+	cases := []struct {
+		provider   string
+		number     int64
+		method     string
+		pathSuffix string
+		authHeader string
+		authValue  string
+		stateKey   string
+		stateValue string
+	}{
+		{"github", 12, http.MethodPatch, "/repos/o/r/issues/12", "Authorization", "Bearer tok", "state", "closed"},
+		{"gitlab", 7, http.MethodPut, "/api/v4/projects/o/r/issues/7", "PRIVATE-TOKEN", "tok", "state_event", "close"},
+		{"gitea", 3, http.MethodPatch, "/api/v1/repos/o/r/issues/3", "Authorization", "token tok", "state", "closed"},
+		{"forgejo", 4, http.MethodPatch, "/api/v1/repos/o/r/issues/4", "Authorization", "token tok", "state", "closed"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.provider, func(t *testing.T) {
+			var gotMethod, gotPath, gotAuth, gotState string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotMethod, gotPath = r.Method, r.URL.Path
+				gotAuth = r.Header.Get(tc.authHeader)
+				var payload map[string]string
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Errorf("decode payload: %v", err)
+				}
+				gotState = payload[tc.stateKey]
+				w.WriteHeader(http.StatusOK)
+				w.Write([]byte(`{}`))
+			}))
+			defer srv.Close()
+			cfg := Config{Provider: tc.provider, BaseURL: srv.URL, Owner: "o", Repo: "r", Token: "tok"}
+			if err := NewClient().CloseIssue(context.Background(), cfg, tc.number); err != nil {
+				t.Fatalf("close: %v", err)
+			}
+			if gotMethod != tc.method || gotPath != tc.pathSuffix {
+				t.Fatalf("request = %s %s, want %s %s", gotMethod, gotPath, tc.method, tc.pathSuffix)
+			}
+			if gotAuth != tc.authValue || gotState != tc.stateValue {
+				t.Fatalf("auth/state = %q / %q", gotAuth, gotState)
+			}
+		})
+	}
+}
+
+func TestCloseIssueErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		w.Write([]byte(`{"message": "Forbidden"}`))
+	}))
+	defer srv.Close()
+	cfg := Config{Provider: "github", BaseURL: srv.URL, Owner: "o", Repo: "r", Token: "tok"}
+	if err := NewClient().CloseIssue(context.Background(), cfg, 12); err == nil || !strings.Contains(err.Error(), "Forbidden") {
+		t.Fatalf("forge error = %v", err)
+	}
+	if err := NewClient().CloseIssue(context.Background(), cfg, 0); err == nil {
+		t.Fatal("zero issue number must fail")
+	}
+	if err := NewClient().CloseIssue(context.Background(), Config{}, 12); err == nil {
+		t.Fatal("invalid config must fail")
+	}
+}
+
 func TestCheck(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/repos/o/r") {

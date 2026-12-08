@@ -1,13 +1,14 @@
 // Package forge links a project to its code repository and works with
-// issues there: it creates external issues from Splat issues and
-// checks the connection, against four providers - GitHub, GitLab, Gitea,
-// and Forgejo (which speaks Gitea's API).
+// issues there: it creates external issues from Splat issues, closes them
+// again when the Splat issue is resolved, and checks the connection,
+// against four providers - GitHub, GitLab, Gitea, and Forgejo (which
+// speaks Gitea's API).
 //
-// Only issue creation is implemented, deliberately: this is the "file this
-// bug where the code lives" bridge, not a git client. Tokens are stored
-// alongside the repo config (see internal/database migrations) and masked
-// in the API; custom base URLs pass the same SSRF validation as webhook
-// URLs since a token-bearing request goes to them.
+// Only issue creation and closure are implemented, deliberately: this is
+// the "file this bug where the code lives" bridge, not a git client.
+// Tokens are stored alongside the repo config (see internal/database
+// migrations) and masked in the API; custom base URLs pass the same SSRF
+// validation as webhook URLs since a token-bearing request goes to them.
 package forge
 
 import (
@@ -18,6 +19,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -340,6 +342,54 @@ func (c *Client) CreateIssue(ctx context.Context, cfg Config, title, body string
 	default:
 		return CreatedIssue{}, fmt.Errorf("unknown provider %q", cfg.Provider)
 	}
+}
+
+// CloseIssue closes an external issue by its number. All four providers
+// treat closing an already-closed issue as a no-op, so callers may safely
+// retry after a network failure. The number belongs to the repository in
+// cfg; callers get it from the stored external-issue link.
+func (c *Client) CloseIssue(ctx context.Context, cfg Config, number int64) error {
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	if number <= 0 {
+		return fmt.Errorf("invalid issue number %d", number)
+	}
+	base, _ := cfg.baseURL()
+	n := strconv.FormatInt(number, 10)
+	var endpoint, method, tokenHeader, token string
+	var payload map[string]string
+	var name string
+	switch cfg.Provider {
+	case ProviderGitHub:
+		name = "GitHub"
+		endpoint = base + "/repos/" + url.PathEscape(cfg.Owner) + "/" + url.PathEscape(cfg.Repo) + "/issues/" + n
+		method, tokenHeader, token = http.MethodPatch, "Authorization", "Bearer "+cfg.Token
+		payload = map[string]string{"state": "closed"}
+	case ProviderGitLab:
+		name = "GitLab"
+		endpoint = base + "/api/v4/projects/" + url.PathEscape(cfg.Owner+"/"+cfg.Repo) + "/issues/" + n
+		method, tokenHeader, token = http.MethodPut, "PRIVATE-TOKEN", cfg.Token
+		payload = map[string]string{"state_event": "close"}
+	case ProviderGitea, ProviderForgejo:
+		name = "Gitea"
+		if cfg.Provider == ProviderForgejo {
+			name = "Forgejo"
+		}
+		endpoint = base + "/api/v1/repos/" + url.PathEscape(cfg.Owner) + "/" + url.PathEscape(cfg.Repo) + "/issues/" + n
+		method, tokenHeader, token = http.MethodPatch, "Authorization", "token "+cfg.Token
+		payload = map[string]string{"state": "closed"}
+	default:
+		return fmt.Errorf("unknown provider %q", cfg.Provider)
+	}
+	respBody, status, err := c.do(ctx, method, endpoint, tokenHeader, token, payload)
+	if err != nil {
+		return err
+	}
+	if status < 200 || status >= 300 {
+		return apiError(name, status, respBody)
+	}
+	return nil
 }
 
 // ensureLabels creates labels that are missing from a GitHub repository.
