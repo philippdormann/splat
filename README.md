@@ -77,8 +77,8 @@ command.
   crash-free sessions/users per release, with a releases view and session
   health trends. No APM/tracing backend required.
 - **Logs and traces from the same SDKs** - structured log records (`log`
-  items) are stored per project with level/search/trace filters, and
-  transaction items become browsable traces with span waterfalls, so the
+  items) are stored per project with level/search/trace/attribute filters,
+  and transaction items become browsable traces with span waterfalls, so the
   `trace_id` on an issue opens the real local trace (plus logs in that
   trace) instead of only linking out. Releases roll up events, sessions,
   and transactions alike.
@@ -516,6 +516,32 @@ cookie auth, `401` JSON when missing), documented by the embedded OpenAPI
 command palette (navigation, actions, project search); `Shift+I/P/S` jump
 to Issues/Projects/Settings.
 
+**Log filters.** `GET /api/v1/projects/{id}/logs` accepts `level`,
+`environment`, `trace` and `q` (message substring), plus `attributes` for
+conditions on the log's stored JSON attributes. Each of the four plain
+filters takes any number of values: repeat the parameter or comma-separate
+it (`?level=error,warn&environment=production,staging&trace=t1&trace=t2`).
+Values inside one filter are OR-ed; different filters are AND-ed. Message
+queries keep literal commas, so use repeated `q` parameters for several
+substrings.
+
+An attribute expression is a whitespace-separated list of conditions (extra
+`AND` keywords are ignored), all of which must match:
+
+| Condition | Matches |
+| --- | --- |
+| `service:api` | attribute equals a value |
+| `status>400`, `status>=400`, `status<300`, `status<=300` | numeric comparison |
+| `dur:10..20`, `name:a..z` | inclusive numeric or lexical range |
+| `status:404,500`, `tags:[a, b]` | any of several values |
+
+Keys may contain letters, digits, `_`, `.` and `-`; quote a value that has
+spaces (`owner:"Ann Lee"`). Numeric comparisons only consider JSON numbers,
+and everything works the same on SQLite and Postgres. Malformed expressions
+return `400`. The Logs page offers these filters as text fields with
+suggestions, and displays stored attribute values in full. Both filter
+values and attribute conditions can be saved in a project log view.
+
 **Capped list totals.** The transaction and span list endpoints
 (`GET /api/v1/projects/{id}/traces` and
 `GET /api/v1/projects/{id}/spans`, the latter filterable by
@@ -803,7 +829,8 @@ your provider's snapshots as usual.
 
 - No APM (custom product metrics, profiling, session replay, span search)
   - transactions and logs are ingested and viewable per project (recent
-  transactions, per-trace-ID span waterfall, logs by level/text/trace),
+  transactions, per-trace-ID span waterfall, logs by level/text/trace/
+  attribute),
   transaction counts roll up per release, and the project overview shows
   latency percentiles (p50/p75/p95/p99, overall + per transaction name)
   computed from the stored SDK-sampled transactions - but there is no
@@ -840,7 +867,7 @@ internal/quotas/       ingestion quotas, hourly/daily windows, breach alerts
 internal/audit/        append-only audit log (auth, users, settings, keys, …)
 internal/sso/          generic OIDC login, PKCE/state/nonce, auto-provisioning
 internal/secretbox/    AES-256-GCM encryption for stored credentials
-internal/logs/         structured SDK log records, level/search/trace queries
+internal/logs/         structured SDK log records, level/search/trace/attribute queries
 internal/traces/       transactions and spans, per-trace assembly
 internal/forge/        GitHub/GitLab/Gitea/Forgejo issue APIs
 internal/repolink/     linked repos and external issue links (storage)

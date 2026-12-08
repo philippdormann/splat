@@ -3230,6 +3230,7 @@
           {
             "name": "level",
             "in": "query",
+            "description": "Level filter. Repeat or comma-separate to match any of several levels.",
             "schema": {
               "type": "string"
             }
@@ -3237,6 +3238,7 @@
           {
             "name": "q",
             "in": "query",
+            "description": "Message substring. Repeat to search for any of several substrings.",
             "schema": {
               "type": "string"
             }
@@ -3244,6 +3246,7 @@
           {
             "name": "trace",
             "in": "query",
+            "description": "Trace id filter. Repeat or comma-separate to match any of several traces.",
             "schema": {
               "type": "string"
             }
@@ -3251,6 +3254,15 @@
           {
             "name": "environment",
             "in": "query",
+            "description": "Environment filter. Repeat or comma-separate to match any of several environments.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "attributes",
+            "in": "query",
+            "description": "Whitespace-separated attribute conditions: key:value, key>num, key>=num, key<num, key<=num, key:lo..hi, key:a,b or key:[a,b]. Repeat for more conditions.",
             "schema": {
               "type": "string"
             }

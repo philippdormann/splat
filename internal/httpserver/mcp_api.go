@@ -522,9 +522,13 @@ var mcpTools = []mcpTool{
 		Name: "list_project_logs", Description: "List stored log entries for a project.",
 		Method: http.MethodGet, Path: "/api/v1/projects/{id}/logs",
 		Schema: mcpObject(map[string]any{
-			"id": mcpInteger("Project id."), "level": mcpString("Level filter."), "q": mcpString("Message search."),
-			"trace": mcpString("Trace id filter."), "attributes": mcpString("Attribute filter expression."),
-			"limit": mcpInteger("Max entries."), "offset": mcpInteger("Offset."),
+			"id":          mcpInteger("Project id."),
+			"level":       mcpString("Level filter; comma-separated for several levels."),
+			"environment": mcpString("Environment filter; comma-separated for several."),
+			"q":           mcpString("Message substring search."),
+			"trace":       mcpString("Trace id filter; comma-separated for several."),
+			"attributes":  mcpString("Attribute filter, e.g. service:api status>400 dur:10..20 tags:[a,b]."),
+			"limit":       mcpInteger("Max entries."), "offset": mcpInteger("Offset."),
 		}, "id"),
 	},
 	{

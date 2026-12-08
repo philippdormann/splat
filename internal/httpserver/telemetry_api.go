@@ -2,7 +2,9 @@ package httpserver
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -48,17 +50,20 @@ func (s *Server) apiProjectLogs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	offset, _ := strconv.Atoi(q.Get("offset"))
-	attrFilter := collectAttrFilter(q)
 	entries, err := s.Logs.List(id, logs.Filter{
-		Level:             strings.ToLower(strings.TrimSpace(q.Get("level"))),
-		Environment:       strings.TrimSpace(q.Get("environment")),
-		Query:             strings.TrimSpace(q.Get("q")),
-		TraceID:           strings.TrimSpace(q.Get("trace")),
-		Attributes:        attrFilter,
-		Limit:             limit,
-		Offset:            offset,
+		Levels:       queryValues(q, true, "level"),
+		Environments: queryValues(q, true, "environment", "env"),
+		TraceIDs:     queryValues(q, true, "trace", "trace_id"),
+		Queries:      queryValues(q, false, "q"),
+		Attributes:   strings.Join(queryValues(q, false, attrFilterNames...), " "),
+		Limit:        limit,
+		Offset:       offset,
 	})
 	if err != nil {
+		if errors.Is(err, logs.ErrInvalidFilter) {
+			writeAPIError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		s.Logger.Error("project logs", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal error")
 		return
@@ -70,31 +75,43 @@ func (s *Server) apiProjectLogs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// collectAttrFilter gathers an attribute filter expression from any of the
-// accepted query parameter names.
-func collectAttrFilter(q interface{ Get(string) string }) string {
-	names := []string{
-		"attr", "attrs", "attribute", "attributes",
-		"attr_filter", "attrs_filter", "attribute_filter", "attributes_filter",
-		"attr_filters", "attrs_filters", "attribute_filters", "attributes_filters",
-		"attr_query", "attrs_query", "attribute_query", "attributes_query",
-		"attr_expression", "attrs_expression", "attribute_expression", "attributes_expression",
-		"filter",
+// attrFilterNames are the parameter names accepted for an attribute filter
+// expression. Aliases stay accepted so older links and saved views still work.
+var attrFilterNames = []string{
+	"attributes", "attribute", "attrs", "attr", "filter",
+	"attributes_filter", "attribute_filter", "attrs_filter", "attr_filter",
+	"attributes_filters", "attribute_filters", "attrs_filters", "attr_filters",
+	"attributes_query", "attribute_query", "attrs_query", "attr_query",
+	"attributes_expression", "attribute_expression", "attrs_expression", "attr_expression",
+	"attributesFilter", "attributeFilter", "attrsFilter", "attrFilter",
+}
+
+// queryValues collects every value of the named parameters. Repeated
+// parameters always mean additional values; splitCommas also expands
+// comma-separated ones. Attribute expressions keep their commas because
+// key:a,b is part of their syntax.
+func queryValues(q url.Values, splitCommas bool, names ...string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	add := func(v string) {
+		v = strings.TrimSpace(v)
+		if v != "" && !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
 	}
-	parts := []string{}
 	for _, name := range names {
-		if v := strings.TrimSpace(q.Get(name)); v != "" {
-			parts = append(parts, v)
+		for _, value := range q[name] {
+			if splitCommas {
+				for _, part := range strings.Split(value, ",") {
+					add(part)
+				}
+			} else {
+				add(value)
+			}
 		}
 	}
-	// Also accept camelCase variants by checking lowercased keys is not
-	// possible via Values.Get (case-sensitive); try common ones explicitly.
-	for _, name := range []string{"attrFilter", "attributeFilter", "attributesFilter"} {
-		if v := strings.TrimSpace(q.Get(name)); v != "" {
-			parts = append(parts, v)
-		}
-	}
-	return strings.Join(parts, " ")
+	return out
 }
 
 func traceTxnJSON(t traces.Transaction) map[string]any {

@@ -254,14 +254,30 @@ export const api = {
   projectRelease: (id: number | string, release: string) =>
     req<ReleaseDetail>(`/api/v1/projects/${id}/releases/${encodeURIComponent(release)}`),
 
-  projectLogs: (id: number | string, params?: { level?: string; environment?: string; q?: string; trace?: string; attributes?: string; attr?: string; limit?: number; offset?: number }) => {
+  projectLogs: (id: number | string, params?: {
+    level?: string | string[];
+    environment?: string | string[];
+    q?: string | string[];
+    trace?: string | string[];
+    attributes?: string | string[];
+    attr?: string;
+    limit?: number;
+    offset?: number;
+  }) => {
     const qs = new URLSearchParams();
-    if (params?.level) qs.set("level", params.level);
-    if (params?.environment) qs.set("environment", params.environment);
-    if (params?.q) qs.set("q", params.q);
-    if (params?.trace) qs.set("trace", params.trace);
-    if (params?.attributes) qs.set("attributes", params.attributes);
-    if (params?.attr) qs.set("attr", params.attr);
+    const add = (key: string, value?: string | string[]) => {
+      if (Array.isArray(value)) {
+        for (const v of value) if (v) qs.append(key, v);
+      } else if (value) {
+        qs.append(key, value);
+      }
+    };
+    add("level", params?.level);
+    add("environment", params?.environment);
+    add("q", params?.q);
+    add("trace", params?.trace);
+    add("attributes", params?.attributes);
+    add("attr", params?.attr);
     if (params?.limit) qs.set("limit", String(params.limit));
     if (params?.offset) qs.set("offset", String(params.offset));
     const suffix = qs.toString() ? `?${qs.toString()}` : "";

@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/philippdormann/splat/internal/auth"
+	"github.com/philippdormann/splat/internal/logs"
 	"github.com/philippdormann/splat/internal/traces"
 )
 
@@ -237,4 +239,78 @@ func TestPerformancePeriod(t *testing.T) {
 			t.Errorf("%q: window wider than 90 days", tc.query)
 		}
 	}
+}
+
+func TestProjectLogsFilterParams(t *testing.T) {
+	s, a, _, ps := fullTestServer(t)
+	s.Logs = logs.NewStore(s.DB)
+	admin, err := a.CreateUser("admin", "password123", auth.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := sessionCookie(t, a, admin.ID)
+	p, err := ps.Create("Logs", "logs", "production", "go", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := []struct {
+		level, message, trace, env, attrs string
+	}{
+		{"info", "alpha", "t1", "production", `{"service":"api","status":200}`},
+		{"error", "beta", "t2", "staging", `{"service":"web","status":404}`},
+		{"warn", "gamma", "t3", "production", `{"service":"api","status":500}`},
+	}
+	for i, row := range rows {
+		ts := time.Unix(int64(1719398400+i), 0).UTC().Format(time.RFC3339Nano)
+		if _, err := s.DB.Exec(`INSERT INTO logs
+			(project_id, timestamp, level, message, trace_id, environment, attributes_json)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`, p.ID, ts, row.level, row.message, row.trace, row.env, row.attrs); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	check := func(q url.Values, wantStatus, wantCount int) {
+		t.Helper()
+		rec := get(t, s, fmt.Sprintf("/api/v1/projects/%d/logs?%s", p.ID, q.Encode()), cookie)
+		if rec.Code != wantStatus {
+			t.Fatalf("%s = %d %s", q.Encode(), rec.Code, rec.Body.String())
+		}
+		if wantStatus != http.StatusOK {
+			return
+		}
+		var entries []struct {
+			Attributes map[string]any `json:"attributes"`
+		}
+		jsonUnmarshal(t, rec.Body.Bytes(), &entries)
+		if len(entries) != wantCount {
+			t.Errorf("%s: got %d entries, want %d", q.Encode(), len(entries), wantCount)
+		}
+		for _, e := range entries {
+			if len(e.Attributes) == 0 {
+				t.Errorf("%s: attributes missing from response", q.Encode())
+			}
+		}
+	}
+
+	cases := []struct {
+		q     url.Values
+		count int
+	}{
+		{url.Values{"level": {"info,error"}}, 2},
+		{url.Values{"level": {"info", "warn"}}, 2},
+		{url.Values{"environment": {"production,staging"}}, 3},
+		{url.Values{"trace": {"t1", "t3"}}, 2},
+		{url.Values{"q": {"alpha", "gamma"}}, 2},
+		{url.Values{"attributes": {"service:api"}}, 2},
+		{url.Values{"attributes": {"status>400"}}, 2},
+		{url.Values{"attributes": {"status:[404, 500]"}}, 2},
+		{url.Values{"attributes": {"service:api", "status>400"}}, 1},
+		{url.Values{"level": {"info,error"}, "attributes": {"service:api"}}, 1},
+		{url.Values{"attr": {"service:web"}}, 1},
+	}
+	for _, tc := range cases {
+		check(tc.q, http.StatusOK, tc.count)
+	}
+	// A malformed expression is a client error, not a server failure.
+	check(url.Values{"attributes": {"service>"}}, http.StatusBadRequest, 0)
 }

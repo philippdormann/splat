@@ -1,15 +1,17 @@
 // Package logs stores the structured log records SDKs send as envelope
-// items with {"type":"log"} (Sentry's logs product: logger.info/warn/...).
-// They are queryable per project by level, environment, text, and trace -
-// and unlike events they never create issues or notify.
+// items with {"type":"log"} (logger.info/warn/...). They are queryable per
+// project by level, environment, text, trace and stored attributes - and
+// unlike events they never create issues or notify.
 package logs
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/philippdormann/splat/internal/database"
 	"github.com/philippdormann/splat/internal/sentryprotocol"
@@ -105,58 +107,80 @@ func attrHint(raw []byte, keys ...string) string {
 	return ""
 }
 
-type Filter struct {
-	Level       string // "" = any
-	Environment string // "" = any
-	Query       string // substring on message
-	TraceID     string
-	Limit       int
-	Offset      int
+// ErrInvalidFilter marks a malformed attribute filter expression so callers
+// can answer with a client error instead of an internal one.
+var ErrInvalidFilter = errors.New("invalid attribute filter")
 
-	// Attribute filter expression(s) over the stored JSON attributes.
-	// Accepted forms: key:value (string match), key>num, key>=num,
-	// key<num, key<=num, key:a..b (range), key:a,b or key:[a,b]
-	// (multi-value). Multiple aliases are accepted so callers can use
-	// whichever name is natural.
-	Attributes            string
-	Attribute             string
-	Attr                  string
-	Attrs                 string
-	AttributeFilter       string
-	AttrFilter            string
-	AttributesFilter      string
-	AttrsFilter           string
-	AttributeQuery        string
-	AttrQuery             string
-	AttributesQuery       string
-	AttrsQuery            string
-	AttributeExpression   string
-	AttrExpression        string
-	AttributesExpression  string
-	AttrsExpression       string
-	AttributeFilters      string
-	AttrFilters           string
-	AttributesFilters     string
-	AttrsFilters          string
+// Filter selects log records. The singular fields are the original API and
+// keep working; the slice fields let a caller pass several values, which
+// match as any-of. Values within one filter are OR-ed, different filters
+// are AND-ed.
+type Filter struct {
+	Level        string // "" = any
+	Environment  string // "" = any
+	Query        string // substring on message
+	TraceID      string
+	Levels       []string
+	Environments []string
+	Queries      []string
+	TraceIDs     []string
+
+	// Attributes is a whitespace-separated list of conditions on the stored
+	// JSON object: key:value, key>num, key>=num, key<num, key<=num,
+	// key:lo..hi (numeric or lexical range), key:a,b and key:[a,b].
+	Attributes string
+	Limit      int
+	Offset     int
 }
 
-// attrCond is a parsed attribute filter condition.
+// filterValues normalizes the legacy single value and any multi-value
+// variants. Comma-separated values are accepted for identifier-like
+// filters; message queries keep their commas and are passed as repeated
+// values only.
+func filterValues(single string, many []string, splitCommas bool) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	add := func(v string) {
+		v = strings.TrimSpace(v)
+		if v != "" && !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	for _, group := range append([]string{single}, many...) {
+		if splitCommas {
+			for _, part := range strings.Split(group, ",") {
+				add(part)
+			}
+		} else {
+			add(group)
+		}
+	}
+	return out
+}
+
+func anyOfClause(column, op string, n int) string {
+	parts := make([]string, n)
+	for i := range parts {
+		parts[i] = column + " " + op + " ?"
+	}
+	return "(" + strings.Join(parts, " OR ") + ")"
+}
+
+// attrCond is one parsed attribute filter condition.
 type attrCond struct {
-	key string
-	// kind: eq, cmp, range, in
-	kind string
-	// cmp operator for kind=cmp
-	cmp string
-	num float64
-	// range
-	numRange bool
-	strRange bool
+	key  string
+	kind string // eq, cmp, range, in
+	cmp  string
+	num  float64
+
+	numRange     bool
+	strRange     bool
 	loNum, hiNum float64
 	loStr, hiStr string
-	// in
-	values []string
-	// eq
-	value string
+
+	values []string // in
+	value  string   // eq
 }
 
 func isAttrKeyChar(r rune) bool {
@@ -164,29 +188,98 @@ func isAttrKeyChar(r rune) bool {
 		(r >= '0' && r <= '9') || r == '_' || r == '.' || r == '-'
 }
 
-func parseAttrClause(s string) (attrCond, bool) {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return attrCond{}, false
+// splitAttrClauses splits on whitespace outside brackets and quotes so
+// service:[api, web] and owner:"Ann Lee" stay single conditions.
+func splitAttrClauses(expr string) []string {
+	out := []string{}
+	var cur strings.Builder
+	depth := 0
+	var quote rune
+	for _, r := range expr {
+		if quote != 0 {
+			cur.WriteRune(r)
+			if r == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch {
+		case r == '"' || r == '\'':
+			quote = r
+			cur.WriteRune(r)
+		case r == '[':
+			depth++
+			cur.WriteRune(r)
+		case r == ']':
+			if depth > 0 {
+				depth--
+			}
+			cur.WriteRune(r)
+		case unicode.IsSpace(r) && depth == 0:
+			if cur.Len() > 0 {
+				out = append(out, cur.String())
+				cur.Reset()
+			}
+		default:
+			cur.WriteRune(r)
+		}
 	}
+	if cur.Len() > 0 {
+		out = append(out, cur.String())
+	}
+	return out
+}
+
+// splitAttrValues splits a value list on commas outside quotes, dropping
+// surrounding quotes from individual values.
+func splitAttrValues(s string) []string {
+	out := []string{}
+	var cur strings.Builder
+	var quote rune
+	add := func() {
+		if v := strings.TrimSpace(cur.String()); v != "" {
+			out = append(out, v)
+		}
+		cur.Reset()
+	}
+	for _, r := range s {
+		if quote != 0 {
+			if r == quote {
+				quote = 0
+			} else {
+				cur.WriteRune(r)
+			}
+			continue
+		}
+		switch {
+		case r == '"' || r == '\'':
+			quote = r
+		case r == ',':
+			add()
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	add()
+	return out
+}
+
+func parseAttrClause(s string) (attrCond, bool) {
+	runes := []rune(strings.TrimSpace(s))
 	i := 0
-	runes := []rune(s)
 	for i < len(runes) && isAttrKeyChar(runes[i]) {
 		i++
 	}
-	if i == 0 {
+	if i == 0 || i == len(runes) {
 		return attrCond{}, false
 	}
 	key := string(runes[:i])
 	rest := strings.TrimSpace(string(runes[i:]))
-	if rest == "" {
-		return attrCond{}, false
-	}
-	// numeric comparisons
+
+	// Numeric comparisons.
 	for _, op := range []string{">=", "<=", ">", "<"} {
 		if strings.HasPrefix(rest, op) {
-			numStr := strings.TrimSpace(rest[len(op):])
-			num, err := strconv.ParseFloat(numStr, 64)
+			num, err := strconv.ParseFloat(strings.TrimSpace(rest[len(op):]), 64)
 			if err != nil {
 				return attrCond{}, false
 			}
@@ -196,15 +289,26 @@ func parseAttrClause(s string) (attrCond, bool) {
 	if !strings.HasPrefix(rest, ":") {
 		return attrCond{}, false
 	}
+
 	val := strings.TrimSpace(rest[1:])
 	if val == "" {
 		return attrCond{}, false
 	}
-	// range a..b
-	if !strings.HasPrefix(val, "[") && strings.Contains(val, "..") {
+	// Bracketed value list: key:[a, b].
+	if strings.HasPrefix(val, "[") && strings.HasSuffix(val, "]") {
+		values := splitAttrValues(strings.TrimSpace(val[1 : len(val)-1]))
+		if len(values) == 0 {
+			return attrCond{}, false
+		}
+		return attrCond{key: key, kind: "in", values: values}, true
+	}
+	// Numeric or lexical range: key:10..20.
+	if !strings.Contains(val, "[") && strings.Contains(val, "..") {
 		parts := strings.SplitN(val, "..", 2)
-		loStr := strings.TrimSpace(parts[0])
-		hiStr := strings.TrimSpace(parts[1])
+		loStr, hiStr := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
+		if loStr == "" || hiStr == "" {
+			return attrCond{}, false
+		}
 		loNum, loErr := strconv.ParseFloat(loStr, 64)
 		hiNum, hiErr := strconv.ParseFloat(hiStr, 64)
 		if loErr == nil && hiErr == nil {
@@ -212,31 +316,15 @@ func parseAttrClause(s string) (attrCond, bool) {
 		}
 		return attrCond{key: key, kind: "range", strRange: true, loStr: loStr, hiStr: hiStr}, true
 	}
-	// bracket list
-	if strings.HasPrefix(val, "[") && strings.HasSuffix(val, "]") {
-		inner := strings.TrimSpace(val[1 : len(val)-1])
-		items := splitAttrValues(inner)
-		return attrCond{key: key, kind: "in", values: items}, true
+	// Comma-separated value list or a single value.
+	values := splitAttrValues(val)
+	if len(values) == 0 {
+		return attrCond{}, false
 	}
-	// comma list
-	if strings.Contains(val, ",") {
-		items := splitAttrValues(val)
-		return attrCond{key: key, kind: "in", values: items}, true
+	if len(values) > 1 {
+		return attrCond{key: key, kind: "in", values: values}, true
 	}
-	return attrCond{key: key, kind: "eq", value: val}, true
-}
-
-func splitAttrValues(s string) []string {
-	parts := strings.Split(s, ",")
-	out := []string{}
-	for _, p := range parts {
-		v := strings.TrimSpace(p)
-		v = strings.Trim(v, "\"'")
-		if v != "" {
-			out = append(out, v)
-		}
-	}
-	return out
+	return attrCond{key: key, kind: "eq", value: values[0]}, true
 }
 
 func validateAttrKey(key string) error {
@@ -251,18 +339,33 @@ func validateAttrKey(key string) error {
 	return nil
 }
 
+// jsonPath quotes the key so dots and dashes are literal key characters
+// rather than nested path segments.
+func jsonPath(key string) string { return `$."` + key + `"` }
+
+// Expressions use the database's native JSON access. Placeholders stay
+// "?" and are rebound by database.DB on Postgres.
 func attrStringExpr(key string, isPg bool) string {
 	if isPg {
 		return "attributes_json::json->>'" + key + "'"
 	}
-	return "CAST(json_extract(attributes_json, '$.\"" + key + "\"') AS TEXT)"
+	return `CAST(json_extract(attributes_json, '` + jsonPath(key) + `') AS TEXT)`
 }
 
 func attrNumExpr(key string, isPg bool) string {
 	if isPg {
 		return "(attributes_json::json->>'" + key + "')::double precision"
 	}
-	return "CAST(json_extract(attributes_json, '$.\"" + key + "\"') AS REAL)"
+	return `CAST(json_extract(attributes_json, '` + jsonPath(key) + `') AS REAL)`
+}
+
+// attrNumberGuard keeps non-numeric JSON values from comparing as zero on
+// SQLite, matching Postgres where casting text to a number would fail.
+func attrNumberGuard(key string, isPg bool) string {
+	if isPg {
+		return "jsonb_typeof(attributes_json::jsonb->'" + key + "') = 'number'"
+	}
+	return `json_type(attributes_json, '` + jsonPath(key) + `') IN ('integer','real')`
 }
 
 func (c attrCond) toSQL(isPg bool) (string, []any, error) {
@@ -273,100 +376,89 @@ func (c attrCond) toSQL(isPg bool) (string, []any, error) {
 	case "eq":
 		return attrStringExpr(c.key, isPg) + " = ?", []any{c.value}, nil
 	case "cmp":
-		return attrNumExpr(c.key, isPg) + " " + c.cmp + " ?", []any{c.num}, nil
+		return "(" + attrNumberGuard(c.key, isPg) + " AND " + attrNumExpr(c.key, isPg) + " " + c.cmp + " ?)", []any{c.num}, nil
 	case "range":
 		if c.numRange {
-			return attrNumExpr(c.key, isPg) + " >= ? AND " + attrNumExpr(c.key, isPg) + " <= ?", []any{c.loNum, c.hiNum}, nil
+			expr := attrNumExpr(c.key, isPg)
+			return "(" + attrNumberGuard(c.key, isPg) + " AND " + expr + " >= ? AND " + expr + " <= ?)", []any{c.loNum, c.hiNum}, nil
 		}
-		return attrStringExpr(c.key, isPg) + " >= ? AND " + attrStringExpr(c.key, isPg) + " <= ?", []any{c.loStr, c.hiStr}, nil
+		expr := attrStringExpr(c.key, isPg)
+		return "(" + expr + " >= ? AND " + expr + " <= ?)", []any{c.loStr, c.hiStr}, nil
 	case "in":
 		if len(c.values) == 0 {
 			return "1 = 0", nil, nil
 		}
-		placeholders := strings.Repeat("?,", len(c.values))
-		placeholders = strings.TrimSuffix(placeholders, ",")
 		args := make([]any, len(c.values))
 		for i, v := range c.values {
 			args[i] = v
 		}
-		return attrStringExpr(c.key, isPg) + " IN (" + placeholders + ")", args, nil
+		return attrStringExpr(c.key, isPg) + " IN (" + strings.TrimSuffix(strings.Repeat("?,", len(args)), ",") + ")", args, nil
 	}
 	return "", nil, fmt.Errorf("unknown attribute condition kind %q", c.kind)
 }
 
-func (f Filter) attrExpressions() []string {
-	out := []string{}
-	for _, v := range []string{
-		f.Attributes, f.Attribute, f.Attr, f.Attrs,
-		f.AttributeFilter, f.AttrFilter, f.AttributesFilter, f.AttrsFilter,
-		f.AttributeQuery, f.AttrQuery, f.AttributesQuery, f.AttrsQuery,
-		f.AttributeExpression, f.AttrExpression, f.AttributesExpression, f.AttrsExpression,
-		f.AttributeFilters, f.AttrFilters, f.AttributesFilters, f.AttrsFilters,
-	} {
-		if strings.TrimSpace(v) != "" {
-			out = append(out, v)
+// attrConditions parses a whole expression into SQL fragments and args.
+func attrConditions(expr string, isPg bool) ([]string, []any, error) {
+	where := []string{}
+	args := []any{}
+	for _, clause := range splitAttrClauses(expr) {
+		if strings.EqualFold(clause, "AND") {
+			continue
 		}
+		cond, ok := parseAttrClause(clause)
+		if !ok {
+			return nil, nil, fmt.Errorf("%w: %q", ErrInvalidFilter, clause)
+		}
+		frag, condArgs, err := cond.toSQL(isPg)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: %v", ErrInvalidFilter, err)
+		}
+		where = append(where, frag)
+		args = append(args, condArgs...)
 	}
-	return out
+	return where, args, nil
 }
 
 func (s *Store) List(projectID int64, f Filter) ([]Entry, error) {
 	where := "WHERE project_id = ?"
 	args := []any{projectID}
-	if f.Level != "" {
-		where += " AND level = ?"
-		args = append(args, f.Level)
-	}
-	if f.Environment != "" {
-		where += " AND environment = ?"
-		args = append(args, f.Environment)
-	}
-	if f.TraceID != "" {
-		where += " AND trace_id = ?"
-		args = append(args, f.TraceID)
-	}
-	if f.Query != "" {
-		where += " AND message LIKE ?"
-		args = append(args, "%"+f.Query+"%")
-	}
 
-	// Parse attribute filter expressions.
-	var conds []attrCond
-	for _, expr := range f.attrExpressions() {
-		expr = strings.TrimSpace(expr)
-		if expr == "" {
+	for _, filter := range []struct {
+		single string
+		many   []string
+		column string
+		op     string
+		wrap   func(string) string
+	}{
+		{f.Level, f.Levels, "level", "=", func(v string) string { return strings.ToLower(v) }},
+		{f.Environment, f.Environments, "environment", "=", nil},
+		{f.TraceID, f.TraceIDs, "trace_id", "=", nil},
+		{f.Query, f.Queries, "message", "LIKE", func(v string) string { return "%" + v + "%" }},
+	} {
+		values := filterValues(filter.single, filter.many, filter.column != "message")
+		if len(values) == 0 {
 			continue
 		}
-		tokens := strings.Fields(expr)
-		parsedAll := len(tokens) > 1
-		var tokenConds []attrCond
-		if parsedAll {
-			for _, tok := range tokens {
-				c, ok := parseAttrClause(tok)
-				if !ok {
-					parsedAll = false
-					break
-				}
-				tokenConds = append(tokenConds, c)
+		if filter.wrap != nil {
+			for i, v := range values {
+				values[i] = filter.wrap(v)
 			}
 		}
-		if parsedAll && len(tokenConds) > 0 {
-			conds = append(conds, tokenConds...)
-		} else {
-			c, ok := parseAttrClause(expr)
-			if !ok {
-				return nil, fmt.Errorf("invalid attribute filter: %s", expr)
-			}
-			conds = append(conds, c)
+		where += " AND " + anyOfClause(filter.column, filter.op, len(values))
+		for _, v := range values {
+			args = append(args, v)
 		}
 	}
-	for _, c := range conds {
-		frag, cArgs, err := c.toSQL(s.db.IsPostgres())
+
+	if strings.TrimSpace(f.Attributes) != "" {
+		frags, attrArgs, err := attrConditions(f.Attributes, s.db.IsPostgres())
 		if err != nil {
 			return nil, err
 		}
-		where += " AND " + frag
-		args = append(args, cArgs...)
+		for _, frag := range frags {
+			where += " AND " + frag
+		}
+		args = append(args, attrArgs...)
 	}
 
 	limit := f.Limit

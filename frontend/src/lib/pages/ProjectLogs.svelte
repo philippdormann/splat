@@ -28,14 +28,8 @@
   let environments: string[] = [];
   let error = "";
   let busy = false;
-  let expanded = new Set<string>();
   function attrText(v: unknown): string {
     return typeof v === "string" ? v : JSON.stringify(v);
-  }
-  function toggleAttr(key: string) {
-    if (expanded.has(key)) expanded.delete(key);
-    else expanded.add(key);
-    expanded = new Set(expanded);
   }
 
   // Remember environments seen in any load so the dropdown keeps its options
@@ -72,6 +66,7 @@
 
   function applyView(filters: Record<string, string>) {
     level = filters.level ?? "";
+    environment = filters.environment ?? "";
     query = filters.q ?? "";
     attributes = filters.attributes ?? filters.attr ?? "";
     load();
@@ -102,19 +97,18 @@
   </Card.Header>
   <Card.Content>
   <div class="space-y-3">
-    <SavedViews scope="logs" projectId={Number(projectId)} filters={{ level, q: query.trim(), attributes: attributes.trim() }} apply={applyView} />
+    <SavedViews scope="logs" projectId={Number(projectId)} filters={{ level, environment, q: query.trim(), attributes: attributes.trim() }} apply={applyView} />
     <form on:submit={search} class="flex flex-wrap gap-2">
-      <select class="h-9 rounded-md border border-input bg-background px-2 text-sm" bind:value={level} on:change={load} aria-label="Log level filter">
-        <option value="">All levels</option>
-        {#each levels.filter((l) => l) as l}<option value={l}>{l}</option>{/each}
-      </select>
-      <select class="h-9 rounded-md border border-input bg-background px-2 text-sm" bind:value={environment} on:change={load} aria-label="Environment filter">
-        <option value="">All environments</option>
-        {#if environment && !environments.includes(environment)}<option value={environment}>{environment}</option>{/if}
-        {#each environments as env}<option value={env}>{env}</option>{/each}
-      </select>
+      <Input list="log-levels" bind:value={level} on:change={load} aria-label="Log level filter" placeholder="All levels" class="w-36" />
+      <datalist id="log-levels">
+        {#each levels.filter((l) => l) as l}<option value={l}></option>{/each}
+      </datalist>
+      <Input list="log-environments" bind:value={environment} on:change={load} aria-label="Environment filter" placeholder="All environments" class="w-40" />
+      <datalist id="log-environments">
+        {#each environments as env}<option value={env}></option>{/each}
+      </datalist>
       <Input bind:value={query} aria-label="Search messages" placeholder="Search messages…" class="min-w-0 flex-1" />
-      <Input bind:value={attributes} aria-label="Filter log attributes" placeholder="Attribute filter (e.g. service:api status>400)" class="min-w-0 flex-1" />
+      <Input bind:value={attributes} aria-label="Filter log attributes" placeholder="Attribute filter (e.g. service:api status>400 tags:[a,b])" class="min-w-0 flex-1" />
       <Button type="submit" size="sm" disabled={busy}>Search</Button>
     </form>
     {#if error}
@@ -149,16 +143,9 @@
             {#if e.attributes && Object.keys(e.attributes).length}
               <div class="basis-full mt-1 flex flex-wrap gap-1">
                 {#each Object.entries(e.attributes) as [k, v]}
-                  {@const txt = attrText(v)}
-                  {@const long = txt.length > 80}
-                  {@const key = `${e.id}:${k}`}
-                  {@const isExpanded = expanded.has(key)}
                   <span class="rounded bg-muted px-1.5 py-0.5 text-[11px]">
                     <span class="font-semibold">{k}:</span>
-                    <span class="break-all">{long && !isExpanded ? txt.slice(0, 80) + "…" : txt}</span>
-                    {#if long}
-                      <button class="ml-1 text-link hover:underline" on:click={() => toggleAttr(key)}>{isExpanded ? "show less" : "show more"}</button>
-                    {/if}
+                    <span class="whitespace-pre-wrap break-all">{attrText(v)}</span>
                   </span>
                 {/each}
               </div>
