@@ -261,6 +261,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/spans", s.requireScope(s.apiProjectSpans))
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/latency", s.requireScope(s.apiProjectLatency))
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/performance", s.requireScope(s.apiProjectPerformance))
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/queries", s.requireScope(s.apiProjectQueries))
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/queries/{hash}", s.requireScope(s.apiProjectQueryDetail))
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/endpoints", s.requireScope(s.apiProjectEndpointTimes))
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/web-vitals", s.requireScope(s.apiProjectWebVitals))
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/feedback", s.requireScope(s.apiProjectFeedback))
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/n-plus-one", s.requireScope(s.apiProjectNPlusOne))
@@ -391,6 +394,7 @@ func (s *Server) routes() {
 		"GET /projects", "GET /projects/new", "GET /projects/{id}",
 		"GET /projects/{id}/releases", "GET /projects/{id}/releases/{release}",
 		"GET /projects/{id}/logs", "GET /projects/{id}/traces", "GET /projects/{id}/traces/{traceId}",
+		"GET /projects/{id}/performance",
 		"GET /settings", "GET /security", "GET /preferences", "GET /assistants", "GET /invite/{token}",
 		"GET /projects/{id}/crons",
 	} {

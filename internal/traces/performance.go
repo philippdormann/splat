@@ -25,11 +25,11 @@ type PerformanceByName struct {
 // window. Percentiles live on the separate Latency endpoint; this one is about
 // volume and reliability.
 type PerformanceSummary struct {
-	Count       int64                `json:"count"`
-	Failures    int64                `json:"failures"`
-	FailureRate float64              `json:"failureRate"`
-	ByName      []PerformanceByName  `json:"byName"`
-	Timeseries  []PerformanceBucket  `json:"timeseries"`
+	Count       int64               `json:"count"`
+	Failures    int64               `json:"failures"`
+	FailureRate float64             `json:"failureRate"`
+	ByName      []PerformanceByName `json:"byName"`
+	Timeseries  []PerformanceBucket `json:"timeseries"`
 }
 
 func isFailureStatus(status string) bool {
@@ -44,8 +44,7 @@ func isFailureStatus(status string) bool {
 // failureCase is the SQL fragment counting a transaction as a failure.
 const failureCase = `CASE WHEN COALESCE(status,'') <> '' AND LOWER(status) NOT IN ('ok','unknown') THEN 1 ELSE 0 END`
 
-func bucketFormatFor(since time.Time) string {
-	span := time.Since(since)
+func bucketFormatFor(span time.Duration) string {
 	switch {
 	case span <= 2*time.Hour:
 		return "%Y-%m-%d %H:%M"
@@ -56,8 +55,7 @@ func bucketFormatFor(since time.Time) string {
 	}
 }
 
-func pgBucketFormatFor(since time.Time) string {
-	span := time.Since(since)
+func pgBucketFormatFor(span time.Duration) string {
 	switch {
 	case span <= 2*time.Hour:
 		return "YYYY-MM-DD HH24:MI"
@@ -71,13 +69,22 @@ func pgBucketFormatFor(since time.Time) string {
 // Performance computes throughput and failure-rate rollups for one project's
 // transactions at or after since.
 func (s *Store) Performance(projectID int64, since time.Time) (PerformanceSummary, error) {
+	return s.PerformanceBetween(projectID, since, time.Now())
+}
+
+// PerformanceBetween computes the same rollups over the half-open window
+// [from, to). The API uses it for the current and the preceding window so
+// both comparisons share one implementation and one indexed read path.
+func (s *Store) PerformanceBetween(projectID int64, from, to time.Time) (PerformanceSummary, error) {
 	var out PerformanceSummary
-	sinceStr := since.UTC().Format(time.RFC3339Nano)
+	fromStr := from.UTC().Format(time.RFC3339Nano)
+	toStr := to.UTC().Format(time.RFC3339Nano)
+	window := to.Sub(from)
 
 	// Overall counts.
 	var failures sql.NullInt64
-	if err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(`+failureCase+`),0) FROM transactions WHERE project_id = ? AND timestamp >= ?`,
-		projectID, sinceStr).Scan(&out.Count, &failures); err != nil {
+	if err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(`+failureCase+`),0) FROM transactions WHERE project_id = ? AND timestamp >= ? AND timestamp < ?`,
+		projectID, fromStr, toStr).Scan(&out.Count, &failures); err != nil {
 		return out, err
 	}
 	out.Failures = failures.Int64
@@ -87,7 +94,7 @@ func (s *Store) Performance(projectID int64, since time.Time) (PerformanceSummar
 
 	// Per-name.
 	rows, err := s.db.Query(`SELECT name, COUNT(*), COALESCE(SUM(`+failureCase+`),0) FROM transactions
-		WHERE project_id = ? AND timestamp >= ? GROUP BY name ORDER BY COUNT(*) DESC`, projectID, sinceStr)
+		WHERE project_id = ? AND timestamp >= ? AND timestamp < ? GROUP BY name ORDER BY COUNT(*) DESC`, projectID, fromStr, toStr)
 	if err != nil {
 		return out, err
 	}
@@ -110,11 +117,11 @@ func (s *Store) Performance(projectID int64, since time.Time) (PerformanceSummar
 
 	// Timeseries.
 	if s.db.IsPostgres() {
-		format := pgBucketFormatFor(since)
+		format := pgBucketFormatFor(window)
 		r2, err := s.db.Query(`SELECT to_char(timestamp::timestamptz, ?) AS bucket,
 			COUNT(*) AS c, COALESCE(SUM(`+failureCase+`),0) AS f
-			FROM transactions WHERE project_id = ? AND timestamp >= ?
-			GROUP BY bucket ORDER BY bucket`, format, projectID, sinceStr)
+			FROM transactions WHERE project_id = ? AND timestamp >= ? AND timestamp < ?
+			GROUP BY bucket ORDER BY bucket`, format, projectID, fromStr, toStr)
 		if err != nil {
 			return out, err
 		}
@@ -132,11 +139,11 @@ func (s *Store) Performance(projectID int64, since time.Time) (PerformanceSummar
 			return out, err
 		}
 	} else {
-		format := bucketFormatFor(since)
+		format := bucketFormatFor(window)
 		r2, err := s.db.Query(`SELECT strftime(?, timestamp) AS bucket,
 			COUNT(*) AS c, COALESCE(SUM(`+failureCase+`),0) AS f
-			FROM transactions WHERE project_id = ? AND timestamp >= ?
-			GROUP BY bucket ORDER BY bucket`, format, projectID, sinceStr)
+			FROM transactions WHERE project_id = ? AND timestamp >= ? AND timestamp < ?
+			GROUP BY bucket ORDER BY bucket`, format, projectID, fromStr, toStr)
 		if err != nil {
 			return out, err
 		}

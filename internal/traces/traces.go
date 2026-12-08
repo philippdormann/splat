@@ -181,7 +181,7 @@ func (s *Store) Insert(projectID int64, defaultEnv string, txn *sentryprotocol.T
 			}
 			return err
 		}
-		return s.insertSpans(id, projectID, tc.TraceID, spans)
+		return s.insertSpans(id, projectID, tc.TraceID, name, spans)
 	}
 	res, err := s.db.Exec(`INSERT INTO transactions
 		(event_id, project_id, name, trace_id, span_id, status, platform, release, environment,
@@ -203,10 +203,10 @@ func (s *Store) Insert(projectID int64, defaultEnv string, txn *sentryprotocol.T
 	if err != nil {
 		return err
 	}
-	return s.insertSpans(id, projectID, tc.TraceID, spans)
+	return s.insertSpans(id, projectID, tc.TraceID, name, spans)
 }
 
-func (s *Store) insertSpans(txnID, projectID int64, traceID string, spans []sentryprotocol.Span) error {
+func (s *Store) insertSpans(txnID, projectID int64, traceID, endpoint string, spans []sentryprotocol.Span) error {
 	if len(spans) == 0 {
 		return nil
 	}
@@ -216,13 +216,19 @@ func (s *Store) insertSpans(txnID, projectID int64, traceID string, spans []sent
 	}
 	stmt, err := tx.Prepare(`INSERT INTO spans
 		(transaction_id, project_id, trace_id, span_id, parent_span_id, op,
-		 description, description_id, status, start_timestamp, timestamp, duration_ms)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		 description, description_id, status, start_timestamp, timestamp, duration_ms, query_hash)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		tx.Rollback()
 		return err
 	}
 	defer stmt.Close()
+
+	type queryRollup struct {
+		hash, shape, start string
+		duration           float64
+	}
+	rollups := []queryRollup{}
 
 	// One batch is one transaction, so track uses per description here: a
 	// value seen only once stays inline instead of leaving a shared row.
@@ -239,6 +245,12 @@ func (s *Store) insertSpans(txnID, projectID int64, traceID string, spans []sent
 		desc := clamp(sp.Description, sentryprotocol.MaxSpanDescription)
 		if len(desc) > maxDescriptionLen {
 			desc = desc[:maxDescriptionLen] + "…"
+		}
+		queryHash := ""
+		if IsDatabaseOp(sp.Op) {
+			shape, hash := NormalizeQueryShape(desc)
+			queryHash = hash
+			rollups = append(rollups, queryRollup{hash, shape, start.UTC().Format(time.RFC3339Nano), sp.DurationMS()})
 		}
 		var descID any // NULL keeps the text inline
 		if len(desc) >= inlineDescriptionMax {
@@ -260,7 +272,7 @@ func (s *Store) insertSpans(txnID, projectID int64, traceID string, spans []sent
 			clamp(sp.SpanID, sentryprotocol.MaxSpanID), clamp(sp.ParentSpanID, sentryprotocol.MaxSpanID),
 			clamp(sp.Op, sentryprotocol.MaxSpanOp), desc, descID, clamp(sp.Status, sentryprotocol.MaxStatus),
 			start.UTC().Format(time.RFC3339Nano), end.UTC().Format(time.RFC3339Nano),
-			sp.DurationMS()); err != nil {
+			sp.DurationMS(), queryHash); err != nil {
 			tx.Rollback()
 			return err
 		}
@@ -279,6 +291,12 @@ func (s *Store) insertSpans(txnID, projectID int64, traceID string, spans []sent
 				tx.Rollback()
 				return err
 			}
+		}
+	}
+	for _, r := range rollups {
+		if err := recordQuerySpan(tx, projectID, r.hash, r.shape, clampQueryEndpoint(endpoint), r.start, r.duration); err != nil {
+			tx.Rollback()
+			return err
 		}
 	}
 	return tx.Commit()
@@ -333,10 +351,10 @@ func (s *Store) Append(projectID int64, eventID string, end time.Time, spans []s
 		return nil
 	}
 	var txnID int64
-	var traceID, startStr, oldEndStr string
-	err := s.db.QueryRow(`SELECT id, trace_id, start_timestamp, timestamp FROM transactions
+	var traceID, name, startStr, oldEndStr string
+	err := s.db.QueryRow(`SELECT id, trace_id, name, start_timestamp, timestamp FROM transactions
 		WHERE project_id = ? AND event_id = ?`, projectID, eventID).
-		Scan(&txnID, &traceID, &startStr, &oldEndStr)
+		Scan(&txnID, &traceID, &name, &startStr, &oldEndStr)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -356,7 +374,7 @@ func (s *Store) Append(projectID int64, eventID string, end time.Time, spans []s
 		WHERE id = ?`, oldEnd.UTC().Format(time.RFC3339Nano), durationMS, len(spans), txnID); err != nil {
 		return err
 	}
-	return s.insertSpans(txnID, projectID, traceID, spans)
+	return s.insertSpans(txnID, projectID, traceID, name, spans)
 }
 
 // Recent lists the newest transactions of a project, reading no further
@@ -517,6 +535,9 @@ func (s *Store) SweepBefore(projectID int64, cutoff time.Time) (int64, error) {
 	if _, err := s.db.Exec(`DELETE FROM span_descriptions WHERE project_id = ?
 		AND NOT EXISTS (SELECT 1 FROM spans WHERE spans.description_id = span_descriptions.id)`,
 		projectID); err != nil {
+		return 0, err
+	}
+	if err := s.sweepQueryRollups(projectID, cutoff); err != nil {
 		return 0, err
 	}
 	return res.RowsAffected()

@@ -3583,6 +3583,183 @@
         }
       }
     },
+    "/api/v1/projects/{id}/performance": {
+      "get": {
+        "summary": "Transaction throughput and reliability with previous-window comparison (project access required)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "24h",
+                "7d",
+                "30d",
+                "90d"
+              ],
+              "default": "24h"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current window rollups plus the preceding window of the same length."
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/queries": {
+      "get": {
+        "summary": "Ranked normalized database queries (project access required)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "description": "Trailing read window; unknown or legacy values fall back to 90 days.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "7d",
+                "30d",
+                "90d"
+              ],
+              "default": "90d"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Ranking metric. Unknown values fall back to total.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "total",
+                "runs",
+                "avg",
+                "slowest"
+              ],
+              "default": "total"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page of query shapes ranked by the chosen metric. total_count stops at 1000; total_capped marks it as a lower bound."
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/queries/{hash}": {
+      "get": {
+        "summary": "One normalized query: trend, endpoints and slowest calls (project access required)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "hash",
+            "in": "path",
+            "required": true,
+            "description": "32-character fingerprint from the Queries list.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "7d",
+                "30d",
+                "90d"
+              ],
+              "default": "90d"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Query detail with daily trend, endpoint breakdown and slowest executions."
+          },
+          "404": {
+            "description": "No rollup rows for this fingerprint in the window."
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/endpoints": {
+      "get": {
+        "summary": "Endpoint time breakdown: DB, outgoing HTTP and app code (project access required)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "24h",
+                "7d",
+                "30d",
+                "90d"
+              ],
+              "default": "24h"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Additive time breakdown for the busiest endpoints. sampled is true when more than 500 recent transactions existed."
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/repo": {
       "get": {
         "summary": "Linked repository (project access required)",

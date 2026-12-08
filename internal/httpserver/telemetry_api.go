@@ -337,9 +337,19 @@ func (s *Server) apiProjectPerformance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	period, since := overviewPeriod(r)
-	sum, err := s.Traces.Performance(id, since)
+	now := time.Now()
+	sum, err := s.Traces.PerformanceBetween(id, since, now)
 	if err != nil {
 		s.Logger.Error("project performance", "error", err)
+		writeAPIError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	// The preceding window has the same length, so a rise in volume or
+	// failures is never an artifact of comparing different period lengths.
+	prevWindow := now.Sub(since)
+	prev, err := s.Traces.PerformanceBetween(id, since.Add(-prevWindow), since)
+	if err != nil {
+		s.Logger.Error("project performance previous window", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
@@ -356,6 +366,120 @@ func (s *Server) apiProjectPerformance(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"period": period, "count": sum.Count, "failures": sum.Failures,
 		"failureRate": sum.FailureRate, "byName": byName, "timeseries": ts,
+		"previous": map[string]any{
+			"count": prev.Count, "failures": prev.Failures, "failureRate": prev.FailureRate,
+		},
+	})
+}
+
+// apiProjectQueries ranks normalized database statements in the performance
+// window. Rollups are read instead of spans, so the cost does not grow with
+// the number of stored spans.
+func (s *Server) apiProjectQueries(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if _, err := s.Projects.Get(id); err != nil {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if !s.canAccessProject(r, id) {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if s.Traces == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "traces not configured")
+		return
+	}
+	period, since := performancePeriod(r)
+	sortBy := traces.QuerySortParam(r.URL.Query().Get("sort"))
+	limit, offset := listPage(r)
+	rows, count, err := s.Traces.Queries(id, since, sortBy, limit, offset)
+	if err != nil {
+		s.Logger.Error("project queries", "error", err)
+		writeAPIError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	out := make([]map[string]any, 0, len(rows))
+	for _, q := range rows {
+		out = append(out, map[string]any{
+			"hash": q.Hash, "shape": q.Shape, "runs": q.Runs,
+			"totalMs": q.TotalMS, "avgMs": q.AvgMS, "slowestMs": q.SlowestMS,
+			"lastSeen": q.LastSeen,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"period": period, "sort": sortBy, "items": out,
+		"total_count": count.Total, "total_capped": count.Capped,
+	})
+}
+
+// apiProjectQueryDetail opens one fingerprint: its daily trend, the endpoints
+// running it and its slowest executions, all bounded by the window.
+func (s *Server) apiProjectQueryDetail(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if _, err := s.Projects.Get(id); err != nil {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if !s.canAccessProject(r, id) {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if s.Traces == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "traces not configured")
+		return
+	}
+	_, since := performancePeriod(r)
+	detail, err := s.Traces.QueryDetail(id, strings.ToLower(strings.TrimSpace(r.PathValue("hash"))), since)
+	if errors.Is(err, traces.ErrQueryNotFound) {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if err != nil {
+		s.Logger.Error("project query detail", "error", err)
+		writeAPIError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
+}
+
+// apiProjectEndpointTimes serves an additive DB / outgoing HTTP / app time
+// breakdown for the busiest endpoints. Only a bounded set of recent
+// transactions is read, and overlapping spans are counted once.
+func (s *Server) apiProjectEndpointTimes(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if _, err := s.Projects.Get(id); err != nil {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if !s.canAccessProject(r, id) {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if s.Traces == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "traces not configured")
+		return
+	}
+	period, since := overviewPeriod(r)
+	rows, sampled, err := s.Traces.EndpointTimes(id, since, 10)
+	if err != nil {
+		s.Logger.Error("project endpoint times", "error", err)
+		writeAPIError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"period": period, "items": rows, "sampled": sampled,
 	})
 }
 

@@ -334,6 +334,22 @@ export const api = {
   projectPerformance: (id: number | string, period: string) =>
     req<PerformanceSummary>(`/api/v1/projects/${id}/performance?period=${encodeURIComponent(period)}`),
 
+  projectQueries: (id: number | string, params?: { period?: string; sort?: string; limit?: number; offset?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.period) qs.set("period", params.period);
+    if (params?.sort) qs.set("sort", params.sort);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    if (params?.offset) qs.set("offset", String(params.offset));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return req<CappedList<QueryStat>>(`/api/v1/projects/${id}/queries${suffix}`);
+  },
+
+  projectQuery: (id: number | string, hash: string, period: string) =>
+    req<QueryDetailView>(`/api/v1/projects/${id}/queries/${encodeURIComponent(hash)}?period=${encodeURIComponent(period)}`),
+
+  projectEndpointTimes: (id: number | string, period: string) =>
+    req<EndpointTimesSummary>(`/api/v1/projects/${id}/endpoints?period=${encodeURIComponent(period)}`),
+
   projectWebVitals: (id: number | string, period: string) =>
     req<WebVitalsSummary>(`/api/v1/projects/${id}/web-vitals?period=${encodeURIComponent(period)}`),
 
@@ -1343,6 +1359,73 @@ export interface PerformanceSummary {
   failureRate: number;
   byName: { name: string; count: number; failures: number; failureRate: number }[];
   timeseries: { bucket: string; count: number; failures: number }[];
+  previous: { count: number; failures: number; failureRate: number };
+}
+
+// One normalized DB statement. Literal values are replaced by placeholders,
+// so every execution of the same statement shares a hash.
+export interface QueryStat {
+  hash: string;
+  shape: string;
+  runs: number;
+  totalMs: number;
+  avgMs: number;
+  slowestMs: number;
+  lastSeen: string;
+}
+
+export interface QueryTrendPoint {
+  bucket: string;
+  runs: number;
+  totalMs: number;
+  slowestMs: number;
+}
+
+export interface QueryEndpointStat {
+  endpoint: string;
+  runs: number;
+  totalMs: number;
+  avgMs: number;
+}
+
+export interface SlowQueryCall {
+  traceId: string;
+  transactionId: number;
+  endpoint: string;
+  description: string;
+  start: string;
+  durationMs: number;
+}
+
+export interface QueryDetailView {
+  hash: string;
+  shape: string;
+  runs: number;
+  totalMs: number;
+  avgMs: number;
+  slowestMs: number;
+  trend: QueryTrendPoint[];
+  endpoints: QueryEndpointStat[];
+  slowestCalls: SlowQueryCall[];
+}
+
+export interface EndpointTime {
+  name: string;
+  count: number;
+  totalMs: number;
+  dbMs: number;
+  httpMs: number;
+  appMs: number;
+  avgMs: number;
+  avgDbMs: number;
+  avgHttpMs: number;
+  avgAppMs: number;
+}
+
+export interface EndpointTimesSummary {
+  period: string;
+  items: EndpointTime[];
+  sampled: boolean;
 }
 
 export interface WebVitalsSummary {

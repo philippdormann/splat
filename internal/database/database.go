@@ -171,6 +171,9 @@ type Tx struct {
 	driver Driver
 }
 
+// IsPostgres reports whether the transaction belongs to a Postgres database.
+func (t *Tx) IsPostgres() bool { return t.driver == DriverPostgres }
+
 func (t *Tx) rebind(q string) string { return Rebind(t.driver, q) }
 
 // Exec with rebinding.

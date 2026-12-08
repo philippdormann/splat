@@ -6,6 +6,7 @@
   import { loadPersisted, savePersisted } from "$lib/persisted";
   import { normalizePerformancePeriod } from "$lib/period";
   import { formatDuration as fmtDuration } from "$lib/time";
+  import { deltaTone, formatDelta, toneClass } from "$lib/performance";
   import * as Card from "$lib/components/ui/card/index.js";
   import * as Tabs from "$lib/components/ui/tabs/index.js";
   import * as Alert from "$lib/components/ui/alert/index.js";
@@ -334,11 +335,11 @@
               <div class="flex flex-wrap items-baseline gap-x-6 gap-y-1">
                 <div>
                   <p class="text-3xl font-semibold tracking-tight tabular-nums">{perf.count.toLocaleString()}</p>
-                  <p class="text-muted-foreground text-xs">transactions</p>
+                  <p class="text-muted-foreground text-xs">transactions <span class={toneClass(deltaTone(perf.count, perf.previous?.count ?? 0, false))}>{formatDelta(perf.count, perf.previous?.count ?? 0)}</span></p>
                 </div>
                 <div>
                   <p class="text-3xl font-semibold tracking-tight tabular-nums {perf.failureRate > 0.05 ? 'text-destructive' : ''}">{(perf.failureRate * 100).toFixed(1)}%</p>
-                  <p class="text-muted-foreground text-xs">failure rate ({perf.failures.toLocaleString()} failed)</p>
+                  <p class="text-muted-foreground text-xs">failure rate ({perf.failures.toLocaleString()} failed) <span class={toneClass(deltaTone(perf.failureRate, perf.previous?.failureRate ?? 0))}>{formatDelta(perf.failureRate * 100, (perf.previous?.failureRate ?? 0) * 100)}</span></p>
                 </div>
               </div>
               {#if perf.byName.length}

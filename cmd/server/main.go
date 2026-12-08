@@ -231,6 +231,16 @@ func main() {
 		Logger: logger, PublicURL: cfg.PublicURL,
 	})
 
+	traceStore := traces.NewStore(db)
+	// Spans written before query fingerprints existed are sealed in bounded
+	// batches on startup; already-fingerprinted spans are skipped, so a
+	// restart never recounts or blocks on a large history.
+	if n, err := traceStore.BackfillQueryHashes(context.Background()); err != nil {
+		logger.Warn("backfill query fingerprints", "error", err)
+	} else if n > 0 {
+		logger.Info("sealed legacy query spans", "count", n)
+	}
+
 	srv, err := httpserver.New(&httpserver.Server{
 		Auth:          authStore,
 		Projects:      projectStore,
@@ -254,7 +264,7 @@ func main() {
 		SavedViews:    savedviews.NewStore(db),
 		Logs:          logs.NewStore(db),
 		Feedback:      feedback.NewStore(db),
-		Traces:        traces.NewStore(db),
+		Traces:        traceStore,
 		Crons:         cronStore,
 		RepoLinks:     repoLinks,
 		Forwarding:    forwardingStore,

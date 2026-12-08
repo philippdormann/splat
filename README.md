@@ -82,6 +82,14 @@ command.
   `trace_id` on an issue opens the real local trace (plus logs in that
   trace) instead of only linking out. Releases roll up events, sessions,
   and transactions alike.
+- **Performance view with query grouping** - project → Performance compares
+  throughput and reliability with the preceding window of the same length,
+  shows an additive endpoint time breakdown (DB / outgoing HTTP / app code,
+  overlapping spans counted once), and groups DB spans by normalized
+  statement shape in the Queries tab. Literal values are replaced with
+  placeholders at ingestion, so every execution of one statement becomes a
+  single row that can be ranked by total time, runs, average or slowest
+  call and opened to see its trend, endpoints and slowest calls.
 - **Repository integration** - link a project to GitHub, GitLab, Gitea, or
   Forgejo and file Splat issues there with one click (title/body
   prefilled, backlink included), then track them as linked external issues.
@@ -358,6 +366,29 @@ The theme follows the OS color scheme live.
 Charts use shadcn-svelte chart components over layerchart, lucide-svelte icons. For local UI iteration,
 `cd frontend && bun run dev` proxies `/api` to a Go server on `:8080`.
 
+## Performance view
+
+Project → Performance has **Overview** and **Queries** tabs, both with a
+trailing 7/30/90-day period. Overview compares transaction count and failure
+rate against the immediately preceding window of the same length and breaks
+the busiest endpoints down into database time, outgoing HTTP time and
+everything else. Overlapping spans are merged per category, so a DB call
+nested inside an HTTP call is counted once and the three parts add up to the
+endpoint's average duration. The breakdown reads the 500 most recent
+transactions in the window and marks itself as sampled when more existed.
+
+Queries groups DB spans by a fingerprint computed at ingestion: quoted
+strings and numbers become placeholders, comments and cosmetic whitespace
+are dropped, and long `IN (...)` lists collapse. Two runs of
+`SELECT * FROM users WHERE id = 42` and `... id = 99` therefore share one
+shape. Rank by total time, run count, average or slowest run; opening a row
+shows its daily trend, the endpoints running it and its 25 slowest calls
+(linked to their traces). Fingerprints are stored on each span and daily
+rollups hold counts and timings, so ranking a window reads a handful of
+rollup rows instead of every span. Existing spans are fingerprinted in
+bounded, idempotent batches on startup. Query rollup buckets follow the
+project's retention sweep.
+
 ## Notifications
 
 Seven provider types, unlimited named integrations:
@@ -552,6 +583,16 @@ table is too slow, so `total_count` stops at **1000**: past that it is
 not an exact count. Clients must keep requesting pages until one comes
 back short rather than deriving a last page from `total_count`. Issue and
 project list totals are unchanged.
+
+**Performance reads.** `GET /api/v1/projects/{id}/performance` returns the
+current window plus a `previous` object for the equal-length preceding
+window. `GET /api/v1/projects/{id}/queries` lists shapes with
+`?period=7d|30d|90d&sort=total|runs|avg|slowest` and the same capped-list
+paging; `GET /api/v1/projects/{id}/queries/{hash}` returns the trend,
+endpoints and slowest calls; `GET /api/v1/projects/{id}/endpoints` returns
+the time breakdown. Query rollups are stored in UTC day buckets, so the
+Queries window has day granularity; transaction and span lists keep their
+exact time bounds.
 
 **API keys** (`Authorization: Bearer egt_…`, managed in Settings, admin
 session only) cover automation without a browser session: `ingest` posts

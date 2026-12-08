@@ -14,6 +14,7 @@ func TestSPARoutesAreRegistered(t *testing.T) {
 		"/", "/login", "/issues", "/issues/1", "/triage", "/projects", "/projects/new",
 		"/projects/1", "/projects/1/releases", "/projects/1/releases/1.0",
 		"/projects/1/logs", "/projects/1/traces", "/projects/1/traces/abc",
+		"/projects/1/performance",
 		"/projects/1/crons", "/settings", "/security", "/preferences",
 		"/assistants", "/invite/token",
 	} {
