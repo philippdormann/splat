@@ -135,3 +135,18 @@ func TestListHidesSecrets(t *testing.T) {
 		t.Fatal("list must never return secrets")
 	}
 }
+
+func TestReleasesScopeNormalizesAliases(t *testing.T) {
+	s, _ := setup(t)
+	k, err := s.Create("automation", sql.NullInt64{}, []string{"ci", "release", "read"}, "")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	got, err := s.Validate(k.Secret)
+	if err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if !got.HasScope(ScopeReleases) || !got.HasScope(ScopeRead) || len(got.Scopes) != 2 {
+		t.Fatalf("scopes = %v, want canonical releases + read", got.Scopes)
+	}
+}

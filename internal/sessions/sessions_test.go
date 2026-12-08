@@ -287,3 +287,25 @@ func TestReleaseEnvironmentsGroupsEventsAndSessions(t *testing.T) {
 		t.Fatalf("unknown release = %v, %v", empty, err)
 	}
 }
+
+func TestReleasesIncludesRegisteredButUnseenVersion(t *testing.T) {
+	db, err := database.Open(filepath.Join(t.TempDir(), "registry.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+	p, err := projects.NewStore(db).Create("P", "p", "production", "", 0)
+	if err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO releases (project_id, release, first_seen) VALUES (?, 'draft@1', '2026-01-01T00:00:00Z')`, p.ID); err != nil {
+		t.Fatalf("register release: %v", err)
+	}
+	rel, err := NewStore(db).Releases(p.ID)
+	if err != nil {
+		t.Fatalf("releases: %v", err)
+	}
+	if len(rel) != 1 || rel[0].Release != "draft@1" || rel[0].Events != 0 || rel[0].FirstSeen != "2026-01-01T00:00:00Z" {
+		t.Fatalf("releases = %+v", rel)
+	}
+}

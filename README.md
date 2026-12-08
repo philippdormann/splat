@@ -460,6 +460,32 @@ suffix on the bundle URL, so `/static/app.min.js` matches a frame from
 release act as fallback. Re-uploading replaces; deleting returns frames to
 minified. The mappings consumer is hand-rolled (base64-VLQ, no dependency).
 
+## Release automation
+
+Release lifecycle management lives on the wire-compatible organization route
+under `/api/0/organizations/{org}/releases/` (a trailing slash is optional).
+`POST` creates a version, `GET` lists versions, and `GET`/`PUT`/`DELETE` on
+`{version}` read info, finalize (set `dateReleased`) and delete it. Commits
+(`POST`/`GET .../commits`) and deploys (`POST`/`GET .../deploys`) attach the
+build metadata a release CLI needs. `POST .../{version}/files/` takes a
+source map as multipart (`file`, `filename`, `bundleUrl`) or JSON
+(`content`, `filename`, `bundleUrl`); the chunk-upload and artifact-bundle
+routes assemble maps sent in pieces by bundler plugins. All of them write
+into the same per-project release registry and source-map store the UI uses.
+The `{org}` segment is accepted but ignored - one instance has one
+organization - and `projects` in a request body names project slugs
+(defaulting to every project the credential may see).
+
+**Auth.** Create an API key with the new `releases` scope under Settings →
+API keys and pass it as `Authorization: Bearer <key>`, the same style the
+event pipeline uses. `read`/`write` keys and assistant tokens do **not** open
+this route, and the existing `/api/v1/...` session/key API is unchanged. A
+key bound to one project stays inside that project's releases. Point your
+release tooling at this instance's URL with that key as its auth token; any
+organization slug works. Deletion answers `409` when the version is an
+issue's first release or still has session health data, matching the
+server-side guard that protects issue history and crash-free charts.
+
 ## API
 
 Everything the SPA does goes through `GET/POST /api/v1/...` (session
@@ -483,7 +509,7 @@ project list totals are unchanged.
 **API keys** (`Authorization: Bearer egt_…`, managed in Settings, admin
 session only) cover automation without a browser session: `ingest` posts
 events to the Sentry endpoints without a DSN key, `read`/`write` use the
-management API. Keys are optionally bound to one project (confined to that
+management API, `releases` opens the org-level release route. Keys are optionally bound to one project (confined to that
 project's ingestion and reads; instance routes stay admin/unbound) and can
 expire. Only SHA256 hashes are stored - the secret is shown once at
 creation/rotation; rotate, revoke, or delete any time.

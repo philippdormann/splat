@@ -489,6 +489,32 @@ func (s *Store) Releases(projectID int64) ([]ReleaseHealth, error) {
 		byRelease[release].CrashFreeUsers = sum.CrashFreeUsers
 	}
 
+	// The registry also holds versions registered ahead of any events (a
+	// release automation call creates one before the build reports in). Show
+	// those as empty rows so the releases view agrees with the CLI.
+	rrows, err := db.Query(`SELECT release, first_seen FROM releases WHERE project_id = ?`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	for rrows.Next() {
+		var release, first string
+		if err := rrows.Scan(&release, &first); err != nil {
+			rrows.Close()
+			return nil, err
+		}
+		if release == "" {
+			continue
+		}
+		if _, ok := byRelease[release]; !ok {
+			r := touch(release)
+			r.FirstSeen, r.LastSeen, lastActivity[release] = first, first, first
+		}
+	}
+	rrows.Close()
+	if err := rrows.Err(); err != nil {
+		return nil, err
+	}
+
 	// Most recent activity first.
 	sort.SliceStable(order, func(i, j int) bool {
 		return lastActivity[order[i]] > lastActivity[order[j]]

@@ -30,6 +30,7 @@ import (
 	"github.com/philippdormann/splat/internal/notifications"
 	"github.com/philippdormann/splat/internal/projects"
 	"github.com/philippdormann/splat/internal/quotas"
+	"github.com/philippdormann/splat/internal/releases"
 	"github.com/philippdormann/splat/internal/repolink"
 	"github.com/philippdormann/splat/internal/retention"
 	"github.com/philippdormann/splat/internal/savedviews"
@@ -54,6 +55,7 @@ type Server struct {
 	Retention     *retention.Sweeper
 	Storage       *storage.Store
 	SourceMaps    *sourcemaps.Store
+	Releases      *releases.Store // org-level release lifecycle; falls back to DB in New
 	APIKeys       *apikeys.Store
 	Sessions      *sessions.Store
 	Teams         *teams.Store
@@ -91,6 +93,11 @@ func New(s *Server) (*Server, error) {
 	if s.StartedAt.IsZero() {
 		s.StartedAt = time.Now()
 	}
+	// Test harnesses and older embedders wire only the DB; keep the release
+	// store usable without requiring them to change.
+	if s.Releases == nil && s.DB != nil {
+		s.Releases = releases.NewStore(s.DB)
+	}
 	s.routes()
 	return s, nil
 }
@@ -124,9 +131,12 @@ func (s *Server) routes() {
 	s.loginIDLimiter = newIPRateLimiter(0.1, 5) // 1 attempt/10s per email, burst 5 - stops one account being brute-forced from many IPs
 	twofaLimiter := newIPRateLimiter(2, 10)     // separate bucket so enrollment flows don't starve login, still brute-force resistant
 
-	// Sentry-compatible ingestion (unchanged wire protocol).
+	// Wire-compatible ingestion (unchanged wire protocol).
 	s.mux.Handle("POST /api/{project}/envelope/", rateLimit(limiter, http.HandlerFunc(ingest.Envelope)))
 	s.mux.Handle("POST /api/{project}/store/", rateLimit(limiter, http.HandlerFunc(ingest.Store)))
+
+	// Org-level release lifecycle for release automation and bundler plugins.
+	s.orgReleaseRoutes()
 	s.mux.HandleFunc("GET /healthz", s.healthz)
 	s.mux.HandleFunc("GET /readyz", s.readyz)
 	s.mux.HandleFunc("GET /robots.txt", s.robots)

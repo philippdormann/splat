@@ -107,7 +107,7 @@
     return users.find((u) => u.id === id)?.username ?? `User ${id}`;
   }
 
-  const allScopes = ["ingest", "read", "write"];
+  const allScopes = ["ingest", "read", "write", "releases"];
   const providers = ["telegram", "slack", "discord", "teams", "sheets", "smtp", "generic", "mattermost"];
 
   function credSummary(i: Integration): string {
@@ -1175,7 +1175,7 @@
     <CardUI.Root class="gap-0">
       <CardUI.Header>
         <CardUI.Title>API keys</CardUI.Title>
-        <CardUI.Description>Bearer tokens for automation: <span class="font-mono">ingest</span> posts events without a DSN, <span class="font-mono">read</span>/<span class="font-mono">write</span> use the management API without a session. Optionally bound to one project and with an expiry. Secrets are shown once — only hashes are stored.</CardUI.Description>
+        <CardUI.Description>Bearer tokens for automation: <span class="font-mono">ingest</span> posts events without a DSN, <span class="font-mono">read</span>/<span class="font-mono">write</span> use the management API without a session, <span class="font-mono">releases</span> opens the release automation route. Optionally bound to one project and with an expiry. Secrets are shown once — only hashes are stored.</CardUI.Description>
       </CardUI.Header>
       <CardUI.Content>
       <div class="space-y-3">

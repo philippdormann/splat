@@ -44,6 +44,11 @@ const (
 	QuotaChanged             = "projects.quota_changed"
 	SSOLogin                 = "auth.sso_login"
 	SSOLinked                = "users.sso_linked"
+	ReleaseCreated           = "releases.created"
+	ReleaseFinalized         = "releases.finalized"
+	ReleaseDeleted           = "releases.deleted"
+	ReleaseCommitsSet        = "releases.commits_set"
+	ReleaseDeployCreated     = "releases.deploy_created"
 )
 
 type Store struct{ db *database.DB }

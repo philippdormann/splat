@@ -4,9 +4,9 @@
 // shown once at creation (and again at rotation) and then unrecoverable.
 //
 // Scopes are deliberately coarse: ingest (event ingestion), read (GET API),
-// write (mutating API). A key is optionally bound to one project; a bound
-// key is refused anywhere outside that project's ingestion path and
-// project-scoped reads.
+// write (mutating API), releases (release automation on the org-level route).
+// A key is optionally bound to one project; a bound key is refused anywhere
+// outside that project's ingestion path and project-scoped reads.
 package apikeys
 
 import (
@@ -26,15 +26,33 @@ import (
 )
 
 const (
-	ScopeIngest = "ingest"
-	ScopeRead   = "read"
-	ScopeWrite  = "write"
+	ScopeIngest   = "ingest"
+	ScopeRead     = "read"
+	ScopeWrite    = "write"
+	ScopeReleases = "releases"
+	// Aliases kept for callers that name the automation scope differently;
+	// all of them normalize to ScopeReleases when a key is created.
+	ScopeRelease = ScopeReleases
+	ScopeCI      = ScopeReleases
 )
 
 // Prefix identifies the secret to its owner in listings ("egt_a1b2c3d4").
 const secretPrefix = "egt_"
 
-var validScopes = map[string]bool{ScopeIngest: true, ScopeRead: true, ScopeWrite: true}
+var validScopes = map[string]string{
+	ScopeIngest:        ScopeIngest,
+	ScopeRead:          ScopeRead,
+	ScopeWrite:         ScopeWrite,
+	ScopeReleases:      ScopeReleases,
+	"release":          ScopeReleases,
+	"ci":               ScopeReleases,
+	"org:ci":           ScopeReleases,
+	"org:releases":     ScopeReleases,
+	"project:releases": ScopeReleases,
+	"release:admin":    ScopeReleases,
+	"releases:write":   ScopeReleases,
+	"releases:read":    ScopeReleases,
+}
 
 type Key struct {
 	ID        int64         `json:"id"`
@@ -103,12 +121,13 @@ func cleanScopes(scopes []string) ([]string, error) {
 	seen := map[string]bool{}
 	out := make([]string, 0, len(scopes))
 	for _, s := range scopes {
-		if !validScopes[s] {
-			return nil, fmt.Errorf("unknown scope %q (want ingest, read, write)", s)
+		canonical, ok := validScopes[s]
+		if !ok {
+			return nil, fmt.Errorf("unknown scope %q (want ingest, read, write, releases)", s)
 		}
-		if !seen[s] {
-			seen[s] = true
-			out = append(out, s)
+		if !seen[canonical] {
+			seen[canonical] = true
+			out = append(out, canonical)
 		}
 	}
 	return out, nil

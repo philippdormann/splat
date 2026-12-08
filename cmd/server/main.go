@@ -36,6 +36,7 @@ import (
 	"github.com/philippdormann/splat/internal/notifications"
 	"github.com/philippdormann/splat/internal/projects"
 	"github.com/philippdormann/splat/internal/quotas"
+	"github.com/philippdormann/splat/internal/releases"
 	"github.com/philippdormann/splat/internal/repolink"
 	"github.com/philippdormann/splat/internal/retention"
 	"github.com/philippdormann/splat/internal/savedviews"
@@ -237,6 +238,7 @@ func main() {
 		Storage:       storage.NewStore(db, dbPath),
 		Cleanup:       storage.NewCleanupJob(),
 		SourceMaps:    sourcemaps.NewStore(db),
+		Releases:      releases.NewStore(db),
 		Sessions:      sessions.NewStore(db),
 		APIKeys:       apikeys.NewStore(db),
 		Teams:         teams.NewStore(db),

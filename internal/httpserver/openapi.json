@@ -25,7 +25,7 @@
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "description": "API key secret (egt_...) or browser-approved assistant token (mcp_...). Scopes: ingest (event ingestion), read (GET API), write (mutating API). A key bound to a project is confined to that project's ingestion and reads; instance routes (settings, rules, storage, key management) need the admin session or an unbound key, and key management needs the admin session. Assistant tokens inherit their approver's project grants but never reach instance routes."
+        "description": "API key secret (egt_...) or browser-approved assistant token (mcp_...). Scopes: ingest (event ingestion), read (GET API), write (mutating API), releases (organization-level release automation). A key bound to a project is confined to that project's ingestion, reads and releases; instance routes (settings, rules, storage, key management) need the admin session or an unbound key, and key management needs the admin session. Assistant tokens inherit their approver's project grants but never reach instance routes or release automation."
       }
     },
     "schemas": {
@@ -4116,6 +4116,108 @@
             "description": "Not found"
           }
         }
+      }
+    },
+    "/api/0/organizations/{org}/releases": {
+      "post": {
+        "summary": "Create or register a release",
+        "description": "Bearer key with the releases scope (or an admin session). Body: version, projects (slugs, default all visible), dateStarted, dateReleased, refs. Idempotent: 201 on first registration, 200 on repeat.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "201": { "description": "Release created." },
+          "200": { "description": "Release already existed." },
+          "401": { "description": "Missing or invalid credential." }
+        }
+      },
+      "get": {
+        "summary": "List releases",
+        "description": "Query parameters query, version, limit and offset filter the list; a bare array is returned.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Array of releases." } }
+      }
+    },
+    "/api/0/organizations/{org}/releases/{version}": {
+      "parameters": [
+        { "name": "org", "in": "path", "required": true, "schema": { "type": "string" }, "description": "Accepted but ignored: one instance has one organization." },
+        { "name": "version", "in": "path", "required": true, "schema": { "type": "string" } }
+      ],
+      "get": {
+        "summary": "Release info",
+        "description": "Returns the release with its commits and deploys.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Release detail." },
+          "404": { "description": "Release not found." }
+        }
+      },
+      "put": {
+        "summary": "Finalize a release",
+        "description": "Body: dateReleased (defaults to now). Clears the draft state.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Finalized release." },
+          "404": { "description": "Release not found." }
+        }
+      },
+      "delete": {
+        "summary": "Delete a release",
+        "description": "Refused with 409 when the version is an issue's first release or has session health data.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Release deleted." },
+          "404": { "description": "Release not found." },
+          "409": { "description": "Protected by issue history or health data." }
+        }
+      }
+    },
+    "/api/0/organizations/{org}/releases/{version}/commits": {
+      "post": {
+        "summary": "Set release commits",
+        "description": "Body: commits array (id, message, authorName/author_name, authorEmail/author_email, timestamp). Replaces the previous list.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Commits set." } }
+      },
+      "get": {
+        "summary": "List release commits",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Array of commits." } }
+      }
+    },
+    "/api/0/organizations/{org}/releases/{version}/deploys": {
+      "post": {
+        "summary": "Record a deployment",
+        "description": "Body: environment (required), name, url, dateStarted, dateFinished.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "201": { "description": "Deployment created." } }
+      },
+      "get": {
+        "summary": "List deployments",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Array of deployments." } }
+      }
+    },
+    "/api/0/organizations/{org}/releases/{version}/files": {
+      "post": {
+        "summary": "Upload a source map for a release",
+        "description": "Multipart (file, filename, bundleUrl) or JSON (content, filename, bundleUrl).",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "201": { "description": "Source map stored." } }
+      }
+    },
+    "/api/0/organizations/{org}/chunk-upload": {
+      "post": {
+        "summary": "Chunked bundle upload",
+        "description": "JSON manifest returns chunk slots; POST raw bytes with chunkUuid and checksum to store a part.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Chunk slots or stored chunk." } }
+      }
+    },
+    "/api/0/organizations/{org}/artifactbundles": {
+      "post": {
+        "summary": "Assemble a chunked bundle",
+        "description": "Body: checksum, chunks, version, projects, manifest. Registers every map in the assembled bundle against the release.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "201": { "description": "Bundle registered." } }
       }
     },
     "/mcp": {
