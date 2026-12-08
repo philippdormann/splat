@@ -124,10 +124,10 @@ func (s *Store) GetRetention() RetentionSettings {
 	}
 	rows, err := s.db.Query(`SELECT project_id, events_days, transactions_days, logs_days FROM project_retention_overrides`)
 	if err != nil {
-		return RetentionSettings{Defaults: def}
+		return RetentionSettings{Defaults: def, Overrides: []ProjectOverride{}}
 	}
 	defer rows.Close()
-	var overrides []ProjectOverride
+	overrides := []ProjectOverride{}
 	for rows.Next() {
 		var o ProjectOverride
 		var e, t, l sql.NullInt64

@@ -697,6 +697,7 @@
     retentionBusy = true;
     try {
       if (editingProject) {
+        if (!retention.settings.overrides) retention.settings.overrides = [];
         const idx = retention.settings.overrides.findIndex((o) => o.project_id === editingProject!.id);
         const row = {
           project_id: editingProject.id,
@@ -737,7 +738,7 @@
   function openRetention(project?: { id: number; name: string }) {
     editingProject = project ?? null;
     if (project && retention) {
-      const o = retention.settings.overrides.find((x) => x.project_id === project.id);
+      const o = (retention.settings.overrides ?? []).find((x) => x.project_id === project.id);
       projectRetention = {
         events_days: o ? o.events_days : retention.settings.defaults.events_days,
         transactions_days: o ? o.transactions_days : retention.settings.defaults.transactions_days,
