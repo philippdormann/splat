@@ -2,8 +2,10 @@ package storage
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/philippdormann/splat/internal/database"
 	"github.com/philippdormann/splat/internal/projects"
@@ -44,6 +46,58 @@ func TestUsageOnFreshDB(t *testing.T) {
 	// must be skipped, not fatal (covered implicitly - no error above).
 	if _, ok := got["source_maps"]; !ok {
 		t.Fatal("expected source_maps table in usage report")
+	}
+}
+
+func TestAgeBuckets(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	db, err := database.Open(path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+
+	p, err := projects.NewStore(db).Create("P", "p", "production", "", 90)
+	if err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := db.Exec(`INSERT INTO issues(project_id, fingerprint, title, first_seen, last_seen) VALUES(?,?,?,?,?)`,
+		p.ID, "fingerprint", "Title", now, now); err != nil {
+		t.Fatalf("create issue: %v", err)
+	}
+	var issueID int64
+	if err := db.QueryRow(`SELECT id FROM issues WHERE project_id = ?`, p.ID).Scan(&issueID); err != nil {
+		t.Fatalf("find issue: %v", err)
+	}
+
+	// One event in each bucket: 0-7, 7-14, 14-30, 30-90, 90-180,
+	// 180-365 days and older than 365 days.
+	days := []int{3, 10, 20, 60, 120, 200, 400}
+	for i, d := range days {
+		ts := time.Now().UTC().AddDate(0, 0, -d).Format(time.RFC3339Nano)
+		if _, err := db.Exec(`INSERT INTO events(event_id, issue_id, project_id, timestamp) VALUES(?,?,?,?)`,
+			fmt.Sprintf("event-%d", i), issueID, p.ID, ts); err != nil {
+			t.Fatalf("insert event %d: %v", i, err)
+		}
+	}
+
+	age, err := NewStore(db, path).Age(ctx)
+	if err != nil {
+		t.Fatalf("age: %v", err)
+	}
+	if len(age.Buckets) != len(days) {
+		t.Fatalf("buckets = %d, want %d", len(age.Buckets), len(days))
+	}
+	for i, b := range age.Buckets {
+		if b.Events != 1 {
+			upper := "365+"
+			if i < len(age.Bounds) {
+				upper = fmt.Sprintf("%d", age.Bounds[i])
+			}
+			t.Errorf("bucket %d (%s days): events = %d, want 1 (all buckets: %+v)", i, upper, b.Events, age.Buckets)
+		}
 	}
 }
 

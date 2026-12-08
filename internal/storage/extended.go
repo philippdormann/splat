@@ -413,7 +413,9 @@ func (s *Store) Age(ctx context.Context) (StorageAge, error) {
 			t := now.AddDate(0, 0, -AgeBounds[i])
 			lower = &t
 		}
-		// Bucket i spans (lower, upper]: rows older than lower, at-or-newer than upper.
+		// Bucket i spans [lower, upper): rows at-or-newer than lower (the
+		// older cutoff) and strictly newer than upper (the newer cutoff).
+		// The first bucket has no lower bound, the last has no upper bound.
 		var b AgeBucket
 		b.Events = s.countRange(ctx, "events", lower, upper)
 		b.Transactions = s.countRange(ctx, "transactions", lower, upper)
@@ -423,16 +425,16 @@ func (s *Store) Age(ctx context.Context) (StorageAge, error) {
 	return age, nil
 }
 
-func (s *Store) countRange(ctx context.Context, table string, olderThan, newerThan *time.Time) int64 {
+func (s *Store) countRange(ctx context.Context, table string, lower, upper *time.Time) int64 {
 	q := `SELECT COUNT(*) FROM ` + table + ` WHERE 1=1`
 	var args []any
-	if olderThan != nil {
-		q += ` AND timestamp < ?`
-		args = append(args, olderThan.UTC().Format(time.RFC3339Nano))
-	}
-	if newerThan != nil {
+	if lower != nil {
 		q += ` AND timestamp >= ?`
-		args = append(args, newerThan.UTC().Format(time.RFC3339Nano))
+		args = append(args, lower.UTC().Format(time.RFC3339Nano))
+	}
+	if upper != nil {
+		q += ` AND timestamp < ?`
+		args = append(args, upper.UTC().Format(time.RFC3339Nano))
 	}
 	var n int64
 	if err := s.db.QueryRowContext(ctx, q, args...).Scan(&n); err != nil {
