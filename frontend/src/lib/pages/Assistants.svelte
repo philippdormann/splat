@@ -54,21 +54,33 @@
   function openEdit(c: MCPConnection) {
     editing = c;
     formName = c.name;
-    formScopes = [...c.scopes];
+    formScopes = normalizeScopes(c.scopes);
     const ids = c.projectIds ?? (c.projectId != null ? [c.projectId] : []);
     formRestrict = ids.length > 0;
     formProjectIds = [...ids];
     formProjectScopes = {};
     for (const ps of c.projectScopes ?? []) {
-      formProjectScopes = { ...formProjectScopes, [ps.projectId]: [...ps.scopes] };
+      formProjectScopes = { ...formProjectScopes, [ps.projectId]: normalizeScopes(ps.scopes) };
     }
     showForm = true;
   }
 
+  // Write implies read on the server; mirror that in the checkboxes so the
+  // form never shows a state the assistant cannot actually have.
+  function normalizeScopes(scopes: string[]): string[] {
+    return scopes.includes("write") && !scopes.includes("read") ? [...scopes, "read"] : [...scopes];
+  }
+
+  function toggleScopes(scopes: string[], scope: string): string[] {
+    if (scopes.includes(scope)) {
+      // Dropping read also drops write, since write includes read.
+      return scope === "read" ? scopes.filter((s) => s !== "read" && s !== "write") : scopes.filter((s) => s !== scope);
+    }
+    return scope === "write" ? [...new Set([...scopes, "write", "read"])] : [...new Set([...scopes, scope])];
+  }
+
   function toggleFormScope(scope: string) {
-    formScopes = formScopes.includes(scope)
-      ? formScopes.filter((s) => s !== scope)
-      : [...formScopes, scope];
+    formScopes = toggleScopes(formScopes, scope);
   }
 
   function toggleFormProject(id: number) {
@@ -81,9 +93,7 @@
   }
 
   function toggleProjectScope(id: number, scope: string) {
-    const current = formProjectScopes[id] ?? formScopes;
-    const next = current.includes(scope) ? current.filter((s) => s !== scope) : [...current, scope];
-    formProjectScopes = { ...formProjectScopes, [id]: next };
+    formProjectScopes = { ...formProjectScopes, [id]: toggleScopes(formProjectScopes[id] ?? formScopes, scope) };
   }
 
   function resetProjectScope(id: number) {
