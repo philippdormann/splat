@@ -24,6 +24,7 @@
   import logoUrl from "$lib/assets/splat-long.png";
   import ProjectLogo from "$lib/components/ProjectLogo.svelte";
   import SidebarCustomizer from "$lib/components/SidebarCustomizer.svelte";
+  import LoadingScreen from "$lib/components/LoadingScreen.svelte";
   import { Toaster, toast } from "svelte-sonner";
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
   import Login from "$lib/pages/Login.svelte";
@@ -274,7 +275,7 @@
 {#if path.startsWith("/invite/")}
   <InvitePage token={path.slice("/invite/".length)} {navigate} />
 {:else if authed === null}
-  <p class="p-6 text-sm text-muted-foreground">Loading…</p>
+  <LoadingScreen label="Checking your session…" />
 {:else if !authed}
   <Login onLoggedIn={async () => { authed = true; try { applyMe(await api.me()); } catch { isAdmin = false; clock24h.set(null); } loadNavProjects(); navigate("/"); }} />
 {:else}
