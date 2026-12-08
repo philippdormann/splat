@@ -18,8 +18,8 @@ func TestParseLogBatchToleratesFieldVariants(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	if len(batch.Items) != 5 {
-		t.Fatalf("items = %d", len(batch.Items))
+	if len(batch.Items) != 5 || batch.Skipped != 0 {
+		t.Fatalf("items = %d, skipped = %d", len(batch.Items), batch.Skipped)
 	}
 	first := batch.Items[0]
 	if !first.ParsedTimestamp().Equal(time.Unix(1719398400, 500*1e6).UTC()) {
@@ -96,6 +96,7 @@ func TestParseLogBatchSkipsMalformedEntries(t *testing.T) {
 	raw := `{"items": [
 		{"timestamp": 1719398400, "body": "keep", "level": "bogus"},
 		{"timestamp": 1719398401, "body": "skip", "severity_number": "high"},
+		null,
 		{"timestamp": 1719398402, "body": {"not": "a string"}},
 		{"timestamp": "2024-06-26T12:00:03Z", "body": "also keep"}
 	]}`
@@ -103,8 +104,8 @@ func TestParseLogBatchSkipsMalformedEntries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	if len(batch.Items) != 2 {
-		t.Fatalf("items = %d: %+v", len(batch.Items), batch.Items)
+	if len(batch.Items) != 2 || batch.Skipped != 3 {
+		t.Fatalf("items = %d, skipped = %d: %+v", len(batch.Items), batch.Skipped, batch.Items)
 	}
 	if batch.Items[0].Text() != "keep" || batch.Items[0].NormalizedLevel() != "info" {
 		t.Fatalf("first = %+v", batch.Items[0])
@@ -115,7 +116,7 @@ func TestParseLogBatchSkipsMalformedEntries(t *testing.T) {
 	}
 	// sentry-go can omit the offset; read it as UTC, not as ingest time.
 	offsetless, err := ParseLogBatch([]byte(`{"items":[{"timestamp":"2024-06-26T12:00:03","body":"x"}]}`))
-	if err != nil || len(offsetless.Items) != 1 {
+	if err != nil || len(offsetless.Items) != 1 || offsetless.Skipped != 0 {
 		t.Fatalf("offsetless parse: %v, %+v", err, offsetless)
 	}
 	if !offsetless.Items[0].ParsedTimestamp().Equal(want) {

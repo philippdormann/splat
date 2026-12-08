@@ -87,6 +87,15 @@ func (h *Handler) skipped(itemType string) {
 	h.Metrics.Inc("splat_envelope_items_skipped_total", itemType)
 }
 
+// skippedEntries counts malformed entries dropped while decoding a container
+// item, so a skipped entry stays observable even though the rest of the
+// batch is ingested normally.
+func (h *Handler) skippedEntries(itemType string, n int) {
+	for range n {
+		h.skipped(itemType)
+	}
+}
+
 // checkQuota enforces per-project ingestion quotas (spike protection).
 // Over-quota projects get 429 + Retry-After; the quota store alerts the
 // operator on fresh breaches. Only stored error events count toward
@@ -176,10 +185,13 @@ func (h *Handler) Envelope(w http.ResponseWriter, r *http.Request) {
 				batch, err := sentryprotocol.ParseLogBatch(item.Payload)
 				if err != nil {
 					h.Logger.Warn("log batch parse failed", "project", project.Slug, "error", err)
-				} else if err := h.Logs.InsertBatch(project.ID, project.DefaultEnvironment, batch); err != nil {
-					h.Logger.Error("log batch insert failed", "error", err, "project", project.Slug)
 				} else {
-					h.counted("splat_logs_ingested_total")
+					h.skippedEntries("log", batch.Skipped)
+					if err := h.Logs.InsertBatch(project.ID, project.DefaultEnvironment, batch); err != nil {
+						h.Logger.Error("log batch insert failed", "error", err, "project", project.Slug)
+					} else {
+						h.counted("splat_logs_ingested_total")
+					}
 				}
 			}
 			continue
@@ -206,6 +218,7 @@ func (h *Handler) Envelope(w http.ResponseWriter, r *http.Request) {
 				if err != nil {
 					h.Logger.Warn("span container parse failed", "project", project.Slug, "error", err)
 				} else {
+					h.skippedEntries("span", container.Skipped)
 					stored, err := h.Traces.IngestSpans(project.ID, project.DefaultEnvironment, container.Items)
 					if err != nil {
 						h.Logger.Error("streamed span insert failed", "error", err, "project", project.Slug)

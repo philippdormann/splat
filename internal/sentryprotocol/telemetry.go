@@ -15,7 +15,8 @@ import (
 // ("body" vs "message", "severity_text" vs "level"), so every accessor
 // below falls back rather than failing the batch.
 type LogBatch struct {
-	Items []LogRecord `json:"items"`
+	Items   []LogRecord `json:"items"`
+	Skipped int         `json:"-"` // malformed entries dropped while decoding; metrics only
 }
 
 type LogRecord struct {
@@ -101,8 +102,15 @@ func (l *LogRecord) Text() string {
 	return l.Message
 }
 
+// emptyRawItem reports a blank or null slot in a container's items list.
+func emptyRawItem(raw json.RawMessage) bool {
+	s := strings.TrimSpace(string(raw))
+	return s == "" || s == "null"
+}
+
 // UnmarshalJSON skips a single malformed log entry instead of failing the
 // whole batch; SDKs have been known to send one bad field in a large flush.
+// Skipped entries are counted so ingestion can still report them.
 func (b *LogBatch) UnmarshalJSON(raw []byte) error {
 	var obj struct {
 		Items []json.RawMessage `json:"items"`
@@ -111,12 +119,15 @@ func (b *LogBatch) UnmarshalJSON(raw []byte) error {
 		return fmt.Errorf("decode log batch: %w", err)
 	}
 	b.Items = nil
+	b.Skipped = 0
 	for _, rawItem := range obj.Items {
-		if strings.TrimSpace(string(rawItem)) == "" || strings.TrimSpace(string(rawItem)) == "null" {
+		if emptyRawItem(rawItem) {
+			b.Skipped++
 			continue
 		}
 		var rec LogRecord
 		if err := json.Unmarshal(rawItem, &rec); err != nil {
+			b.Skipped++
 			continue
 		}
 		b.Items = append(b.Items, rec)
@@ -207,7 +218,7 @@ func (s *Spans) UnmarshalJSON(raw []byte) error {
 	out := make(Spans, 0, len(list))
 	for _, rawSpan := range list {
 		// Skip null slots so they don't become zero-value spans.
-		if strings.TrimSpace(string(rawSpan)) == "" || strings.TrimSpace(string(rawSpan)) == "null" {
+		if emptyRawItem(rawSpan) {
 			continue
 		}
 		var sp Span

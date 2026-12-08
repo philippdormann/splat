@@ -18,6 +18,7 @@ import (
 	"github.com/philippdormann/splat/internal/events"
 	"github.com/philippdormann/splat/internal/issues"
 	"github.com/philippdormann/splat/internal/logs"
+	"github.com/philippdormann/splat/internal/metrics"
 	"github.com/philippdormann/splat/internal/notifications"
 	"github.com/philippdormann/splat/internal/nplusone"
 	"github.com/philippdormann/splat/internal/projects"
@@ -710,6 +711,90 @@ func TestEnvelopeRejectsOversizedItemWith413(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status = %d, want 413", resp.StatusCode)
+	}
+}
+
+func TestEnvelopeSkipsMalformedLogAndSpanEntries(t *testing.T) {
+	h, p := newTestHandler(t)
+	reg := metrics.NewRegistry()
+	reg.CounterVec("splat_envelope_items_skipped_total", "Envelope items accepted but not stored, by item type.", []string{"type"})
+	h.Metrics = reg
+	srv := httptest.NewServer(mux(h))
+	defer srv.Close()
+
+	const traceID = "11111111111111111111111111111111"
+	const segmentID = "aaaaaaaaaaaaaaaa"
+	const rootID = "bbbbbbbbbbbbbbbb"
+	const childID = "cccccccccccccccc"
+
+	logPayload := `{"items":[
+		{"timestamp":1719398400,"severity_number":9,"body":"keep one","trace_id":"t-mixed"},
+		{"timestamp":1719398401,"severity_number":"high","body":"bad severity"},
+		null,
+		{"timestamp":1719398402,"severity_number":18,"body":{"not":"a string"}},
+		{"timestamp":1719398403,"severity_number":17,"body":"keep two"}
+	]}`
+	spanPayload := fmt.Sprintf(`{"version":2,"items":[
+		{"name":"GET /mixed","span_id":%q,"trace_id":%q,"start_timestamp":1719398400,
+			"end_timestamp":1719398400.25,"is_segment":true,"status":"ok",
+			"attributes":{"sentry.segment.id":{"value":%q,"type":"string"},
+			"sentry.op":{"value":"http.server","type":"string"}}},
+		{"name":"bad id","span_id":123,"trace_id":%q},
+		null,
+		{"name":"SELECT 1","span_id":%q,"trace_id":%q,"parent_span_id":%q,
+			"start_timestamp":1719398400.01,"end_timestamp":1719398400.09,
+			"attributes":{"sentry.segment.id":{"value":%q,"type":"string"},
+			"sentry.op":{"value":"db.query","type":"string"}}},
+		{"name":"bad attributes","span_id":%q,"trace_id":%q,"attributes":[]}
+	]}`, rootID, traceID, segmentID, traceID, childID, traceID, rootID, segmentID, "dddddddddddddddd", traceID)
+
+	logItem, _ := json.Marshal(map[string]any{
+		"type": "log", "content_type": "application/vnd.sentry.items.log+json",
+		"item_count": 5, "length": len(logPayload),
+	})
+	spanItem, _ := json.Marshal(map[string]any{
+		"type": "span", "content_type": "application/vnd.sentry.items.span.v2+json",
+		"item_count": 5, "length": len(spanPayload),
+	})
+	header, _ := json.Marshal(map[string]any{"event_id": "0123456789abcdef0123456789abcdef"})
+	body := strings.Join([]string{
+		string(header), string(logItem), logPayload,
+		string(spanItem), spanPayload, "",
+	}, "\n")
+
+	resp := postEnvelopeBody(t, srv.URL, p, []byte(body))
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+
+	entries, err := h.Logs.List(p.ID, logs.Filter{})
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("logs = %v, %v", entries, err)
+	}
+	if entries[0].Message != "keep two" || entries[0].Level != "error" ||
+		entries[1].Message != "keep one" || entries[1].TraceID != "t-mixed" {
+		t.Fatalf("log entries = %+v", entries)
+	}
+
+	recent, err := h.Traces.Recent(p.ID, 10, time.Time{})
+	if err != nil || len(recent) != 1 || recent[0].SpanCount != 1 {
+		t.Fatalf("transactions = %v, %v", recent, err)
+	}
+	txns, spans, err := h.Traces.Trace(p.ID, traceID)
+	if err != nil || len(txns) != 1 || len(spans) != 1 || spans[0].SpanID != childID {
+		t.Fatalf("trace = %d txns/%d spans, %v", len(txns), len(spans), err)
+	}
+
+	rec := httptest.NewRecorder()
+	reg.Handler()(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	for _, want := range []string{
+		`splat_envelope_items_skipped_total{type="log"} 3`,
+		`splat_envelope_items_skipped_total{type="span"} 3`,
+	} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Fatalf("missing %q in:\n%s", want, rec.Body.String())
+		}
 	}
 }
 

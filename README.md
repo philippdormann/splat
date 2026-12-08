@@ -304,6 +304,14 @@ installs (Python, Node, Java), not just hand-crafted payloads - see
   check-in resolves them. Configure monitors under Project → Crons; raw
   check-ins are kept for 90 days.
 
+`log` and v2 `span` items are containers: if one entry in the batch is
+malformed, only that entry is dropped and the remaining entries are still
+ingested. Dropped entries are counted in
+`splat_envelope_items_skipped_total{type="log"}` /
+`splat_envelope_items_skipped_total{type="span"}` (when `SPLAT_METRICS=1`),
+so one bad SDK record cannot silently discard an entire flush. A
+structurally invalid whole item is still rejected.
+
 **Explicitly not implemented** (accepted and silently dropped where the
 protocol allows it, so a real SDK never errors, but nothing is stored or
 shown for these):

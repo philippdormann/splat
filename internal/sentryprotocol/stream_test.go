@@ -98,6 +98,35 @@ func TestParseSpanContainer(t *testing.T) {
 	}
 }
 
+func TestParseSpanContainerSkipsMalformedEntries(t *testing.T) {
+	payload := `{"version":2,"items":[
+		{"name":"root","span_id":"aaaaaaaaaaaaaaaa","trace_id":"t","start_timestamp":1719398400,
+			"end_timestamp":1719398400.25,"is_segment":true,"status":"ok"},
+		{"name":"bad id","span_id":123,"trace_id":"t"},
+		null,
+		{"name":"child","span_id":"bbbbbbbbbbbbbbbb","trace_id":"t","parent_span_id":"aaaaaaaaaaaaaaaa",
+			"start_timestamp":1719398400.01,"end_timestamp":1719398400.09},
+		{"name":"bad attributes","span_id":"cccccccccccccccc","attributes":[]}
+	]}`
+	container, err := ParseSpanContainer([]byte(payload))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(container.Items) != 2 || container.Skipped != 3 {
+		t.Fatalf("items = %d, skipped = %d: %+v", len(container.Items), container.Skipped, container.Items)
+	}
+	if container.Version != 2 || !container.Items[0].IsSegment || container.Items[0].Name != "root" {
+		t.Fatalf("root = %+v (version %d)", container.Items[0], container.Version)
+	}
+	if container.Items[1].SpanID != "bbbbbbbbbbbbbbbb" || container.Items[1].ParentSpanID != "aaaaaaaaaaaaaaaa" {
+		t.Fatalf("child = %+v", container.Items[1])
+	}
+	// A structurally invalid container still fails as a whole.
+	if _, err := ParseSpanContainer([]byte(`{"items":{"not":"a list"}}`)); err == nil {
+		t.Fatal("non-array items should fail the container")
+	}
+}
+
 func TestStreamedSpanStatusFromAttribute(t *testing.T) {
 	root := StreamedSpan{
 		Status: "ok", // the flag can lag behind a status set during load

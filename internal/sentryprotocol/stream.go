@@ -16,6 +16,7 @@ import (
 type SpanContainer struct {
 	Version int            `json:"version"`
 	Items   []StreamedSpan `json:"items"`
+	Skipped int            `json:"-"` // malformed entries dropped while decoding; metrics only
 }
 
 // StreamedSpan is one v2 streamed span. Unlike the spans embedded in a
@@ -35,10 +36,39 @@ type StreamedSpan struct {
 	Attributes     map[string]json.RawMessage `json:"attributes"`
 }
 
+// UnmarshalJSON skips a single malformed span instead of failing the whole
+// container: one bad entry in a large flush must not cost the other spans.
+// Skipped entries are counted so ingestion can still report them.
+func (c *SpanContainer) UnmarshalJSON(raw []byte) error {
+	var obj struct {
+		Version int               `json:"version"`
+		Items   []json.RawMessage `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return fmt.Errorf("decode span container: %w", err)
+	}
+	c.Version = obj.Version
+	c.Items = nil
+	c.Skipped = 0
+	for _, rawItem := range obj.Items {
+		if emptyRawItem(rawItem) {
+			c.Skipped++
+			continue
+		}
+		var span StreamedSpan
+		if err := json.Unmarshal(rawItem, &span); err != nil {
+			c.Skipped++
+			continue
+		}
+		c.Items = append(c.Items, span)
+	}
+	return nil
+}
+
 // ParseSpanContainer decodes a span item's container payload.
 func ParseSpanContainer(b []byte) (*SpanContainer, error) {
 	var container SpanContainer
-	if err := json.Unmarshal(b, &container); err != nil {
+	if err := json.Unmarshal(SanitizePayload(b), &container); err != nil {
 		return nil, fmt.Errorf("decode span container: %w", err)
 	}
 	return &container, nil
