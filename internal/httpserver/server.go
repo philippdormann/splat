@@ -20,6 +20,7 @@ import (
 	"github.com/philippdormann/splat/internal/database"
 	"github.com/philippdormann/splat/internal/events"
 	"github.com/philippdormann/splat/internal/feedback"
+	"github.com/philippdormann/splat/internal/forwarding"
 	"github.com/philippdormann/splat/internal/ingestion"
 	"github.com/philippdormann/splat/internal/invites"
 	"github.com/philippdormann/splat/internal/issues"
@@ -67,6 +68,8 @@ type Server struct {
 	Traces        *traces.Store
 	Crons         *crons.Store
 	RepoLinks     *repolink.Store
+	Forwarding    *forwarding.Store // per-project relay configuration
+	Relay         *forwarding.Relay // nil disables event forwarding
 	Metrics       *metrics.Registry // nil disables /metrics
 	MCP           *mcp.Store        // nil disables assistant connections
 	DB            *database.DB
@@ -110,6 +113,7 @@ func (s *Server) routes() {
 		Traces:        s.Traces,
 		Crons:         s.Crons,
 		Quotas:        s.Quotas,
+		Forwarder:     s.Relay,
 		Metrics:       s.Metrics,
 		Logger:        s.Logger,
 		PublicURL:     s.PublicURL,
@@ -140,6 +144,9 @@ func (s *Server) routes() {
 		m.CounterVec("splat_http_requests_total", "HTTP requests by route and status.", []string{"route", "code"})
 		m.Counter("splat_events_ingested_total", "Events stored via ingestion.")
 		m.CounterVec("splat_events_rejected_total", "Events rejected before storage, by reason.", []string{"reason"})
+		m.Counter("splat_events_forwarded_total", "Events relayed to a configured remote DSN.")
+		m.Counter("splat_events_forward_failed_total", "Relay attempts that failed (logged only).")
+		m.Counter("splat_events_forward_dropped_total", "Relay jobs dropped by the bounded queue.")
 		m.Counter("splat_logs_ingested_total", "Log batches stored via ingestion.")
 		m.Counter("splat_transactions_ingested_total", "Transactions stored via ingestion.")
 		m.Counter("splat_spans_ingested_total", "Streamed v2 spans stored via ingestion.")
@@ -323,6 +330,13 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PUT /api/v1/projects/{id}/repo", s.requireAdmin(s.apiProjectRepoSave))
 	s.mux.HandleFunc("DELETE /api/v1/projects/{id}/repo", s.requireAdmin(s.apiProjectRepoDelete))
 	s.mux.HandleFunc("POST /api/v1/projects/{id}/repo/test", s.requireAdmin(s.apiProjectRepoTest))
+
+	// Event forwarding: readable by project members, admin-only to change
+	// (the DSN carries the remote project's public key).
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/forwarding", s.requireScope(s.apiProjectForwardingGet))
+	s.mux.HandleFunc("PUT /api/v1/projects/{id}/forwarding", s.requireAdmin(s.apiProjectForwardingSave))
+	s.mux.HandleFunc("DELETE /api/v1/projects/{id}/forwarding", s.requireAdmin(s.apiProjectForwardingDelete))
+
 	s.mux.HandleFunc("GET /api/v1/issues/{id}/links", s.requireScope(s.apiIssueLinksList))
 	s.mux.HandleFunc("POST /api/v1/issues/{id}/links", s.requireScope(s.apiIssueLinksCreate))
 	s.mux.HandleFunc("DELETE /api/v1/issues/{id}/links/{linkId}", s.requireScope(s.apiIssueLinksDelete))

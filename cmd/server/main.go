@@ -26,6 +26,7 @@ import (
 	"github.com/philippdormann/splat/internal/database"
 	"github.com/philippdormann/splat/internal/events"
 	"github.com/philippdormann/splat/internal/feedback"
+	"github.com/philippdormann/splat/internal/forwarding"
 	"github.com/philippdormann/splat/internal/httpserver"
 	"github.com/philippdormann/splat/internal/invites"
 	"github.com/philippdormann/splat/internal/issues"
@@ -195,6 +196,11 @@ func main() {
 		dbPath = cfg.DatabasePath
 	}
 
+	forwardingStore := forwarding.NewStore(db, cfg.SessionSecret, cfg.AllowPrivateForwarding)
+	relay := forwarding.NewRelay(forwardingStore, logger, reg)
+	relay.Start()
+	defer relay.Close()
+
 	repoLinks := repolink.NewStore(db, cfg.SessionSecret)
 	if n, err := repoLinks.MigratePlaintextSecrets(); err != nil {
 		logger.Warn("migrate repo tokens", "error", err)
@@ -244,6 +250,8 @@ func main() {
 		Traces:        traces.NewStore(db),
 		Crons:         cronStore,
 		RepoLinks:     repoLinks,
+		Forwarding:    forwardingStore,
+		Relay:         relay,
 		Metrics:       reg,
 		MCP:           mcp.NewStore(db),
 		DB:            db,

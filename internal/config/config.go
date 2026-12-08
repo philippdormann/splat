@@ -38,6 +38,10 @@ type Config struct {
 	// CookieSecure marks the session cookie Secure. True by default;
 	// set SPLAT_COOKIE_SECURE=false for plaintext local http dev only.
 	CookieSecure bool
+	// AllowPrivateForwarding permits a project's forwarding target to point
+	// at loopback/private/link-local hosts. Off by default, like the SSRF
+	// guard on alert URLs; only useful for a relay inside a private network.
+	AllowPrivateForwarding bool
 	// MetricsEnabled exposes GET /metrics (Prometheus text format).
 	// Off by default: the endpoint leaks operational counts.
 	MetricsEnabled bool
@@ -69,6 +73,7 @@ func Load() (Config, error) {
 		OIDCScopes:                     getenv("SPLAT_OIDC_SCOPES", "openid email profile"),
 		OIDCAdditionalTrustedAudiences: splitCSV(oidcAdditionalAudiencesEnv()),
 		ShutdownTimeout:                getenvDuration("SPLAT_SHUTDOWN_TIMEOUT", 10*time.Second),
+		AllowPrivateForwarding:         getenvBool("SPLAT_ALLOW_PRIVATE_FORWARDING", false),
 		MetricsEnabled:                 getenvBool("SPLAT_METRICS", false),
 		SelfDSN:                        strings.TrimSpace(os.Getenv("SPLAT_SELF_DSN")),
 		LogLevel:                       getenv("SPLAT_LOG_LEVEL", "info"),

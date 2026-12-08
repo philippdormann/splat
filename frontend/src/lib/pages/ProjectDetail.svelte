@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, type ProjectDetail, type SourceMapMeta, type ProjectAccess, type User, type RepoConfig, type ProjectQuota, type AlertRule, type AlertRuleInput, type Integration, type RoutingOverride } from "$lib/api";
+  import { api, type ProjectDetail, type SourceMapMeta, type ProjectAccess, type User, type RepoConfig, type ForwardingConfig, type ProjectQuota, type AlertRule, type AlertRuleInput, type Integration, type RoutingOverride } from "$lib/api";
   import * as CardUI from "$lib/components/ui/card/index.js";
   import * as Alert from "$lib/components/ui/alert/index.js";
   import { Root as Skeleton } from "$lib/components/ui/skeleton/index.js";
@@ -49,6 +49,9 @@
   let showGrant = false;
   let confirmRevoke: { id: number; username: string } | null = null;
   let repo: RepoConfig | null = null;
+  let forwarding: ForwardingConfig | null = null;
+  let forwardingDsn = "";
+  let forwardingBusy = false;
   let quota: ProjectQuota | null = null;
   let quotaForm = { hourly: "" as string, daily: "" as string, inheritHourly: true, inheritDaily: true };
   let alertRules: AlertRule[] = [];
@@ -97,6 +100,11 @@
     try {
       const me = await api.me();
       isAdmin = me.role === "admin";
+      try {
+        forwarding = await api.projectForwarding(id);
+      } catch {
+        forwarding = null;
+      }
       repo = await api.projectRepo(id);
       if (repo) {
         repoForm = {
@@ -141,6 +149,38 @@
       toast.error(err instanceof Error ? err.message : "Could not save repository.");
     } finally {
       repoBusy = false;
+    }
+  }
+
+  async function saveForwarding(e: Event) {
+    e.preventDefault();
+    if (!forwardingDsn.trim()) {
+      toast.error("Enter a target DSN first.");
+      return;
+    }
+    forwardingBusy = true;
+    try {
+      forwarding = await api.saveProjectForwarding(id, { dsn: forwardingDsn.trim() });
+      forwardingDsn = "";
+      toast.success("Event forwarding updated.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not save forwarding.");
+    } finally {
+      forwardingBusy = false;
+    }
+  }
+
+  async function clearForwarding() {
+    forwardingBusy = true;
+    try {
+      await api.deleteProjectForwarding(id);
+      forwarding = { hasDsn: false, endpoint: "" };
+      forwardingDsn = "";
+      toast.success("Event forwarding disabled.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not disable forwarding.");
+    } finally {
+      forwardingBusy = false;
     }
   }
 
@@ -563,6 +603,32 @@
       </CardUI.Header>
       <CardUI.Content>
         <pre class="overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs">{data.platformSnippet}</pre>
+      </CardUI.Content>
+    </CardUI.Root>
+    <CardUI.Root class="gap-0">
+      <CardUI.Header>
+        <CardUI.Title>Forward incoming events</CardUI.Title>
+        <CardUI.Description>Optionally mirror accepted envelopes and events to another endpoint. Forwarding is best-effort and asynchronous: a slow or unreachable target never delays ingestion, and failures are only logged. The DSN is encrypted at rest and is never displayed again.</CardUI.Description>
+      </CardUI.Header>
+      <CardUI.Content>
+        {#if forwarding?.hasDsn}
+          <p class="text-sm">Forwarding to <code class="font-mono">{forwarding.endpoint}</code></p>
+        {:else}
+          <p class="text-sm text-muted-foreground">Forwarding is off.</p>
+        {/if}
+        {#if isAdmin}
+          <form on:submit={saveForwarding} class="mt-3 flex flex-wrap items-end gap-2">
+            <div class="min-w-0 flex-1 space-y-1">
+              <label class="text-xs" for="forward-dsn">Target DSN {forwarding?.hasDsn ? "(replaces the current one)" : ""}</label>
+              <Input id="forward-dsn" type="password" bind:value={forwardingDsn} placeholder="https://key@host/42" autocomplete="off" />
+              <p class="text-xs text-muted-foreground">Local and private hosts are refused unless the instance opts in with SPLAT_ALLOW_PRIVATE_FORWARDING.</p>
+            </div>
+            <Button type="submit" size="sm" disabled={forwardingBusy}>Save</Button>
+            {#if forwarding?.hasDsn}
+              <Button type="button" size="sm" variant="outline" disabled={forwardingBusy} on:click={clearForwarding}>Disable</Button>
+            {/if}
+          </form>
+        {/if}
       </CardUI.Content>
     </CardUI.Root>
         {:else if ptab === "settings"}

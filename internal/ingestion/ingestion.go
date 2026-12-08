@@ -22,6 +22,7 @@ import (
 	"github.com/philippdormann/splat/internal/crons"
 	"github.com/philippdormann/splat/internal/events"
 	"github.com/philippdormann/splat/internal/feedback"
+	"github.com/philippdormann/splat/internal/forwarding"
 	"github.com/philippdormann/splat/internal/issues"
 	"github.com/philippdormann/splat/internal/logs"
 	"github.com/philippdormann/splat/internal/metrics"
@@ -41,12 +42,13 @@ type Handler struct {
 	Issues        *issues.Store
 	Events        *events.Store
 	Notifications *notifications.Store
-	Sessions      *sessions.Store // optional: nil disables session tracking
-	Logs          *logs.Store     // optional: nil drops log items
-	Traces        *traces.Store   // optional: nil drops transaction items
-	Crons         *crons.Store    // optional: nil drops check-in items
-	Feedback      *feedback.Store // optional: nil drops feedback items
-	Quotas        *quotas.Store   // optional: nil disables spike protection
+	Sessions      *sessions.Store   // optional: nil disables session tracking
+	Logs          *logs.Store       // optional: nil drops log items
+	Traces        *traces.Store     // optional: nil drops transaction items
+	Crons         *crons.Store      // optional: nil drops check-in items
+	Feedback      *feedback.Store   // optional: nil drops feedback items
+	Quotas        *quotas.Store     // optional: nil disables spike protection
+	Forwarder     *forwarding.Relay // optional: nil disables per-project relay
 	Metrics       *metrics.Registry
 	Logger        *slog.Logger
 	PublicURL     string
@@ -103,6 +105,16 @@ func (h *Handler) checkQuota(w http.ResponseWriter, r *http.Request, project *pr
 	return false
 }
 
+// forward hands the raw payload to the optional relay. It only enqueues:
+// resolving the target, dialing and sending happen on worker goroutines, so
+// a slow or unreachable remote can never hold up the SDK's request.
+func (h *Handler) forward(r *http.Request, projectID int64, body []byte, envelope bool) {
+	if h.Forwarder == nil {
+		return
+	}
+	h.Forwarder.Enqueue(projectID, body, r.Header.Get("X-Sentry-Auth"), envelope)
+}
+
 func (h *Handler) projectURL(id int64) string {
 	base := strings.TrimSuffix(h.PublicURL, "/")
 	if base == "" {
@@ -140,6 +152,7 @@ func (h *Handler) Envelope(w http.ResponseWriter, r *http.Request) {
 	if !h.checkQuota(w, r, project) {
 		return
 	}
+	h.forward(r, project.ID, body, true)
 
 	eventID := env.Header.EventID
 	for _, item := range env.Items {
@@ -312,6 +325,7 @@ func (h *Handler) Store(w http.ResponseWriter, r *http.Request) {
 	if !h.checkQuota(w, r, project) {
 		return
 	}
+	h.forward(r, project.ID, body, false)
 	ev, err := sentryprotocol.ParseEventPayload(body)
 	if err != nil {
 		h.Logger.Warn("store event parse failed", "project", project.Slug, "error", err)

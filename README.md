@@ -49,6 +49,11 @@ command.
   protocol, not a custom API. Any official Sentry SDK works unmodified;
   verified against the real Python, Node, and Java SDKs, not just
   hand-crafted test payloads.
+- **Optional event forwarding** - per project, mirror accepted envelopes and
+  events to a configured DSN so you can try this collector without moving an
+  existing setup, or run it as a self-hosted relay. Ingestion never waits on
+  the remote: a bounded queue drops overflow, failures are only logged, and
+  the DSN is encrypted at rest.
 - **Automatic issue grouping** - repeated occurrences of the same bug
   collapse into one issue instead of flooding your list; resolved issues
   reopen automatically if they recur (or pin a resolve to a release so it
@@ -222,6 +227,7 @@ All configuration is environment variables (see `internal/config/config.go`):
 | `SPLAT_METRICS` | off | `1`/`true` exposes Prometheus metrics at `GET /metrics` |
 | `SPLAT_SELF_DSN` | - | DSN Splat reports its own errors to (dogfooding): backend panics and 5xx responses plus uncaught dashboard errors; point it at a project on this instance, empty disables it |
 | `SPLAT_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
+| `SPLAT_ALLOW_PRIVATE_FORWARDING` | `false` | allow project forwarding DSNs that resolve to loopback/private/link-local hosts (same SSRF guard as alert URLs) |
 | `SPLAT_OIDC_ISSUER` / `SPLAT_OIDC_CLIENT_ID` / `SPLAT_OIDC_CLIENT_SECRET` | - | generic OIDC SSO (Keycloak, Authentik, Google, …); empty issuer disables SSO |
 | `SPLAT_OIDC_NAME` | `SSO` | label shown on the sign-in button |
 | `SPLAT_OIDC_SCOPES` | `openid email profile` | scopes requested from the provider |
@@ -289,6 +295,36 @@ shown for these):
   persisted).
 - `X-Sentry-Rate-Limits` backoff signaling to the SDK (the server rate-limits
   by IP; it doesn't yet tell a misbehaving client to slow down).
+
+## Event forwarding
+
+Try this collector without moving an existing setup, or use it as a
+self-hosted relay in front of another endpoint: each project can opt in to
+mirroring accepted envelopes and events to a configured DSN under
+Project → Setup → Forward incoming events. Changing it is admin-only (like
+the project's other sensitive keys); project members can only see that it is
+on and which host it points to. The DSN is sealed at rest with
+`SPLAT_SESSION_SECRET` and is never echoed back by the API.
+
+Envelope items and their payloads are forwarded byte-for-byte: only the
+envelope header's `dsn` and the auth header's public key are replaced with
+the configured target, while `event_id`, `sent_at` and the SDK's
+`sentry_client` metadata are preserved. Legacy store events are posted
+unchanged to the target's store endpoint.
+
+Forwarding is best-effort and asynchronous. Handlers only enqueue a bounded
+job; a 32 MiB ceiling over queued plus in-flight bodies drops excess events
+instead of growing the process or slowing down the SDK. Remote failures are
+logged and counted (`splat_events_forwarded_total`,
+`splat_events_forward_failed_total`, `splat_events_forward_dropped_total`)
+but never returned to the client. There is no retry queue: a mirror is not a
+delivery guarantee.
+
+Like alert URLs, a target host that resolves to loopback, private or
+link-local space is refused at save time and again at send time. Set
+`SPLAT_ALLOW_PRIVATE_FORWARDING=1` explicitly to relay inside a private
+network. The guard is DNS-resolution-based and, like the alert URL guard,
+does not defend against DNS rebinding.
 
 ## How issues are grouped
 

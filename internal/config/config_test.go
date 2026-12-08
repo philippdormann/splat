@@ -120,3 +120,23 @@ func TestLoadOIDCAdminGroupsUnset(t *testing.T) {
 		t.Fatalf("OIDCGroupsClaim = %q, want groups", c.OIDCGroupsClaim)
 	}
 }
+
+func TestLoadAllowPrivateForwarding(t *testing.T) {
+	t.Setenv("SPLAT_SESSION_SECRET", "test-secret-0123456789abcdef01234567")
+	t.Setenv("SPLAT_ALLOW_PRIVATE_FORWARDING", "")
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if c.AllowPrivateForwarding {
+		t.Fatal("private forwarding must be off by default")
+	}
+	t.Setenv("SPLAT_ALLOW_PRIVATE_FORWARDING", "1")
+	c, err = Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !c.AllowPrivateForwarding {
+		t.Fatal("SPLAT_ALLOW_PRIVATE_FORWARDING=1 must enable the opt-in")
+	}
+}

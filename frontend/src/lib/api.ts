@@ -327,6 +327,16 @@ export const api = {
   projectNPlusOne: (id: number | string, period: string) =>
     req<{ period: string; items: NPlusOneEntry[] }>(`/api/v1/projects/${id}/n-plus-one?period=${encodeURIComponent(period)}`),
 
+  projectForwarding: (id: number | string) =>
+    req<ForwardingConfig>(`/api/v1/projects/${id}/forwarding`),
+  saveProjectForwarding: (id: number | string, input: { dsn: string }) =>
+    req<ForwardingConfig>(`/api/v1/projects/${id}/forwarding`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+  deleteProjectForwarding: (id: number | string) =>
+    req<{ ok: boolean }>(`/api/v1/projects/${id}/forwarding`, { method: "DELETE" }),
+
   projectRepo: (id: number | string) =>
     req<RepoConfig | null>(`/api/v1/projects/${id}/repo`),
   saveProjectRepo: (id: number | string, input: { provider: string; baseUrl?: string; owner: string; repo: string; branch?: string; token?: string; labels?: string[]; titlePrefix?: string; footer?: string }) =>
@@ -1350,6 +1360,11 @@ export interface NPlusOneEntry {
   op: string;
   description: string;
   count: number;
+}
+
+export interface ForwardingConfig {
+  hasDsn: boolean;
+  endpoint: string;
 }
 
 export interface RepoConfig {

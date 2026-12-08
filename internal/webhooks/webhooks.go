@@ -186,6 +186,13 @@ func FormatSheets(a Alert) []byte {
 // request). Accepted gap for a self-hosted single-admin tool; a stricter
 // deployment would resolve once and connect to the pinned IP directly.
 func ValidateURL(rawURL string) error {
+	return ValidateRemoteURL(rawURL, "webhook URL")
+}
+
+// ValidateRemoteURL is the same SSRF guard as ValidateURL, with a caller-
+// supplied label so errors for other admin-configured destinations (such as
+// an event forwarding DSN) name the right setting.
+func ValidateRemoteURL(rawURL, label string) error {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return fmt.Errorf("invalid URL: %w", err)
@@ -204,7 +211,7 @@ func ValidateURL(rawURL string) error {
 	}
 	for _, ip := range ips {
 		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
-			return fmt.Errorf("webhook URL resolves to a private/internal address (%s) - refusing to send requests to internal infrastructure", ip)
+			return fmt.Errorf("%s resolves to a private/internal address (%s) - refusing to send requests to internal infrastructure", label, ip)
 		}
 	}
 	return nil

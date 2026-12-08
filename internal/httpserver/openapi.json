@@ -3462,6 +3462,83 @@
         }
       }
     },
+    "/api/v1/projects/{id}/forwarding": {
+      "get": {
+        "summary": "Event forwarding config (project access required; key never returned)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "hasDsn and endpoint (host/project), without the key."
+          }
+        }
+      },
+      "put": {
+        "summary": "Set event forwarding DSN (admin session only; blank disables)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "dsn"
+                ],
+                "properties": {
+                  "dsn": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved."
+          },
+          "400": {
+            "description": "Invalid DSN or private target without the opt-in."
+          }
+        }
+      },
+      "delete": {
+        "summary": "Disable event forwarding (admin session only)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Disabled."
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/repo": {
       "get": {
         "summary": "Linked repository (project access required)",
