@@ -11,7 +11,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json"
   },
   "dependencies": {
-    "@fontsource-variable/oxanium": "5.3.0",
+    "@fontsource-variable/oxanium": "5.3.1",
     "@sentry/browser": "11.24.0",
     "bits-ui": "2.22.0",
     "clsx": "2.1.1",
