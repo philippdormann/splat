@@ -24,7 +24,7 @@
     "@tailwindcss/vite": "4.3.5",
     "@types/d3-scale": "4.0.9",
     "@types/node": "26.6.11",
-    "layerchart": "2.15.0",
+    "layerchart": "2.16.0",
     "svelte": "5.60.0",
     "svelte-check": "4.7.9",
     "tailwindcss": "4.3.5",
