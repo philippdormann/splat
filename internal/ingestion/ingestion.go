@@ -563,25 +563,16 @@ func (h *Handler) SendTestEvent(ctx context.Context, project *projects.Project) 
 	return result.Issue.ID, nil
 }
 
-// summarize picks the exception type/value/culprit used for the issue title
-// and grouping from the deepest exception in the chain (the one that
-// actually propagated), matching Fingerprint's choice.
+// summarize picks the exception type/value used for the issue title and
+// grouping from the deepest exception in the chain (the one that actually
+// propagated), matching Fingerprint's choice. The culprit comes from the
+// event itself, falling back to a location derived from its stack trace.
 func summarize(ev *sentryprotocol.Event) (excType, excValue, culprit string) {
-	if ev.Exception == nil || len(ev.Exception.Values) == 0 {
-		return "", "", ev.Transaction
+	if ev.Exception != nil && len(ev.Exception.Values) > 0 {
+		exc := ev.Exception.Values[len(ev.Exception.Values)-1]
+		excType, excValue = exc.Type, exc.Value
 	}
-	exc := ev.Exception.Values[len(ev.Exception.Values)-1]
-	culprit = ev.Transaction
-	if culprit == "" && exc.Stacktrace != nil {
-		for i := len(exc.Stacktrace.Frames) - 1; i >= 0; i-- {
-			f := exc.Stacktrace.Frames[i]
-			if f.InApp {
-				culprit = f.Function
-				break
-			}
-		}
-	}
-	return exc.Type, exc.Value, culprit
+	return excType, excValue, sentryprotocol.Culprit(ev)
 }
 
 func issueTitle(excType, excValue, message string) string {

@@ -284,7 +284,10 @@ installs (Python, Node, Java), not just hand-crafted payloads - see
   the middle dropped, so one oversized payload cannot grow a stored event or
   issue page without bound (older events are capped when read too).
 - Timestamps (unix float or ISO8601), level, logger, platform, release,
-  environment, transaction/culprit.
+  environment, transaction and culprit. An issue's culprit is the one reported
+  by the SDK, else the transaction name, else the innermost in-app stack frame:
+  `module in function` on most platforms, `function(file)` on JavaScript/Node,
+  and the symbol alone on native/Apple platforms.
 - Tags (object or legacy array form), extra context, breadcrumbs (with
   structured data), user context, request context, SDK metadata, and the
   free-form `contexts` object (browser, OS, device, runtime, trace,

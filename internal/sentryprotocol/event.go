@@ -22,6 +22,7 @@ type Event struct {
 	Release     string            `json:"release"`
 	Environment string            `json:"environment"`
 	Transaction string            `json:"transaction"`
+	Culprit     string            `json:"culprit"`
 	Message     MessageField      `json:"message"`
 	Exception   *ExceptionValues  `json:"exception"`
 	Breadcrumbs *BreadcrumbValues `json:"breadcrumbs"`
@@ -143,6 +144,7 @@ type Frame struct {
 	AbsPath     string   `json:"abs_path"`
 	Function    string   `json:"function"`
 	Module      string   `json:"module"`
+	Platform    string   `json:"platform"`
 	LineNo      int      `json:"lineno"`
 	ColNo       int      `json:"colno"`
 	ContextLine string   `json:"context_line"`
