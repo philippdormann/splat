@@ -2,8 +2,6 @@
 
 # Splat
 
-> Forked from [raiden70/errgotrack](https://github.com/raiden70/errgotrack) and renamed as it diverged.
-
 **A lightweight, self-hosted, Sentry-compatible error tracker.** One Go
 binary, SQLite by default (Postgres optional), a small Docker image. No
 Redis, no runtime dependencies, no CDN. The dashboard is a Svelte 5 +
