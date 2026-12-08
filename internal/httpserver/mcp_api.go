@@ -489,10 +489,13 @@ func mcpBool(description string) map[string]any {
 
 var mcpTools = []mcpTool{
 	{
-		Name: "list_projects", Description: "List projects visible to the caller, with optional search and pagination.",
+		Name: "list_projects", Description: "List projects visible to the caller, with optional search, platform/activity filters and pagination.",
 		Method: http.MethodGet, Path: "/api/v1/projects",
 		Schema: mcpObject(map[string]any{
-			"query": mcpString("Filter by project name or slug."), "page": mcpInteger("1-based page, default 1."),
+			"query": mcpString("Filter by project name or slug."),
+			"platform": mcpString("Comma-separated platform ids, e.g. python-django,node-express."),
+			"seen": mcpString("Keep projects with an issue seen in this window (24h, 7d, ... up to 90d)."),
+			"page": mcpInteger("1-based page, default 1."),
 			"per_page": mcpInteger("Page size, default 25, max 100."),
 		}),
 	},

@@ -77,6 +77,47 @@ func TestIssuesByStatusReflectsCurrentStatusNotEventHistory(t *testing.T) {
 	}
 }
 
+func TestProjectIDsWithIssueSeenSince(t *testing.T) {
+	db, err := database.Open(filepath.Join(t.TempDir(), "seen.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	store := NewStore(db)
+	issueStore := issues.NewStore(db)
+	now := time.Now().UTC()
+	seenAt := map[string]time.Time{
+		"recent": now.Add(-time.Hour),
+		"old":    now.AddDate(0, 0, -120),
+	}
+	for slug, at := range seenAt {
+		p, err := projects.NewStore(db).Create(slug, slug, "production", "go", 0)
+		if err != nil {
+			t.Fatalf("create %s: %v", slug, err)
+		}
+		if _, err := issueStore.Upsert(context.Background(), p.ID, "fp-"+slug, slug, "Error", "", "", "error", "production", "", at); err != nil {
+			t.Fatalf("upsert %s: %v", slug, err)
+		}
+	}
+
+	got, err := store.ProjectIDsWithIssueSeenSince(now.AddDate(0, 0, -7))
+	if err != nil {
+		t.Fatalf("query: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("seen ids = %v, want exactly the recent project", got)
+	}
+
+	all, err := store.ProjectIDsWithIssueSeenSince(now.AddDate(0, 0, -365))
+	if err != nil {
+		t.Fatalf("query all: %v", err)
+	}
+	if len(all) != 2 {
+		t.Fatalf("all seen ids = %v, want both projects", all)
+	}
+}
+
 func TestEventsBySeverityBucketsLevels(t *testing.T) {
 	db, err := database.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {

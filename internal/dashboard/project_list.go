@@ -34,6 +34,28 @@ func zeroStats() ProjectListStats {
 	}
 }
 
+// ProjectIDsWithIssueSeenSince returns the ids of projects that have at least
+// one issue seen at or after `since`. The API intersects this set with the
+// caller's access scope, so it never widens what the caller may see.
+// last_seen is indexed, making the "active in the last N days" project filter
+// a single cheap range query regardless of how many projects exist.
+func (s *Store) ProjectIDsWithIssueSeenSince(since time.Time) (map[int64]bool, error) {
+	out := map[int64]bool{}
+	rows, err := s.db.Query(`SELECT DISTINCT project_id FROM issues WHERE last_seen >= ?`, fmtTime(since))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
 // ProjectListStatsBatch aggregates a page of projects in bulk. periodHours
 // is the "current" window (24 = events/24h); the comparison window is the
 // same length immediately before. The trend is 12 buckets over the current

@@ -119,6 +119,11 @@ command.
 - **Search, filters, bulk actions** - full-text search over messages and
   exception types (SQLite FTS5), filter by project/environment/status
   (including muted), bulk resolve/ignore/mute.
+- **Project list filters and a personal sidebar** - narrow the project list by
+  name/slug, platform, or by whether an issue was seen in a time window (up to
+  90 days). Sort the sidebar by manual order, name or activity, hide projects,
+  and drag to reorder; newly created projects appear at the end. Sidebar
+  preferences are stored in the browser and never widen project access.
 - **API keys with scopes** - `egt_…` Bearer tokens for automation
   (`ingest`/`read`/`write`/`tokens:create`), optionally project-bound and
   expiring, hashes only on disk, secret shown once. Tokens can mint
@@ -391,6 +396,15 @@ rollups hold counts and timings, so ranking a window reads a handful of
 rollup rows instead of every span. Existing spans are fingerprinted in
 bounded, idempotent batches on startup. Query rollup buckets follow the
 project's retention sweep.
+## Project list and sidebar
+
+The Projects page searches by name/slug and filters by platform or recent
+issue activity. The project dropdown in the sidebar has a **Customize sidebar**
+action: sort by manual order, name or activity (events in the last 7 days),
+hide projects, and drag to reorder. That layout is a per-browser UI preference,
+so it follows the signed-in user's device without touching shared project
+state. Projects outside the user's grants never enter the list in the first
+place, so sorting and hiding can only rearrange what was already visible.
 
 ## Notifications
 
@@ -595,6 +609,22 @@ and everything works the same on SQLite and Postgres. Malformed expressions
 return `400`. The Logs page offers these filters as text fields with
 suggestions, and displays stored attribute values in full. Both filter
 values and attribute conditions can be saved in a project log view.
+**Project list query parameters.** `GET /api/v1/projects` keeps returning a
+bare array when called with no parameters (the shape used by the sidebar and
+pickers). Passing any parameter returns a paginated envelope (`items`,
+`total_count`, `total_pages`, `page`, `per_page`). Supported filters:
+
+- `query` - case-insensitive name/slug search.
+- `platform` - one or more comma-separated platform ids, e.g.
+  `python-django,node-express` (aliases such as `nodejs` are resolved).
+- `seen` - keep projects with at least one issue whose `last_seen` falls inside
+  the window: `24h`, `7d`, `30d`, `90d`. Longer windows are clamped to 90 days;
+  invalid values disable the filter.
+- `page` / `per_page` - 1-based page and page size (max 100).
+- `stats_period` - include batched stats for the returned page (`24h`, `7d`, ...).
+
+All filters run **after** access scoping, so admins, project-bound API keys and
+team/member grants keep exactly the same visibility as the unfiltered list.
 
 **Capped list totals.** The transaction and span list endpoints
 (`GET /api/v1/projects/{id}/traces` and

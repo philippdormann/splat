@@ -2043,6 +2043,43 @@
     "/api/v1/projects": {
       "get": {
         "summary": "List projects",
+        "description": "Without query parameters returns a bare array (legacy shape). Any parameter switches to the paginated envelope with items, total_count, total_pages, page and per_page. Filters only ever narrow the caller's access scope.",
+        "parameters": [
+          {
+            "name": "query",
+            "in": "query",
+            "description": "Case-insensitive name/slug search.",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "platform",
+            "in": "query",
+            "description": "Comma-separated platform ids, e.g. python-django,node-express.",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "seen",
+            "in": "query",
+            "description": "Keep projects with at least one issue seen in this window (e.g. 24h, 7d, 90d). Longer windows are clamped to 90 days.",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": { "type": "integer", "default": 1 }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": { "type": "integer", "default": 25, "maximum": 100 }
+          },
+          {
+            "name": "stats_period",
+            "in": "query",
+            "description": "When set, include batched stats for the page (e.g. 24h, 7d).",
+            "schema": { "type": "string" }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Projects.",

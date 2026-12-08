@@ -185,11 +185,13 @@ export const api = {
     return req<{ ok: boolean }>(`/api/v1/saved-views/default?${qs.toString()}`, { method: "DELETE" });
   },
 
-  projects: ((params?: { page?: number; perPage?: number; query?: string; statsPeriod?: string }) => {
+  projects: ((params?: { page?: number; perPage?: number; query?: string; platform?: string; seen?: string; statsPeriod?: string }) => {
     const qs = new URLSearchParams();
     if (params?.page) qs.set("page", String(params.page));
     if (params?.perPage) qs.set("per_page", String(params.perPage));
     if (params?.query) qs.set("query", params.query);
+    if (params?.platform) qs.set("platform", params.platform);
+    if (params?.seen) qs.set("seen", params.seen);
     if (params?.statsPeriod) qs.set("stats_period", params.statsPeriod);
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     // No params: legacy bare array for nav/pickers. With params: paginated envelope.
@@ -199,7 +201,7 @@ export const api = {
     return req<ProjectsPage>(`/api/v1/projects${suffix}`);
   }) as {
     (): Promise<ProjectListItem[]>;
-    (params: { page?: number; perPage?: number; query?: string; statsPeriod?: string }): Promise<ProjectsPage>;
+    (params: { page?: number; perPage?: number; query?: string; platform?: string; seen?: string; statsPeriod?: string }): Promise<ProjectsPage>;
   },
   createProject: (input: {
     name: string;

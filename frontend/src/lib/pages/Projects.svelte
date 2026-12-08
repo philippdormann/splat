@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, ApiError, type ProjectListItem, type ProjectsPage } from "$lib/api";
+  import { api, type Platform, type ProjectListItem, type ProjectsPage } from "$lib/api";
   import * as Alert from "$lib/components/ui/alert/index.js";
   import * as Empty from "$lib/components/ui/empty/index.js";
   import * as Table from "$lib/components/ui/table/index.js";
@@ -14,7 +14,7 @@
   import DeleteProjectsDialog from "$lib/components/DeleteProjectsDialog.svelte";
   import TablePagination from "$lib/components/TablePagination.svelte";
   import { toast } from "svelte-sonner";
-  import { loadPersisted, savePersisted, isString } from "$lib/persisted";
+  import { loadPersisted, savePersisted, isString, isStringIn } from "$lib/persisted";
   import { FolderOpen, Plus, Trash2, MoreVertical, Search, TriangleAlert, LoaderCircle, ArrowUpDown } from "lucide-svelte";
 
   export let navigate: (path: string) => void;
@@ -25,8 +25,22 @@
   let totalCount = 0;
   let totalPages = 1;
   let page = 1;
+  const seenOptions = [
+    { value: "", label: "Any activity" },
+    { value: "24h", label: "Issue seen in 24h" },
+    { value: "7d", label: "Issue seen in 7 days" },
+    { value: "30d", label: "Issue seen in 30 days" },
+    { value: "90d", label: "Issue seen in 90 days" },
+  ];
+  const seenValues = seenOptions.map((o) => o.value);
+
   let query = loadPersisted<string>("splat.projects.query", "", isString);
+  let platform = loadPersisted<string>("splat.projects.platform", "", isString);
+  let seen = loadPersisted<string>("splat.projects.seen", "", isStringIn(seenValues));
+  let platforms: Platform[] = [];
   $: savePersisted("splat.projects.query", query);
+  $: savePersisted("splat.projects.platform", platform);
+  $: savePersisted("splat.projects.seen", seen);
   let queryTimer: ReturnType<typeof setTimeout> | null = null;
   let loading = true;
   let error = "";
@@ -44,7 +58,14 @@
     loading = true;
     error = "";
     try {
-      const res: ProjectsPage = await api.projects({ page, perPage: PER_PAGE, query: query.trim() || undefined, statsPeriod: "24h" });
+      const res: ProjectsPage = await api.projects({
+        page,
+        perPage: PER_PAGE,
+        query: query.trim() || undefined,
+        platform: platform || undefined,
+        seen: seen || undefined,
+        statsPeriod: "24h",
+      });
       items = res.items;
       totalCount = res.total_count;
       totalPages = res.total_pages;
@@ -132,7 +153,10 @@
     }
   }
 
-  onMount(() => load(true));
+  onMount(() => {
+    load(true);
+    api.platforms().then((list) => (platforms = list)).catch(() => {});
+  });
 </script>
 
 <div class="flex h-full flex-col space-y-4">
@@ -146,9 +170,22 @@
     <Button size="sm" on:click={() => navigate("/projects/new")}><Plus class="mr-1 size-4" /> New project</Button>
   </div>
 
-  <div class="relative w-full max-w-sm">
-    <Search class="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-    <Input bind:value={query} on:input={onSearchInput} placeholder="Search projects…" autocomplete="off" class="pl-8" />
+  <div class="flex flex-wrap items-center gap-2">
+    <div class="relative w-full max-w-sm">
+      <Search class="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+      <Input bind:value={query} on:input={onSearchInput} placeholder="Search projects…" autocomplete="off" class="pl-8" />
+    </div>
+    <select class="h-9 rounded-md border border-input bg-background px-2 text-sm" bind:value={platform} on:change={() => load(true)} aria-label="Platform filter">
+      <option value="">All platforms</option>
+      {#each platforms as p (p.id)}
+        <option value={p.id}>{p.label}</option>
+      {/each}
+    </select>
+    <select class="h-9 rounded-md border border-input bg-background px-2 text-sm" bind:value={seen} on:change={() => load(true)} aria-label="Activity filter">
+      {#each seenOptions as o}
+        <option value={o.value}>{o.label}</option>
+      {/each}
+    </select>
   </div>
 
   {#if selected.size > 0}
@@ -184,8 +221,8 @@
   {:else if items.length === 0}
     <div class="flex flex-1 flex-col items-center justify-center py-16 text-center">
       <FolderOpen class="text-muted-foreground mb-4 size-12" />
-      {#if query.trim()}
-        <p class="text-muted-foreground">No projects match “{query.trim()}”.</p>
+      {#if query.trim() || platform || seen}
+        <p class="text-muted-foreground">No projects match the current filters.</p>
       {:else}
         <p class="text-muted-foreground">No projects yet.</p>
         <p class="text-muted-foreground text-sm">Create one to get a DSN and setup snippet.</p>

@@ -1023,6 +1023,62 @@ func derefInt(p *int64) int64 {
 	return *p
 }
 
+// The activity filter accepts duration strings (24h, 7d, ...) and never
+// reaches further back than 90 days: older windows aren't useful for a
+// "which projects are alive" filter, and a bounded range keeps the indexed
+// last_seen scan cheap.
+const maxProjectSeenHours = 90 * 24
+
+// projectListSeenSince parses ?seen=<duration>. Invalid or empty values
+// disable the filter; anything longer is clamped to the supported maximum.
+func projectListSeenSince(raw string, now time.Time) time.Time {
+	if raw == "" {
+		return time.Time{}
+	}
+	var hours int
+	switch {
+	case strings.HasSuffix(raw, "h"):
+		n, err := strconv.Atoi(strings.TrimSuffix(raw, "h"))
+		if err != nil || n <= 0 {
+			return time.Time{}
+		}
+		hours = n
+	case strings.HasSuffix(raw, "d"):
+		n, err := strconv.Atoi(strings.TrimSuffix(raw, "d"))
+		if err != nil || n <= 0 {
+			return time.Time{}
+		}
+		if n > maxProjectSeenHours/24 {
+			n = maxProjectSeenHours / 24
+		}
+		hours = n * 24
+	default:
+		return time.Time{}
+	}
+	if hours > maxProjectSeenHours {
+		hours = maxProjectSeenHours
+	}
+	return now.Add(-time.Duration(hours) * time.Hour)
+}
+
+// projectListPlatforms parses ?platform=a,b into canonical platform ids.
+// Aliases (nodejs -> node) resolve through the platform registry; unknown
+// ids are kept verbatim so they simply match no project.
+func projectListPlatforms(raw string) map[string]bool {
+	out := map[string]bool{}
+	for _, part := range strings.Split(raw, ",") {
+		id := strings.ToLower(strings.TrimSpace(part))
+		if id == "" {
+			continue
+		}
+		if platforms.Valid(id) {
+			id = platforms.Get(id).ID
+		}
+		out[id] = true
+	}
+	return out
+}
+
 func (s *Server) apiProjectsList(w http.ResponseWriter, r *http.Request) {
 	list, err := s.Projects.List()
 	if err != nil {
@@ -1063,6 +1119,35 @@ func (s *Server) apiProjectsList(w http.ResponseWriter, r *http.Request) {
 		filtered := list[:0]
 		for _, p := range list {
 			if strings.Contains(strings.ToLower(p.Name), query) || strings.Contains(strings.ToLower(p.Slug), query) {
+				filtered = append(filtered, p)
+			}
+		}
+		list = filtered
+	}
+	// Optional platform and activity filters. Both run after scoping, so they
+	// can only narrow the caller's existing view, never widen it.
+	if raw := q.Get("platform"); raw != "" {
+		wanted := projectListPlatforms(raw)
+		if len(wanted) > 0 {
+			filtered := list[:0]
+			for _, p := range list {
+				if wanted[p.Platform] {
+					filtered = append(filtered, p)
+				}
+			}
+			list = filtered
+		}
+	}
+	if seenSince := projectListSeenSince(q.Get("seen"), time.Now()); !seenSince.IsZero() {
+		seen, err := s.Dashboard.ProjectIDsWithIssueSeenSince(seenSince)
+		if err != nil {
+			s.Logger.Error("project seen filter", "error", err)
+			writeAPIError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		filtered := list[:0]
+		for _, p := range list {
+			if seen[p.ID] {
 				filtered = append(filtered, p)
 			}
 		}
@@ -1147,7 +1232,8 @@ func (s *Server) apiProjectsList(w http.ResponseWriter, r *http.Request) {
 	}
 	// Paginated envelope when the caller asked for paging/stats; legacy
 	// callers (no query params) keep the bare array.
-	if q.Get("page") == "" && q.Get("per_page") == "" && q.Get("query") == "" && q.Get("stats_period") == "" {
+	if q.Get("page") == "" && q.Get("per_page") == "" && q.Get("query") == "" && q.Get("stats_period") == "" &&
+		q.Get("platform") == "" && q.Get("seen") == "" {
 		writeJSON(w, http.StatusOK, out)
 		return
 	}

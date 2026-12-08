@@ -16,11 +16,14 @@
     Search,
     Clock,
     Bot,
+    Settings2,
   } from "lucide-svelte";
   import { api, onUnauthorized, type MeResponse } from "$lib/api";
   import { clock24h } from "$lib/time";
+  import { loadSidebarPrefs, saveSidebarPrefs, visibleSidebarProjects, type SidebarPrefs, type SidebarProject } from "$lib/sidebar";
   import logoUrl from "$lib/assets/splat-long.png";
   import ProjectLogo from "$lib/components/ProjectLogo.svelte";
+  import SidebarCustomizer from "$lib/components/SidebarCustomizer.svelte";
   import { Toaster, toast } from "svelte-sonner";
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
   import Login from "$lib/pages/Login.svelte";
@@ -70,7 +73,12 @@
   let shortcutsOpen = false;
   let gPending = false;
   let gTimer: ReturnType<typeof setTimeout>;
-  let navProjects: { id: number; name: string; logo?: string; platform?: string }[] = [];
+  type NavProject = SidebarProject & { logo?: string; platform?: string };
+  let navProjects: NavProject[] = [];
+  let prefs: SidebarPrefs = loadSidebarPrefs();
+  let customizerOpen = false;
+  $: visibleNavProjects = visibleSidebarProjects(navProjects, prefs);
+  $: saveSidebarPrefs(prefs);
   let deferredInstall: BeforeInstallPromptEvent | null = null;
   let installAvailable = false;
   let installPending = false;
@@ -116,7 +124,14 @@
 
   async function loadNavProjects() {
     try {
-      navProjects = await api.projects();
+      const list = await api.projects();
+      navProjects = list.map((p) => ({
+        id: p.id,
+        name: p.name,
+        logo: p.logo,
+        platform: p.platform,
+        activity: p.events7d,
+      }));
     } catch {
       navProjects = [];
     }
@@ -266,6 +281,13 @@
   <a href="#main-content" class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground">Skip to content</a>
   <CommandPalette bind:open={paletteOpen} {navigate} {logout} projectId={paletteProjectId} onShortcuts={() => (shortcutsOpen = true)} />
   <ShortcutsHelp bind:open={shortcutsOpen} />
+  <SidebarCustomizer
+    open={customizerOpen}
+    projects={navProjects}
+    {prefs}
+    onChange={(next) => (prefs = next)}
+    onClose={() => (customizerOpen = false)}
+  />
   <div class="flex min-h-screen">
     {#if sidebarOpen}
       <button aria-label="Close menu" class="fixed inset-0 z-10 bg-black/50 md:hidden" on:click={() => (sidebarOpen = false)}></button>
@@ -290,15 +312,19 @@
             <DropdownMenu.Item onSelect={() => navigate("/projects")}>
               <Folder class="h-4 w-4" /><span>All projects</span>
             </DropdownMenu.Item>
-            {#if navProjects.length}
+            {#if visibleNavProjects.length}
               <DropdownMenu.Separator />
-              {#each navProjects as p (p.id)}
+              {#each visibleNavProjects as p (p.id)}
                 <DropdownMenu.Item onSelect={() => navigate(`/projects/${p.id}`)}>
                   <ProjectLogo logo={p.logo ?? ""} platform={p.platform ?? ""} size={16} />
                   <span class="truncate">{p.name}</span>
                 </DropdownMenu.Item>
               {/each}
             {/if}
+            <DropdownMenu.Separator />
+            <DropdownMenu.Item onSelect={() => (customizerOpen = true)}>
+              <Settings2 class="h-4 w-4" /><span>Customize sidebar</span>
+            </DropdownMenu.Item>
             {#if isAdmin}
               <DropdownMenu.Separator />
               <DropdownMenu.Item onSelect={() => navigate("/projects/new")}>
