@@ -84,6 +84,7 @@ func TestOpenAPICoversRoutes(t *testing.T) {
 		{"put", "/api/v1/settings/mcp"},
 		{"get", "/api/v1/mcp/connections"},
 		{"post", "/api/v1/mcp/connections"},
+		{"put", "/api/v1/mcp/connections/{id}"},
 		{"delete", "/api/v1/mcp/connections/{id}"},
 		{"post", "/mcp"},
 		{"get", "/api/v1/integrations"},

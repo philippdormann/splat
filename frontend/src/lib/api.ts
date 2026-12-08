@@ -392,6 +392,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(input),
     }),
+  updateMCPConnection: (id: number, input: MCPConnectionInput) =>
+    req<MCPConnection>(`/api/v1/mcp/connections/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
   disconnectMCPConnection: (id: number) =>
     req<{ ok: boolean }>(`/api/v1/mcp/connections/${id}`, { method: "DELETE" }),
 
@@ -905,12 +910,18 @@ export interface MCPSettings {
   endpoint: string;
 }
 
+export interface MCPProjectScope {
+  projectId: number;
+  scopes: string[];
+}
+
 export interface MCPConnection {
   id: number;
   name: string;
   prefix: string;
   scopes: string[];
   projectIds?: number[] | null;
+  projectScopes?: MCPProjectScope[] | null;
   projectId?: number | null;
   createdAt: string;
   lastUsedAt?: string;
@@ -926,6 +937,7 @@ export interface MCPConnectionInput {
   scopes: string[];
   projectId?: number | null;
   projectIds?: number[] | null;
+  projectScopes?: MCPProjectScope[] | null;
 }
 
 export interface StorageUsage {

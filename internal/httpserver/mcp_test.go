@@ -1,12 +1,14 @@
 package httpserver
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/philippdormann/splat/internal/auth"
 	"github.com/philippdormann/splat/internal/mcp"
@@ -231,5 +233,109 @@ func TestMCPAcceptsExistingAPIKeys(t *testing.T) {
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"set_issue_status","arguments":{"id":1,"status":"resolved"}}}`)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "lacks the scope") {
 		t.Fatalf("read-only API key via MCP = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestMCPPerProjectScopesAndEditing(t *testing.T) {
+	s := mcpTestServer(t)
+	admin, err := s.Auth.CreateUser("admin", "password123", auth.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := sessionCookie(t, s.Auth, admin.ID)
+	if rec := postJSON(t, s, http.MethodPut, "/api/v1/settings/mcp", cookie, `{"enabled":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("enable = %d", rec.Code)
+	}
+	alpha, err := s.Projects.Create("Alpha", "alpha", "production", "", 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beta, err := s.Projects.Create("Beta", "beta", "production", "", 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gamma, err := s.Projects.Create("Gamma", "gamma", "production", "", 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upsert := func(projectID int64, fp string) int64 {
+		t.Helper()
+		res, err := s.Issues.Upsert(context.Background(), projectID, fp, "Bug", "E", "v", "", "error", "production", "", time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Issue.ID
+	}
+	issueAlpha := upsert(alpha.ID, "fp-alpha")
+	issueBeta := upsert(beta.ID, "fp-beta")
+	issueGamma := upsert(gamma.ID, "fp-gamma")
+
+	// read everywhere, but write only on Beta: Alpha and Beta are allowed
+	// projects, Gamma is not.
+	rec := postJSON(t, s, http.MethodPost, "/api/v1/mcp/connections", cookie,
+		`{"name":"Scoped","scopes":["read"],"projectIds":[`+itoa(alpha.ID)+`,`+itoa(beta.ID)+`],`+
+			`"projectScopes":[{"projectId":`+itoa(beta.ID)+`,"scopes":["read","write"]}]}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create scoped = %d %s", rec.Code, rec.Body.String())
+	}
+	var conn struct {
+		ID            int64              `json:"id"`
+		Token         string             `json:"token"`
+		ProjectScopes []mcp.ProjectScope `json:"projectScopes"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &conn); err != nil {
+		t.Fatal(err)
+	}
+	if conn.Token == "" || len(conn.ProjectScopes) != 1 || conn.ProjectScopes[0].ProjectID != beta.ID {
+		t.Fatalf("created = %+v", conn)
+	}
+
+	call := func(tool string, args string) string {
+		t.Helper()
+		rec := mcpRPC(t, s, conn.Token,
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+tool+`","arguments":`+args+`}}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s = %d %s", tool, rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+	// Reads work on every allowed project, including the write-only one.
+	for _, id := range []int64{issueAlpha, issueBeta} {
+		if body := call("get_issue", `{"id":`+itoa(id)+`}`); strings.Contains(body, `"isError":true`) {
+			t.Fatalf("read issue %d = %s", id, body)
+		}
+	}
+	if body := call("get_issue", `{"id":`+itoa(issueGamma)+`}`); !strings.Contains(body, "not found") {
+		t.Fatalf("read unlisted project issue = %s", body)
+	}
+	// Alpha is read-only: the write tool is attempted (a project grant has
+	// write) but the project check refuses it.
+	if body := call("set_issue_status", `{"id":`+itoa(issueAlpha)+`,"status":"resolved"}`); !strings.Contains(body, "not found") {
+		t.Fatalf("write on read-only project = %s", body)
+	}
+	if body := call("set_issue_status", `{"id":`+itoa(issueBeta)+`,"status":"resolved"}`); strings.Contains(body, `"isError":true`) {
+		t.Fatalf("write on writable project = %s", body)
+	}
+
+	// Editing keeps the token: change Beta to read-only and grant write to
+	// Alpha instead.
+	upd := postJSON(t, s, http.MethodPut, "/api/v1/mcp/connections/"+itoa(conn.ID), cookie,
+		`{"name":"Renamed","scopes":["read"],"projectIds":[`+itoa(alpha.ID)+`,`+itoa(beta.ID)+`],`+
+			`"projectScopes":[{"projectId":`+itoa(alpha.ID)+`,"scopes":["read","write"]},{"projectId":`+itoa(beta.ID)+`,"scopes":["read"]}]}`)
+	if upd.Code != http.StatusOK || !strings.Contains(upd.Body.String(), `"name":"Renamed"`) {
+		t.Fatalf("update = %d %s", upd.Code, upd.Body.String())
+	}
+	if body := call("set_issue_status", `{"id":`+itoa(issueAlpha)+`,"status":"resolved"}`); strings.Contains(body, `"isError":true`) {
+		t.Fatalf("write after update on Alpha = %s", body)
+	}
+	if body := call("set_issue_status", `{"id":`+itoa(issueBeta)+`,"status":"resolved"}`); !strings.Contains(body, "not found") {
+		t.Fatalf("write after update on Beta = %s", body)
+	}
+
+	// A project scope outside projectIds is rejected.
+	bad := postJSON(t, s, http.MethodPut, "/api/v1/mcp/connections/"+itoa(conn.ID), cookie,
+		`{"name":"Bad","projectIds":[`+itoa(alpha.ID)+`],"projectScopes":[{"projectId":`+itoa(beta.ID)+`,"scopes":["read"]}]}`)
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("inconsistent project scope = %d %s", bad.Code, bad.Body.String())
 	}
 }

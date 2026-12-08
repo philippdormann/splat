@@ -8,22 +8,27 @@
   import Dialog from "$lib/components/Dialog.svelte";
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import { toast } from "svelte-sonner";
-  import { Bot, Copy, TriangleAlert } from "lucide-svelte";
+  import { Bot, Copy, Pencil, TriangleAlert } from "lucide-svelte";
 
   export let navigate: (to: string) => void;
 
   let data: MCPConnections | null = null;
   let error = "";
   let busy = "";
-  let showNew = false;
-  let newName = "";
-  let newScopes: string[] = ["read"];
   let projects: { id: number; name: string }[] = [];
-  let restrictProjects = false;
-  let selectedProjectIds: number[] = [];
   let freshToken = "";
   let copied = false;
   let toDisconnect: MCPConnection | null = null;
+
+  // One dialog handles both connecting a new assistant and editing an
+  // existing one; `editing` is null for the create flow.
+  let showForm = false;
+  let editing: MCPConnection | null = null;
+  let formName = "";
+  let formScopes: string[] = ["read"];
+  let formRestrict = false;
+  let formProjectIds: number[] = [];
+  let formProjectScopes: Record<number, string[]> = {};
 
   async function load() {
     try {
@@ -36,48 +41,106 @@
 
   onMount(load);
 
-  function toggleScope(scope: string) {
-    newScopes = newScopes.includes(scope)
-      ? newScopes.filter((s) => s !== scope)
-      : [...newScopes, scope];
+  function openCreate() {
+    editing = null;
+    formName = "";
+    formScopes = ["read"];
+    formRestrict = false;
+    formProjectIds = [];
+    formProjectScopes = {};
+    showForm = true;
   }
 
-  function toggleProject(id: number) {
-    selectedProjectIds = selectedProjectIds.includes(id)
-      ? selectedProjectIds.filter((p) => p !== id)
-      : [...selectedProjectIds, id];
+  function openEdit(c: MCPConnection) {
+    editing = c;
+    formName = c.name;
+    formScopes = [...c.scopes];
+    const ids = c.projectIds ?? (c.projectId != null ? [c.projectId] : []);
+    formRestrict = ids.length > 0;
+    formProjectIds = [...ids];
+    formProjectScopes = {};
+    for (const ps of c.projectScopes ?? []) {
+      formProjectScopes = { ...formProjectScopes, [ps.projectId]: [...ps.scopes] };
+    }
+    showForm = true;
+  }
+
+  function toggleFormScope(scope: string) {
+    formScopes = formScopes.includes(scope)
+      ? formScopes.filter((s) => s !== scope)
+      : [...formScopes, scope];
+  }
+
+  function toggleFormProject(id: number) {
+    if (formProjectIds.includes(id)) {
+      formProjectIds = formProjectIds.filter((p) => p !== id);
+      resetProjectScope(id);
+    } else {
+      formProjectIds = [...formProjectIds, id];
+    }
+  }
+
+  function toggleProjectScope(id: number, scope: string) {
+    const current = formProjectScopes[id] ?? formScopes;
+    const next = current.includes(scope) ? current.filter((s) => s !== scope) : [...current, scope];
+    formProjectScopes = { ...formProjectScopes, [id]: next };
+  }
+
+  function resetProjectScope(id: number) {
+    const next = { ...formProjectScopes };
+    delete next[id];
+    formProjectScopes = next;
+  }
+
+  function sameScopes(a: string[], b: string[]): boolean {
+    return a.length === b.length && a.every((s) => b.includes(s));
   }
 
   function projectName(id: number): string {
     return projects.find((p) => p.id === id)?.name ?? `#${id}`;
   }
 
+  // Effective scopes per project: an explicit override wins, otherwise the
+  // assistant inherits the connection's global scopes.
   function projectScopeLabel(c: MCPConnection): string {
-    const ids = c.projectIds ?? (c.projectId != null ? [c.projectId] : null);
+    const ids = c.projectIds ?? (c.projectId != null ? [c.projectId] : []);
     if (!ids || ids.length === 0) return "all projects";
-    return ids.map(projectName).join(", ");
+    const grants = new Map((c.projectScopes ?? []).map((g) => [g.projectId, g.scopes]));
+    return ids.map((id) => `${projectName(id)} (${(grants.get(id) ?? c.scopes).join("+")})`).join(", ");
   }
 
-  async function connect(e: Event) {
+  async function save(e: Event) {
     e.preventDefault();
-    if (!newName.trim()) return;
-    busy = "connect";
+    if (!formName.trim() || formScopes.length === 0) return;
+    if (formRestrict && formProjectIds.length === 0) return;
+    busy = "save";
     try {
-      const created = await api.createMCPConnection({
-        name: newName.trim(),
-        scopes: newScopes,
-        projectIds: restrictProjects ? selectedProjectIds : null,
-      });
-      freshToken = created.token ?? "";
-      newName = "";
-      newScopes = ["read"];
-      restrictProjects = false;
-      selectedProjectIds = [];
-      showNew = false;
+      // A project whose scopes match the global ones has no entry: it
+      // inherits, so later global changes still apply to it.
+      const projectScopes = formRestrict
+        ? formProjectIds
+            .map((id) => ({ projectId: id, scopes: formProjectScopes[id] ?? formScopes }))
+            .filter((g) => g.scopes.length > 0 && !sameScopes(g.scopes, formScopes))
+        : [];
+      const input = {
+        name: formName.trim(),
+        scopes: formScopes,
+        projectIds: formRestrict ? formProjectIds : null,
+        projectScopes,
+      };
+      if (editing) {
+        await api.updateMCPConnection(editing.id, input);
+        toast.success(`${input.name} updated. Its token keeps working.`);
+      } else {
+        const created = await api.createMCPConnection(input);
+        freshToken = created.token ?? "";
+        toast.success("Assistant connected — copy the token now, it will never be shown again.");
+      }
+      showForm = false;
+      editing = null;
       await load();
-      toast.success("Assistant connected — copy the token now, it will never be shown again.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not connect assistant.");
+      toast.error(err instanceof Error ? err.message : "Could not save assistant.");
     } finally {
       busy = "";
     }
@@ -174,13 +237,13 @@
             Read scope answers questions; write scope also allows triage actions. Tools use your project grants.
           </CardUI.Description>
         </div>
-        <Button size="sm" class="shrink-0" on:click={() => (showNew = true)}>Connect assistant</Button>
+        <Button size="sm" class="shrink-0" on:click={openCreate}>Connect assistant</Button>
       </CardUI.Header>
       <CardUI.Content>
         {#if data.connections.length === 0}
           <div class="space-y-2">
             <p class="text-xs text-muted-foreground">No assistants connected yet. Approve one to let it query Splat for you.</p>
-            <Button size="sm" variant="outline" on:click={() => (showNew = true)}>Connect your first assistant</Button>
+            <Button size="sm" variant="outline" on:click={openCreate}>Connect your first assistant</Button>
           </div>
         {:else}
           <div class="divide-y divide-border rounded-md border border-border">
@@ -190,54 +253,82 @@
                   <span class="font-medium">{c.name}</span>
                   <span class="block font-mono text-muted-foreground">{c.prefix}… · {c.scopes.join(", ")} · {projectScopeLabel(c)} · created {relTime(c.createdAt)} · used {relTime(c.lastUsedAt)}</span>
                 </span>
-                <Button size="sm" variant="outline" on:click={() => (toDisconnect = c)}>Disconnect</Button>
+                <span class="flex gap-2">
+                  <Button size="sm" variant="outline" on:click={() => openEdit(c)}><Pencil class="size-3" /> Edit</Button>
+                  <Button size="sm" variant="outline" on:click={() => (toDisconnect = c)}>Disconnect</Button>
+                </span>
               </div>
             {/each}
           </div>
         {/if}
 
-        {#if showNew}
-          <Dialog open={true} title="Connect an assistant" onClose={() => (showNew = false)}>
-            <form on:submit={connect} class="space-y-3">
+        {#if showForm}
+          <Dialog
+            open={true}
+            title={editing ? `Edit ${editing.name}` : "Connect an assistant"}
+            onClose={() => { if (busy !== "save") showForm = false; }}
+          >
+            <form on:submit={save} class="space-y-3">
               <div class="space-y-1">
                 <label class="text-xs" for="assistant-name">Name</label>
-                <Input id="assistant-name" bind:value={newName} required placeholder="Claude Desktop" />
+                <Input id="assistant-name" bind:value={formName} required placeholder="Claude Desktop" />
                 <p class="text-xs text-muted-foreground">Only shown here so you can recognise this connection later.</p>
               </div>
               <div class="space-y-1">
-                <p class="text-xs">Permissions</p>
+                <p class="text-xs">Default permissions</p>
                 <div class="flex flex-wrap gap-3 text-sm">
-                  <label class="flex items-center gap-1.5"><input type="checkbox" checked={newScopes.includes("read")} on:change={() => toggleScope("read")} /> read<span class="sr-only"> projects, issues, logs, traces and releases</span></label>
-                  <label class="flex items-center gap-1.5"><input type="checkbox" checked={newScopes.includes("write")} on:change={() => toggleScope("write")} /> write<span class="sr-only"> — also change issue status, notes and project settings</span></label>
+                  <label class="flex items-center gap-1.5"><input type="checkbox" checked={formScopes.includes("read")} on:change={() => toggleFormScope("read")} /> read<span class="sr-only"> projects, issues, logs, traces and releases</span></label>
+                  <label class="flex items-center gap-1.5"><input type="checkbox" checked={formScopes.includes("write")} on:change={() => toggleFormScope("write")} /> write<span class="sr-only"> — also change issue status, notes and project settings</span></label>
                 </div>
-                <p class="text-xs text-muted-foreground">Write includes everything read can do, plus triage actions. Leave it off unless the assistant needs to make changes.</p>
+                <p class="text-xs text-muted-foreground">Write includes read. These apply to tools that are not tied to one project and to every project without its own setting below.</p>
               </div>
               <div class="space-y-1">
                 <p class="text-xs">Project access</p>
                 <label class="flex items-center gap-1.5 text-sm">
-                  <input type="checkbox" bind:checked={restrictProjects} />
+                  <input type="checkbox" bind:checked={formRestrict} />
                   Restrict to specific projects
                 </label>
-                {#if restrictProjects}
-                  <div class="max-h-32 overflow-y-auto rounded-md border border-border p-2 text-xs">
+                {#if formRestrict}
+                  <div class="max-h-52 overflow-y-auto rounded-md border border-border p-2 text-xs">
                     {#each projects as p}
-                      <label class="flex items-center gap-1.5">
-                        <input type="checkbox" checked={selectedProjectIds.includes(p.id)} on:change={() => toggleProject(p.id)} />
-                        {p.name}
-                      </label>
+                      <div class="py-1">
+                        <label class="flex items-center gap-1.5">
+                          <input type="checkbox" checked={formProjectIds.includes(p.id)} on:change={() => toggleFormProject(p.id)} />
+                          {p.name}
+                        </label>
+                        {#if formProjectIds.includes(p.id)}
+                          <div class="ml-5 mt-1 flex flex-wrap items-center gap-3">
+                            <label class="flex items-center gap-1"><input type="checkbox" checked={(formProjectScopes[p.id] ?? formScopes).includes("read")} on:change={() => toggleProjectScope(p.id, "read")} /> read</label>
+                            <label class="flex items-center gap-1"><input type="checkbox" checked={(formProjectScopes[p.id] ?? formScopes).includes("write")} on:change={() => toggleProjectScope(p.id, "write")} /> write</label>
+                            {#if (formProjectScopes[p.id] ?? formScopes).length === 0}
+                              <span class="text-destructive">pick read or write</span>
+                            {:else if formProjectScopes[p.id]}
+                              <button type="button" class="text-muted-foreground underline" on:click={() => resetProjectScope(p.id)}>use default</button>
+                            {:else}
+                              <span class="text-muted-foreground">inherits default</span>
+                            {/if}
+                          </div>
+                        {/if}
+                      </div>
                     {/each}
                     {#if projects.length === 0}
                       <p class="text-muted-foreground">No projects yet.</p>
                     {/if}
                   </div>
-                  <p class="text-xs text-muted-foreground">Leave unchecked projects inaccessible to this assistant. Select at least one.</p>
+                  <p class="text-xs text-muted-foreground">Unchecked projects stay inaccessible. Each checked project can have its own read/write setting, e.g. read on one and write on another.</p>
                 {:else}
-                  <p class="text-xs text-muted-foreground">All projects you can access.</p>
+                  <p class="text-xs text-muted-foreground">All projects you can access, with the default permissions above.</p>
                 {/if}
               </div>
               <div class="flex gap-2">
-                <Button type="submit" size="sm" disabled={busy === "connect" || newScopes.length === 0 || (restrictProjects && selectedProjectIds.length === 0)}>{busy === "connect" ? "Connecting…" : "Connect assistant"}</Button>
-                <Button size="sm" variant="outline" on:click={() => (showNew = false)}>Cancel</Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={busy === "save" || formScopes.length === 0 || (formRestrict && (formProjectIds.length === 0 || formProjectIds.some((id) => (formProjectScopes[id] ?? formScopes).length === 0)))}
+                >
+                  {busy === "save" ? "Saving…" : editing ? "Save changes" : "Connect assistant"}
+                </Button>
+                <Button size="sm" variant="outline" on:click={() => (showForm = false)}>Cancel</Button>
               </div>
             </form>
           </Dialog>

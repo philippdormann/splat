@@ -26,21 +26,32 @@ const (
 
 const tokenPrefix = "mcp_"
 
+// ProjectScope overrides a connection's global scopes for one project.
+// Projects without an entry inherit the global scopes; entries may widen
+// (write on one project while the rest is read-only) or narrow.
+type ProjectScope struct {
+	ProjectID int64    `json:"projectId"`
+	Scopes    []string `json:"scopes"`
+}
+
 // Connection is the row shown on the Assistants page. Token is populated
 // only by Create, so listings never expose a secret.
 type Connection struct {
-	ID         int64     `json:"id"`
-	UserID     int64     `json:"-"`
-	Name       string    `json:"name"`
-	Prefix     string    `json:"prefix"`
-	Scopes     []string  `json:"scopes"`
-	ProjectIDs []int64   `json:"projectIds"`
+	ID         int64    `json:"id"`
+	UserID     int64    `json:"-"`
+	Name       string   `json:"name"`
+	Prefix     string   `json:"prefix"`
+	Scopes     []string `json:"scopes"`
+	ProjectIDs []int64  `json:"projectIds"`
+	// ProjectScopes holds per-project scope overrides. Empty means every
+	// project uses Scopes.
+	ProjectScopes []ProjectScope `json:"projectScopes"`
 	// ProjectID mirrors ProjectIDs for clients that expect the single-project
 	// shape used by API keys (null when unrestricted or multi-project).
-	ProjectID *int64    `json:"projectId"`
-	CreatedAt  string   `json:"createdAt"`
-	LastUsedAt string   `json:"lastUsedAt"`
-	Token      string   `json:"token,omitempty"`
+	ProjectID  *int64 `json:"projectId"`
+	CreatedAt  string `json:"createdAt"`
+	LastUsedAt string `json:"lastUsedAt"`
+	Token      string `json:"token,omitempty"`
 }
 
 type Store struct{ db *database.DB }
@@ -70,10 +81,35 @@ func cleanScopes(scopes []string) ([]string, error) {
 	return out, nil
 }
 
+// cleanProjectScopes validates per-project overrides: every entry names a
+// real project id and carries at least one known scope.
+func cleanProjectScopes(scopes []ProjectScope) ([]ProjectScope, error) {
+	out := make([]ProjectScope, 0, len(scopes))
+	seen := map[int64]bool{}
+	for _, ps := range scopes {
+		if ps.ProjectID <= 0 {
+			return nil, errors.New("project scope requires a positive projectId")
+		}
+		if seen[ps.ProjectID] {
+			return nil, fmt.Errorf("duplicate project scope for project %d", ps.ProjectID)
+		}
+		if len(ps.Scopes) == 0 {
+			return nil, fmt.Errorf("project scope for project %d requires read or write", ps.ProjectID)
+		}
+		clean, err := cleanScopes(ps.Scopes)
+		if err != nil {
+			return nil, err
+		}
+		seen[ps.ProjectID] = true
+		out = append(out, ProjectScope{ProjectID: ps.ProjectID, Scopes: clean})
+	}
+	return out, nil
+}
+
 // Create mints a token for a signed-in user. The plaintext lives only in
 // the returned Connection; callers must display it before discarding it.
 // projectIDs nil/empty means "all projects the user may access".
-func (s *Store) Create(userID int64, name string, scopes []string, projectIDs []int64) (Connection, error) {
+func (s *Store) Create(userID int64, name string, scopes []string, projectIDs []int64, projectScopes []ProjectScope) (Connection, error) {
 	clean, err := cleanScopes(scopes)
 	if err != nil {
 		return Connection{}, err
@@ -82,12 +118,11 @@ func (s *Store) Create(userID int64, name string, scopes []string, projectIDs []
 	if name == "" {
 		return Connection{}, errors.New("name is required")
 	}
-	projectIDs = normalizeProjectIDs(projectIDs)
-	var projectArg any
-	if len(projectIDs) > 0 {
-		b, _ := json.Marshal(projectIDs)
-		projectArg = string(b)
+	grants, err := cleanProjectScopes(projectScopes)
+	if err != nil {
+		return Connection{}, err
 	}
+	projectIDs = normalizeProjectIDs(projectIDs)
 	buf := make([]byte, 24)
 	if _, err := rand.Read(buf); err != nil {
 		return Connection{}, err
@@ -96,15 +131,15 @@ func (s *Store) Create(userID int64, name string, scopes []string, projectIDs []
 	var id int64
 	if s.db.IsPostgres() {
 		err = s.db.QueryRow(`
-			INSERT INTO mcp_connections (user_id, name, token_hash, token_prefix, scopes, project_ids)
-			VALUES (?, ?, ?, ?, ?, ?) RETURNING id`,
-			userID, name, hashSecret(secret), secret[:12], encodeScopes(clean), projectArg).Scan(&id)
+			INSERT INTO mcp_connections (user_id, name, token_hash, token_prefix, scopes, project_ids, project_scopes)
+			VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+			userID, name, hashSecret(secret), secret[:12], encodeScopes(clean), encodeProjectIDs(projectIDs), encodeProjectScopes(grants)).Scan(&id)
 	} else {
 		var res sql.Result
 		res, err = s.db.Exec(`
-			INSERT INTO mcp_connections (user_id, name, token_hash, token_prefix, scopes, project_ids)
-			VALUES (?, ?, ?, ?, ?, ?)`,
-			userID, name, hashSecret(secret), secret[:12], encodeScopes(clean), projectArg)
+			INSERT INTO mcp_connections (user_id, name, token_hash, token_prefix, scopes, project_ids, project_scopes)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			userID, name, hashSecret(secret), secret[:12], encodeScopes(clean), encodeProjectIDs(projectIDs), encodeProjectScopes(grants))
 		if err == nil {
 			id, err = res.LastInsertId()
 		}
@@ -114,9 +149,59 @@ func (s *Store) Create(userID int64, name string, scopes []string, projectIDs []
 	}
 	c, err := s.get(id)
 	c.Token = secret
-	c.ProjectIDs = projectIDs
-	c = withProjectID(c)
 	return c, err
+}
+
+// Update replaces the mutable configuration of a connection. The token
+// itself is untouched: assistants keep working with their existing secret.
+func (s *Store) Update(id, userID int64, name string, scopes []string, projectIDs []int64, projectScopes []ProjectScope) (Connection, error) {
+	clean, err := cleanScopes(scopes)
+	if err != nil {
+		return Connection{}, err
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return Connection{}, errors.New("name is required")
+	}
+	grants, err := cleanProjectScopes(projectScopes)
+	if err != nil {
+		return Connection{}, err
+	}
+	projectIDs = normalizeProjectIDs(projectIDs)
+	res, err := s.db.Exec(`
+		UPDATE mcp_connections SET name = ?, scopes = ?, project_ids = ?, project_scopes = ?
+		WHERE id = ? AND user_id = ?`,
+		name, encodeScopes(clean), encodeProjectIDs(projectIDs), encodeProjectScopes(grants), id, userID)
+	if err != nil {
+		return Connection{}, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return Connection{}, err
+	}
+	if n == 0 {
+		return Connection{}, sql.ErrNoRows
+	}
+	return s.get(id)
+}
+
+// encodeProjectIDs stores the allowlist as JSON; nil (all projects) is NULL.
+func encodeProjectIDs(ids []int64) any {
+	if len(ids) == 0 {
+		return nil
+	}
+	b, _ := json.Marshal(ids)
+	return string(b)
+}
+
+// encodeProjectScopes stores overrides as JSON; none is NULL so old rows
+// and new rows without overrides share one representation.
+func encodeProjectScopes(scopes []ProjectScope) any {
+	if len(scopes) == 0 {
+		return nil
+	}
+	b, _ := json.Marshal(scopes)
+	return string(b)
 }
 
 func normalizeProjectIDs(ids []int64) []int64 {
@@ -143,7 +228,7 @@ func encodeScopes(scopes []string) string {
 	return string(b)
 }
 
-const connectionCols = `id, user_id, name, token_prefix, scopes, project_ids, created_at, last_used_at`
+const connectionCols = `id, user_id, name, token_prefix, scopes, project_ids, project_scopes, created_at, last_used_at`
 
 func parseProjectIDs(raw sql.NullString) []int64 {
 	if !raw.Valid || strings.TrimSpace(raw.String) == "" {
@@ -159,6 +244,20 @@ func parseProjectIDs(raw sql.NullString) []int64 {
 	return ids
 }
 
+func parseProjectScopes(raw sql.NullString) []ProjectScope {
+	if !raw.Valid || strings.TrimSpace(raw.String) == "" {
+		return nil
+	}
+	var scopes []ProjectScope
+	if err := json.Unmarshal([]byte(raw.String), &scopes); err != nil {
+		return nil
+	}
+	if len(scopes) == 0 {
+		return nil
+	}
+	return scopes
+}
+
 func withProjectID(c Connection) Connection {
 	if len(c.ProjectIDs) == 1 {
 		id := c.ProjectIDs[0]
@@ -170,14 +269,14 @@ func withProjectID(c Connection) Connection {
 func scanConnection(row interface{ Scan(...any) error }) (Connection, error) {
 	var c Connection
 	var scopes string
-	var projectIDs sql.NullString
-	var lastUsed sql.NullString
-	if err := row.Scan(&c.ID, &c.UserID, &c.Name, &c.Prefix, &scopes, &projectIDs, &c.CreatedAt, &lastUsed); err != nil {
+	var projectIDs, projectScopes, lastUsed sql.NullString
+	if err := row.Scan(&c.ID, &c.UserID, &c.Name, &c.Prefix, &scopes, &projectIDs, &projectScopes, &c.CreatedAt, &lastUsed); err != nil {
 		return c, err
 	}
 	c.LastUsedAt = lastUsed.String
 	_ = json.Unmarshal([]byte(scopes), &c.Scopes)
 	c.ProjectIDs = parseProjectIDs(projectIDs)
+	c.ProjectScopes = parseProjectScopes(projectScopes)
 	c = withProjectID(c)
 	return c, nil
 }
@@ -219,9 +318,8 @@ func (s *Store) Validate(secret string) (Connection, error) {
 	for rows.Next() {
 		var c Connection
 		var scopes, gotHash string
-		var projectIDs sql.NullString
-		var lastUsed sql.NullString
-		if err := rows.Scan(&c.ID, &c.UserID, &c.Name, &c.Prefix, &scopes, &projectIDs, &c.CreatedAt, &lastUsed, &gotHash); err != nil {
+		var projectIDs, projectScopes, lastUsed sql.NullString
+		if err := rows.Scan(&c.ID, &c.UserID, &c.Name, &c.Prefix, &scopes, &projectIDs, &projectScopes, &c.CreatedAt, &lastUsed, &gotHash); err != nil {
 			continue
 		}
 		if subtle.ConstantTimeCompare([]byte(gotHash), []byte(want)) != 1 {
@@ -230,6 +328,7 @@ func (s *Store) Validate(secret string) (Connection, error) {
 		c.LastUsedAt = lastUsed.String
 		_ = json.Unmarshal([]byte(scopes), &c.Scopes)
 		c.ProjectIDs = parseProjectIDs(projectIDs)
+		c.ProjectScopes = parseProjectScopes(projectScopes)
 		c = withProjectID(c)
 		return c, rows.Err()
 	}

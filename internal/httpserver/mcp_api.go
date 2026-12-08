@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/philippdormann/splat/internal/audit"
+	"github.com/philippdormann/splat/internal/mcp"
 )
 
 // MCP tools/list advertises this protocol version; initialize echoes the
@@ -97,50 +98,18 @@ func (s *Server) apiMCPConnectionsCreate(w http.ResponseWriter, r *http.Request)
 		writeAPIError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	var input struct {
-		Name       string   `json:"name"`
-		Scopes     []string `json:"scopes"`
-		ProjectID  *int64   `json:"projectId"`
-		ProjectIDs []int64  `json:"projectIds"`
-		Projects   []int64  `json:"projects"`
-		ProjectIds []int64  `json:"project_ids"`
-	}
+	var input mcpConnectionInput
 	if !decodeJSON(r, &input) {
 		writeAPIError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	// Accept a single project (API-key style) or a list, in either
-	// camelCase or snake_case, and de-duplicate.
-	projectIDs := []int64{}
-	if input.ProjectID != nil {
-		projectIDs = append(projectIDs, *input.ProjectID)
+	name, scopes, projectIDs, projectScopes, ok := s.mcpConnectionConfig(w, r, input)
+	if !ok {
+		return
 	}
-	projectIDs = append(projectIDs, input.ProjectIDs...)
-	projectIDs = append(projectIDs, input.Projects...)
-	projectIDs = append(projectIDs, input.ProjectIds...)
-	// Validate each requested project exists and is accessible to the
-	// approving user. An admin may pick any project; members are limited
-	// to their grants.
-	seen := map[int64]bool{}
-	validated := []int64{}
-	for _, pid := range projectIDs {
-		if pid <= 0 || seen[pid] {
-			continue
-		}
-		seen[pid] = true
-		if _, err := s.Projects.Get(pid); err != nil {
-			writeAPIError(w, http.StatusBadRequest, "unknown project")
-			return
-		}
-		if !s.canAccessProject(r, pid) {
-			writeAPIError(w, http.StatusForbidden, "no access to project")
-			return
-		}
-		validated = append(validated, pid)
-	}
-	c, err := s.MCP.Create(userID, input.Name, input.Scopes, validated)
+	c, err := s.MCP.Create(userID, name, scopes, projectIDs, projectScopes)
 	if err != nil {
-		if strings.HasPrefix(err.Error(), "unknown scope") || strings.HasPrefix(err.Error(), "name ") {
+		if isMCPInputError(err) {
 			writeAPIError(w, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -150,6 +119,126 @@ func (s *Server) apiMCPConnectionsCreate(w http.ResponseWriter, r *http.Request)
 	}
 	s.audit(r, audit.SettingsSaved, "mcp_connection", strconv.FormatInt(c.ID, 10), `{"op":"connect"}`)
 	writeJSON(w, http.StatusCreated, c)
+}
+
+// apiMCPConnectionsUpdate replaces a connection's name, scopes and project
+// access. The bearer token stays the same, so the assistant keeps working
+// with its existing secret.
+func (s *Server) apiMCPConnectionsUpdate(w http.ResponseWriter, r *http.Request) {
+	if s.MCP == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "mcp not configured")
+		return
+	}
+	userID, ok := s.sessionUser(r)
+	if !ok {
+		writeAPIError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
+	var input mcpConnectionInput
+	if !decodeJSON(r, &input) {
+		writeAPIError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	name, scopes, projectIDs, projectScopes, ok := s.mcpConnectionConfig(w, r, input)
+	if !ok {
+		return
+	}
+	c, err := s.MCP.Update(id, userID, name, scopes, projectIDs, projectScopes)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeAPIError(w, http.StatusNotFound, "not found")
+			return
+		}
+		if isMCPInputError(err) {
+			writeAPIError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.Logger.Error("update mcp connection", "error", err)
+		writeAPIError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	s.audit(r, audit.SettingsSaved, "mcp_connection", strconv.FormatInt(c.ID, 10), `{"op":"update"}`)
+	writeJSON(w, http.StatusOK, c)
+}
+
+// mcpConnectionInput accepts the browser UI's camelCase fields plus the
+// snake_case and single-project aliases older clients send.
+type mcpConnectionInput struct {
+	Name               string             `json:"name"`
+	Scopes             []string           `json:"scopes"`
+	ProjectID          *int64             `json:"projectId"`
+	ProjectIDs         []int64            `json:"projectIds"`
+	Projects           []int64            `json:"projects"`
+	ProjectIds         []int64            `json:"project_ids"`
+	ProjectScopes      []mcp.ProjectScope `json:"projectScopes"`
+	ProjectScopesSnake []mcp.ProjectScope `json:"project_scopes"`
+}
+
+func isMCPInputError(err error) bool {
+	msg := err.Error()
+	for _, prefix := range []string{"unknown scope", "name ", "project scope", "duplicate project scope"} {
+		if strings.HasPrefix(msg, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// mcpConnectionConfig merges the project aliases, de-duplicates them and
+// verifies every referenced project exists and is accessible to the
+// approving user. An admin may pick any project; members are limited to
+// their grants. It writes the error response itself.
+func (s *Server) mcpConnectionConfig(w http.ResponseWriter, r *http.Request, input mcpConnectionInput) (string, []string, []int64, []mcp.ProjectScope, bool) {
+	projectIDs := []int64{}
+	if input.ProjectID != nil {
+		projectIDs = append(projectIDs, *input.ProjectID)
+	}
+	projectIDs = append(projectIDs, input.ProjectIDs...)
+	projectIDs = append(projectIDs, input.Projects...)
+	projectIDs = append(projectIDs, input.ProjectIds...)
+	seen := map[int64]bool{}
+	validated := []int64{}
+	for _, pid := range projectIDs {
+		if pid <= 0 || seen[pid] {
+			continue
+		}
+		seen[pid] = true
+		if _, err := s.Projects.Get(pid); err != nil {
+			writeAPIError(w, http.StatusBadRequest, "unknown project")
+			return "", nil, nil, nil, false
+		}
+		if !s.canAccessProject(r, pid) {
+			writeAPIError(w, http.StatusForbidden, "no access to project")
+			return "", nil, nil, nil, false
+		}
+		validated = append(validated, pid)
+	}
+	projectScopes := append([]mcp.ProjectScope{}, input.ProjectScopes...)
+	projectScopes = append(projectScopes, input.ProjectScopesSnake...)
+	for _, ps := range projectScopes {
+		if ps.ProjectID <= 0 {
+			writeAPIError(w, http.StatusBadRequest, "project scope requires a positive projectId")
+			return "", nil, nil, nil, false
+		}
+		if _, err := s.Projects.Get(ps.ProjectID); err != nil {
+			writeAPIError(w, http.StatusBadRequest, "unknown project")
+			return "", nil, nil, nil, false
+		}
+		if !s.canAccessProject(r, ps.ProjectID) {
+			writeAPIError(w, http.StatusForbidden, "no access to project")
+			return "", nil, nil, nil, false
+		}
+		if len(validated) > 0 && !seen[ps.ProjectID] {
+			writeAPIError(w, http.StatusBadRequest, "project scope for a project outside projectIds")
+			return "", nil, nil, nil, false
+		}
+	}
+	return input.Name, input.Scopes, validated, projectScopes, true
 }
 
 func (s *Server) apiMCPConnectionsDelete(w http.ResponseWriter, r *http.Request) {

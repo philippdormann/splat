@@ -2949,7 +2949,7 @@
     },
     "/api/v1/meta": {
       "get": {
-        "summary": "Public build metadata (version, go version, db driver, uptime)",
+        "summary": "Public build metadata (version, go version, db driver, uptime, self-reporting DSN)",
         "security": [],
         "responses": {
           "200": {
@@ -3924,6 +3924,37 @@
                       "type": "string",
                       "enum": ["read", "write"]
                     }
+                  },
+                  "projectId": {
+                    "type": "integer",
+                    "description": "Single-project shorthand for projectIds."
+                  },
+                  "projectIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    },
+                    "description": "Allowlist of project ids. Omitted or empty means every project the approving user can access."
+                  },
+                  "projectScopes": {
+                    "type": "array",
+                    "description": "Per-project scope overrides. A project without an entry inherits scopes.",
+                    "items": {
+                      "type": "object",
+                      "required": ["projectId", "scopes"],
+                      "properties": {
+                        "projectId": {
+                          "type": "integer"
+                        },
+                        "scopes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": ["read", "write"]
+                          }
+                        }
+                      }
+                    }
                   }
                 }
               }
@@ -3938,6 +3969,66 @@
       }
     },
     "/api/v1/mcp/connections/{id}": {
+      "put": {
+        "summary": "Edit an assistant's name, scopes and project access",
+        "description": "Replaces the connection's configuration. The bearer token is unchanged, so the assistant keeps working.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["name"],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": ["read", "write"]
+                    }
+                  },
+                  "projectIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "projectScopes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["projectId", "scopes"],
+                      "properties": {
+                        "projectId": {
+                          "type": "integer"
+                        },
+                        "scopes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": ["read", "write"]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated connection metadata."
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      },
       "delete": {
         "summary": "Disconnect an assistant owned by the signed-in user",
         "responses": {

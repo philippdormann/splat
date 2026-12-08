@@ -454,16 +454,20 @@ unauthenticated ones. An admin turns it on under **Settings → MCP**
 are ignored. Either use an existing API key (`egt_…`, with its usual
 `read`/`write` scopes and project binding), or approve an assistant in the
 browser: sign in, open **Assistants → Connect assistant**, name it, pick
-`read` or `read`+`write`, and copy the one-time `mcp_…` token into the
-assistant's configuration. Only the SHA256 hash is stored. The Assistants
-page lists every connection you approved (prefix, scopes, creation and
-last-use time) and **Disconnect** revokes its token immediately.
+`read` or `read`+`write`, optionally restrict it to specific projects,
+and copy the one-time `mcp_…` token into the assistant's configuration.
+Only the SHA256 hash is stored. The Assistants page lists every
+connection you approved (prefix, scopes, project access, creation and
+last-use time); **Edit** changes scopes and project access without
+invalidating the token, and **Disconnect** revokes it immediately.
 
 A browser-approved token acts as the approving user: it respects that
 user's direct and team project grants, and ungranted projects read as
 `404`. Its scopes are checked independently even if the approver is an
 admin, and it cannot reach instance settings or key management. The
-`read` scope covers only read tools; `write` adds the triage actions.
+`read` scope covers only read tools; `write` adds the triage actions and
+includes read. Per-project settings override the connection-wide scopes,
+so one assistant can read project A while it may write project B.
 
 Example client configuration (Streamable HTTP):
 

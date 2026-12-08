@@ -14,12 +14,13 @@ import (
 // Bearer token from a browser-approved MCP connection. Session wins when
 // multiple credentials are present.
 type apiAuth struct {
-	admin         bool // instance admin: bypasses every access check
-	userID        int64
-	key           *apikeys.Key
-	mcp           bool      // browser-approved assistant token, not a session
-	mcpScopes     []string  // delegated scopes, checked even for admins
-	mcpProjectIDs []int64   // nil = all projects the user may access
+	admin            bool // instance admin: bypasses every access check
+	userID           int64
+	key              *apikeys.Key
+	mcp              bool               // browser-approved assistant token, not a session
+	mcpScopes        []string           // delegated scopes, checked even for admins
+	mcpProjectIDs    []int64            // nil = all projects the user may access
+	mcpProjectScopes map[int64][]string // per-project scope overrides
 }
 
 func (s *Server) authenticate(r *http.Request) apiAuth {
@@ -49,7 +50,11 @@ func (s *Server) authenticateBearer(r *http.Request) apiAuth {
 	if s.MCP != nil {
 		if c, err := s.MCP.Validate(secret); err == nil {
 			s.MCP.TouchLastUsed(c.ID)
-			a := apiAuth{userID: c.UserID, mcp: true, mcpScopes: c.Scopes, mcpProjectIDs: c.ProjectIDs}
+			projectScopes := make(map[int64][]string, len(c.ProjectScopes))
+			for _, ps := range c.ProjectScopes {
+				projectScopes[ps.ProjectID] = ps.Scopes
+			}
+			a := apiAuth{userID: c.UserID, mcp: true, mcpScopes: c.Scopes, mcpProjectIDs: c.ProjectIDs, mcpProjectScopes: projectScopes}
 			if s.Auth != nil {
 				a.admin = s.Auth.RoleOf(c.UserID) == auth.RoleAdmin
 			}
@@ -62,16 +67,55 @@ func (s *Server) authenticateBearer(r *http.Request) apiAuth {
 // ok reports any recognized credential (scope checks happen per endpoint).
 func (a apiAuth) ok() bool { return a.admin || a.userID != 0 || a.key != nil }
 
+// scopeAllows reports whether a scope set covers need. Write implies read:
+// an assistant allowed to change data must be able to see what it changes.
+func scopeAllows(scopes []string, need string) bool {
+	for _, scope := range scopes {
+		if scope == need || (need == mcp.ScopeRead && scope == mcp.ScopeWrite) {
+			return true
+		}
+	}
+	return false
+}
+
+// mcpProjectAllows reports whether the assistant token may use project id
+// with the needed scope. A per-project override replaces the global scopes
+// for that project; projects without one inherit them.
+func (a apiAuth) mcpProjectAllows(id int64, need string) bool {
+	if scopes, ok := a.mcpProjectScopes[id]; ok {
+		return scopeAllows(scopes, need)
+	}
+	return scopeAllows(a.mcpScopes, need)
+}
+
+// canRead reports whether the caller may read somewhere. For assistant
+// tokens a per-project grant counts; the project itself is checked later.
 func (a apiAuth) canRead() bool {
 	if a.mcp {
-		return slices.Contains(a.mcpScopes, mcp.ScopeRead)
+		if scopeAllows(a.mcpScopes, mcp.ScopeRead) {
+			return true
+		}
+		for _, scopes := range a.mcpProjectScopes {
+			if scopeAllows(scopes, mcp.ScopeRead) {
+				return true
+			}
+		}
+		return false
 	}
 	return a.admin || a.userID != 0 || (a.key != nil && a.key.HasScope(apikeys.ScopeRead))
 }
 
 func (a apiAuth) canWrite() bool {
 	if a.mcp {
-		return slices.Contains(a.mcpScopes, mcp.ScopeWrite)
+		if scopeAllows(a.mcpScopes, mcp.ScopeWrite) {
+			return true
+		}
+		for _, scopes := range a.mcpProjectScopes {
+			if scopeAllows(scopes, mcp.ScopeWrite) {
+				return true
+			}
+		}
+		return false
 	}
 	return a.admin || a.userID != 0 || (a.key != nil && a.key.HasScope(apikeys.ScopeWrite))
 }
@@ -92,6 +136,13 @@ func (s *Server) canAccessProject(r *http.Request, id int64) bool {
 	a := s.authenticate(r)
 	if a.mcp {
 		if len(a.mcpProjectIDs) > 0 && !slices.Contains(a.mcpProjectIDs, id) {
+			return false
+		}
+		need := mcp.ScopeRead
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			need = mcp.ScopeWrite
+		}
+		if !a.mcpProjectAllows(id, need) {
 			return false
 		}
 		if a.admin {

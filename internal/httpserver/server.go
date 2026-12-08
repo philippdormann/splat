@@ -336,6 +336,7 @@ func (s *Server) routes() {
 	// instance switch is an admin/unbound-key setting.
 	s.mux.HandleFunc("GET /api/v1/mcp/connections", s.requireSession(s.apiMCPConnectionsList))
 	s.mux.HandleFunc("POST /api/v1/mcp/connections", s.requireSession(s.apiMCPConnectionsCreate))
+	s.mux.HandleFunc("PUT /api/v1/mcp/connections/{id}", s.requireSession(s.apiMCPConnectionsUpdate))
 	s.mux.HandleFunc("DELETE /api/v1/mcp/connections/{id}", s.requireSession(s.apiMCPConnectionsDelete))
 	s.mux.HandleFunc("GET /api/v1/settings/mcp", s.requireInstance(s.apiMCPSettingsGet))
 	s.mux.HandleFunc("PUT /api/v1/settings/mcp", s.requireInstance(s.apiMCPSettingsSave))
