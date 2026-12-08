@@ -30,7 +30,7 @@ services:
       retries: 3
 
   postgres:
-    image: postgres:18.7-alpine3.24
+    image: postgres:18.7-alpine3.25
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-splat}
