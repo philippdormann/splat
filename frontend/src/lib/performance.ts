@@ -1,7 +1,7 @@
 // Shared presentation helpers for the performance view. Kept free of Svelte
 // and browser globals so they can be unit-tested directly.
 
-export type DeltaTone = "up" | "down" | "flat" | "unknown";
+type DeltaTone = "up" | "down" | "flat" | "unknown";
 
 /** Relative change against the preceding window of the same length. */
 export function percentChange(current: number, previous: number): number | null {

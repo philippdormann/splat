@@ -661,7 +661,7 @@ export const api = {
     }),
 };
 
-export interface Point {
+interface Point {
   label: string;
   value: number;
 }
@@ -742,7 +742,7 @@ export interface SavedView {
   updatedAt: string;
 }
 
-export interface SavedViewInput {
+interface SavedViewInput {
   scope: SavedViewScope;
   projectId?: number | null;
   name: string;
@@ -750,12 +750,12 @@ export interface SavedViewInput {
   shared?: boolean;
 }
 
-export interface KeyValue {
+interface KeyValue {
   key: string;
   value: string;
 }
 
-export interface IssueNote {
+interface IssueNote {
   id: number;
   issueId: number;
   body: string;
@@ -764,12 +764,12 @@ export interface IssueNote {
 
 // Sentry-compatible resolution details: inNextRelease pins a resolve to the
 // issue's current release, inRelease pins it to a named release.
-export interface StatusDetails {
+interface StatusDetails {
   inNextRelease: boolean;
   inRelease: string;
 }
 
-export interface StatusOptions {
+interface StatusOptions {
   mutedUntil?: string;
   mutedCount?: number;
   statusDetails?: Partial<StatusDetails>;
@@ -841,7 +841,7 @@ export interface IssueDetail {
   traceURL: string;
 }
 
-export interface ProjectListStats {
+interface ProjectListStats {
   trend: number[];
   events: { current: number; previous: number };
   new_issues: { current: number; previous: number };
@@ -989,7 +989,7 @@ export interface MCPSettings {
   endpoint: string;
 }
 
-export interface MCPProjectScope {
+interface MCPProjectScope {
   projectId: number;
   scopes: string[];
 }
@@ -1011,7 +1011,7 @@ export interface MCPConnections extends MCPSettings {
   connections: MCPConnection[];
 }
 
-export interface MCPConnectionInput {
+interface MCPConnectionInput {
   name: string;
   scopes: string[];
   projectId?: number | null;
@@ -1037,7 +1037,7 @@ export interface AlertRule {
   integrations: RuleIntegration[];
 }
 
-export interface RuleIntegration {
+interface RuleIntegration {
   integrationId: number;
   provider: string;
   integrationName: string;
@@ -1130,7 +1130,7 @@ export interface InviteInfo {
   expiresAt: string;
 }
 
-export interface RetentionWindows {
+interface RetentionWindows {
   events_days: number | null;
   transactions_days: number | null;
   logs_days: number | null;
@@ -1141,7 +1141,7 @@ export interface RetentionSettings {
   overrides: { project_id: number; events_days: number | null; transactions_days: number | null; logs_days: number | null }[];
 }
 
-export interface RetentionRun {
+interface RetentionRun {
   started_at: string;
   finished_at?: string;
   status: string;
@@ -1210,7 +1210,7 @@ export interface MeResponse {
   clock24h?: boolean | null;
 }
 
-export interface LoginResponse {
+interface LoginResponse {
   ok?: boolean;
   twoFactorRequired?: boolean;
   enrollRequired?: boolean;
@@ -1250,7 +1250,7 @@ export interface WebAuthnRequestOptionsJSON {
   hints?: string[];
 }
 
-export interface PasskeyRegisterBegin {
+interface PasskeyRegisterBegin {
   publicKey: WebAuthnCreationOptionsJSON;
   ceremony: string;
 }
@@ -1319,7 +1319,7 @@ export interface AuditLogEntry {
   ip: string;
 }
 
-export interface AuditLogData {
+interface AuditLogData {
   entries: AuditLogEntry[];
   total: number;
 }
@@ -1383,7 +1383,7 @@ export interface TraceTransaction {
   spanCount: number;
 }
 
-export interface TraceSpan {
+interface TraceSpan {
   id: number;
   traceId: string;
   spanId: string;
@@ -1446,21 +1446,21 @@ export interface QueryStat {
   lastSeen: string;
 }
 
-export interface QueryTrendPoint {
+interface QueryTrendPoint {
   bucket: string;
   runs: number;
   totalMs: number;
   slowestMs: number;
 }
 
-export interface QueryEndpointStat {
+interface QueryEndpointStat {
   endpoint: string;
   runs: number;
   totalMs: number;
   avgMs: number;
 }
 
-export interface SlowQueryCall {
+interface SlowQueryCall {
   traceId: string;
   transactionId: number;
   endpoint: string;
@@ -1481,7 +1481,7 @@ export interface QueryDetailView {
   slowestCalls: SlowQueryCall[];
 }
 
-export interface EndpointTime {
+interface EndpointTime {
   name: string;
   count: number;
   totalMs: number;
@@ -1522,7 +1522,7 @@ export interface FeedbackItem {
   associatedIssueId: number;
 }
 
-export interface NPlusOneEntry {
+interface NPlusOneEntry {
   transactionId: number;
   transactionName: string;
   traceId: string;
@@ -1575,7 +1575,7 @@ export interface CronInput {
   recoveryTolerance: number;
 }
 
-export interface CronEnvironment {
+interface CronEnvironment {
   environment: string;
   status: string;
   expectedAt: string;

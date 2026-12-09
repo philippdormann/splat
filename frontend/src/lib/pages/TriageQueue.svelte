@@ -8,7 +8,6 @@
   import Button from "$lib/components/button.svelte";
   import LevelBadge from "$lib/components/LevelBadge.svelte";
   import StatusBadge from "$lib/components/StatusBadge.svelte";
-  import RelativeTime from "$lib/components/RelativeTime.svelte";
   import DateTime from "$lib/components/DateTime.svelte";
   import { stashQueue } from "$lib/queue";
   import { clearContextActions, setContextActions } from "$lib/commandactions";
@@ -150,7 +149,7 @@
         <div class="flex flex-wrap items-center gap-2">
           <LevelBadge level={detail.issue.level} />
           <StatusBadge status={detail.issue.status} />
-          <span class="text-muted-foreground text-xs">{detail.project.name} · {detail.issue.environment} · {detail.issue.eventCount} events · open <RelativeTime iso={detail.issue.firstSeen} /></span>
+          <span class="text-muted-foreground text-xs">{detail.project.name} · {detail.issue.environment} · {detail.issue.eventCount} events · open <DateTime iso={detail.issue.firstSeen} relative /></span>
         </div>
         <h2 class="text-lg font-semibold tracking-tight">{detail.issue.title}</h2>
         <p class="font-mono text-xs text-muted-foreground">{detail.issue.exceptionType}: {detail.issue.exceptionValue}</p>

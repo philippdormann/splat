@@ -15,7 +15,7 @@
   import Button from "$lib/components/button.svelte";
   import LevelBadge from "$lib/components/LevelBadge.svelte";
   import StatusBadge from "$lib/components/StatusBadge.svelte";
-  import RelativeTime from "$lib/components/RelativeTime.svelte";
+  import DateTime from "$lib/components/DateTime.svelte";
 
   export let projectId: string;
   export let navigate: (path: string) => void;
@@ -433,7 +433,7 @@
                       <StatusBadge status={i.status} />
                       <span class="truncate text-sm font-medium hover:underline">{i.title}</span>
                     </span>
-                    <span class="shrink-0 text-xs text-muted-foreground tabular-nums">{i.eventCount.toLocaleString()} events · <RelativeTime iso={i.lastSeen} /></span>
+                    <span class="shrink-0 text-xs text-muted-foreground tabular-nums">{i.eventCount.toLocaleString()} events · <DateTime iso={i.lastSeen} relative /></span>
                   </button>
                 {/each}
               </div>

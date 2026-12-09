@@ -13,7 +13,7 @@
   import { Root as Separator } from "$lib/components/ui/separator/index.js";
   import LevelBadge from "$lib/components/LevelBadge.svelte";
   import StatusBadge from "$lib/components/StatusBadge.svelte";
-  import RelativeTime from "$lib/components/RelativeTime.svelte";
+  import DateTime from "$lib/components/DateTime.svelte";
   import Input from "$lib/components/input.svelte";
   import Button from "$lib/components/button.svelte";
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
@@ -515,7 +515,7 @@
                         <StatusBadge status={i.status} />
                         <span>{i.projectName}</span>
                         {#if i.environment}<span>{i.environment}</span>{/if}
-                        <span>open <RelativeTime iso={i.firstSeen} /></span>
+                        <span>open <DateTime iso={i.firstSeen} relative /></span>
                       </span>
                     </span>
                   </button>
@@ -549,7 +549,7 @@
               </Table.Cell>
               <Table.Cell class="text-right tabular-nums">{i.eventCount.toLocaleString()}</Table.Cell>
               <Table.Cell class="text-muted-foreground text-right whitespace-nowrap">
-                <RelativeTime iso={i.lastSeen} />
+                <DateTime iso={i.lastSeen} relative />
               </Table.Cell>
               <Table.Cell class="text-right">
                 <button aria-label="Open {i.title}" on:click={() => openIssue(i.id)}>

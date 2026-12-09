@@ -35,7 +35,7 @@
   import LevelBadge from "$lib/components/LevelBadge.svelte";
   import StatusBadge from "$lib/components/StatusBadge.svelte";
   import MeterBar from "$lib/components/MeterBar.svelte";
-  import RelativeTime from "$lib/components/RelativeTime.svelte";
+  import DateTime from "$lib/components/DateTime.svelte";
   import { stashQueue } from "$lib/queue";
   import { formatChartLabel, formatChartTooltip, clock24h } from "$lib/time";
   import { toast } from "svelte-sonner";
@@ -447,7 +447,7 @@
                   </Table.Cell>
                   <Table.Cell class="text-right tabular-nums">{i.eventCount.toLocaleString()}</Table.Cell>
                   <Table.Cell class="text-muted-foreground text-right whitespace-nowrap">
-                    <RelativeTime iso={i.lastSeen} />
+                    <DateTime iso={i.lastSeen} relative />
                   </Table.Cell>
                   <Table.Cell class="text-right">
                     <ChevronRight class="text-muted-foreground ml-auto size-4" />

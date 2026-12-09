@@ -8,7 +8,7 @@ interface Meta {
   version?: string;
 }
 
-export interface SelfReportingOptions {
+interface SelfReportingOptions {
   dsn: string;
   release: string;
 }

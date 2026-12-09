@@ -27,7 +27,7 @@ function descriptor(value: WebAuthnDescriptorJSON): PublicKeyCredentialDescripto
   };
 }
 
-export function creationOptions(json: WebAuthnCreationOptionsJSON): PublicKeyCredentialCreationOptions {
+function creationOptions(json: WebAuthnCreationOptionsJSON): PublicKeyCredentialCreationOptions {
   return {
     rp: json.rp,
     user: {
@@ -44,7 +44,7 @@ export function creationOptions(json: WebAuthnCreationOptionsJSON): PublicKeyCre
   };
 }
 
-export function requestOptions(json: WebAuthnRequestOptionsJSON): PublicKeyCredentialRequestOptions {
+function requestOptions(json: WebAuthnRequestOptionsJSON): PublicKeyCredentialRequestOptions {
   return {
     challenge: decode(json.challenge),
     rpId: json.rpId,

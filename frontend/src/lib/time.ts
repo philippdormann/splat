@@ -103,6 +103,3 @@ export function formatDuration(
   if (ms < 1000) return `${fmt(ms, 1)} ms`;
   return `${fmt(ms / 1000, 2)} s`;
 }
-
-// Alias matching the historical in-component name.
-export const fmtDuration = formatDuration;

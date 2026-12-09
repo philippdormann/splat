@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { api, type PasskeyRecord, type PasskeyStatus } from "$lib/api";
   import { createPasskey } from "$lib/webauthn";
+  import { formatLocal, clock24h } from "$lib/time";
   import * as Card from "$lib/components/ui/card/index.js";
   import * as Alert from "$lib/components/ui/alert/index.js";
   import Input from "$lib/components/input.svelte";
@@ -34,10 +35,8 @@
     return err instanceof Error ? err.message : fallback;
   }
 
-  function formatDate(value: string): string {
-    if (!value) return "never";
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  function formatDate(value: string, pref: boolean | null): string {
+    return value ? formatLocal(value, pref) : "never";
   }
 
   async function add(e: Event) {
@@ -185,7 +184,7 @@
                 <div class="min-w-0">
                   <p class="text-sm font-medium">{passkey.name}</p>
                   <p class="text-xs text-muted-foreground">
-                    Added {formatDate(passkey.createdAt)} · last used {formatDate(passkey.lastUsedAt)}
+                    Added {formatDate(passkey.createdAt, $clock24h)} · last used {formatDate(passkey.lastUsedAt, $clock24h)}
                   </p>
                 </div>
                 {#if pendingDelete?.id === passkey.id}
