@@ -3,8 +3,6 @@ package httpserver
 import (
 	"net/http"
 	"strconv"
-
-	"github.com/philippdormann/splat/internal/feedback"
 )
 
 func (s *Server) apiProjectFeedback(w http.ResponseWriter, r *http.Request) {
@@ -42,4 +40,3 @@ func (s *Server) apiProjectFeedback(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
 }
-var _ = feedback.Entry{}

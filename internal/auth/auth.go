@@ -7,7 +7,6 @@ package auth
 import (
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"errors"
@@ -37,10 +36,6 @@ const (
 )
 
 func validRole(r string) bool { return r == RoleAdmin || r == RoleMember || r == RoleViewer }
-
-// CanWrite reports whether the role may perform triage/write actions on
-// granted projects. Viewers are read-only.
-func CanWrite(role string) bool { return role == RoleAdmin || role == RoleMember }
 
 const sessionCookieName = "splat_session"
 const sessionDuration = 30 * 24 * time.Hour
@@ -481,38 +476,4 @@ func SessionTokenFromRequest(r *http.Request) string {
 		return ""
 	}
 	return c.Value
-}
-
-// CSRF: a double-submit token stored in a non-HttpOnly cookie and echoed
-// back in a hidden form field / HTMX header on state-changing requests.
-const csrfCookieName = "splat_csrf"
-
-func EnsureCSRFCookie(w http.ResponseWriter, r *http.Request, secure bool) string {
-	if c, err := r.Cookie(csrfCookieName); err == nil && c.Value != "" {
-		return c.Value
-	}
-	token, err := randomToken()
-	if err != nil {
-		return ""
-	}
-	http.SetCookie(w, &http.Cookie{
-		Name:  csrfCookieName,
-		Value: token,
-		Path:  "/",
-		// The token reaches forms via server-rendered hidden inputs, never
-		// via JS reading document.cookie, so HttpOnly costs nothing here
-		// and denies an XSS payload one more way to read application state.
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		Secure:   secure,
-	})
-	return token
-}
-
-func ValidCSRF(r *http.Request, submitted string) bool {
-	c, err := r.Cookie(csrfCookieName)
-	if err != nil || c.Value == "" {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(c.Value), []byte(submitted)) == 1
 }

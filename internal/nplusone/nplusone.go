@@ -231,10 +231,8 @@ func Detect(tx Transaction, minQueries, maxSpans int) []Pattern {
 	}
 
 	type group struct {
-		pattern   Pattern
-		bestRun   int
-		lastRun   int
-		lastShape string
+		pattern Pattern
+		bestRun int
 	}
 	groups := map[string]*group{}
 	var prev string

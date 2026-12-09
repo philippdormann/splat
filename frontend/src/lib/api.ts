@@ -177,7 +177,6 @@ export const api = {
     req<IssueDetail>(
       `/api/v1/issues/${id}${eventId ? `?event=${encodeURIComponent(eventId)}` : ""}`,
     ),
-  issueNotes: (id: number | string) => req<IssueNote[]>(`/api/v1/issues/${id}/notes`),
   addIssueNote: (id: number | string, body: string) =>
     req<IssueNote>(`/api/v1/issues/${id}/notes`, {
       method: "POST",
@@ -230,12 +229,6 @@ export const api = {
   },
   setSavedViewDefault: (id: number) =>
     req<{ ok: boolean }>(`/api/v1/saved-views/${id}/default`, { method: "PUT" }),
-  clearSavedViewDefault: (scope: SavedViewScope, projectId?: number | null) => {
-    const qs = new URLSearchParams();
-    qs.set("scope", scope);
-    if (projectId) qs.set("projectId", String(projectId));
-    return req<{ ok: boolean }>(`/api/v1/saved-views/default?${qs.toString()}`, { method: "DELETE" });
-  },
 
   projects: ((params?: { page?: number; perPage?: number; query?: string; platform?: string; seen?: string; statsPeriod?: string }) => {
     const qs = new URLSearchParams();
@@ -347,16 +340,6 @@ export const api = {
     return req<CappedList<TraceTransaction>>(`/api/v1/projects/${id}/traces${suffix}`);
   },
 
-  projectSpans: (id: number | string, params?: { traceId?: string; limit?: number; offset?: number; period?: string }) => {
-    const qs = new URLSearchParams();
-    if (params?.traceId) qs.set("trace_id", params.traceId);
-    if (params?.limit) qs.set("limit", String(params.limit));
-    if (params?.offset) qs.set("offset", String(params.offset));
-    if (params?.period) qs.set("period", params.period);
-    const suffix = qs.toString() ? `?${qs.toString()}` : "";
-    return req<CappedList<TraceSpan>>(`/api/v1/projects/${id}/spans${suffix}`);
-  },
-
   projectTrace: (id: number | string, traceId: string) =>
     req<TraceDetail>(`/api/v1/projects/${id}/traces/${encodeURIComponent(traceId)}`),
 
@@ -438,7 +421,6 @@ export const api = {
       body: "{}",
     }),
 
-  issueLinks: (id: number | string) => req<IssueLink[]>(`/api/v1/issues/${id}/links`),
   createIssueLink: (id: number | string, input: { title?: string; body?: string; assignee?: string }) =>
     req<IssueLink>(`/api/v1/issues/${id}/links`, {
       method: "POST",
@@ -523,11 +505,6 @@ export const api = {
       "/api/v1/storage/sweep",
       { method: "POST", body: "{}" },
     ),
-  storageVacuum: () =>
-    req<{ ok: boolean }>("/api/v1/storage/vacuum", {
-      method: "POST",
-      body: "{}",
-    }),
   storageSummary: () => req<StorageSummary>("/api/v1/storage/summary"),
   storageProjects: () => req<ProjectStorage[]>("/api/v1/storage/projects"),
   storageAge: () => req<StorageAge>("/api/v1/storage/age"),
@@ -1105,26 +1082,6 @@ export interface IntegrationInput {
   credentials: Record<string, unknown>;
 }
 
-export interface SMTPSettings {
-  host: string;
-  port: number;
-  username: string;
-  passwordMasked: string;
-  from: string;
-  to: string;
-  useTLS: boolean;
-  enabled: boolean;
-}
-
-export interface GenericWebhook {
-  id: number;
-  name: string;
-  url: string;
-  hasSecret: boolean;
-  headers: Record<string, string>;
-  enabled: boolean;
-}
-
 export interface APIKey {
   id: number;
   name: string;
@@ -1553,18 +1510,6 @@ export interface WebVitalsSummary {
   clsP75: number;
   fcpP75: number;
   ttfbP75: number;
-}
-
-export interface FeedbackItem {
-  id: number;
-  eventId: string;
-  name: string;
-  email: string;
-  message: string;
-  url: string;
-  environment: string;
-  createdAt: string;
-  associatedIssueId: number;
 }
 
 export interface FeedbackItem {

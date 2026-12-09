@@ -11,10 +11,6 @@ import (
 	"github.com/philippdormann/splat/internal/database"
 )
 
-// Kinds tracked by retention (events, transactions, logs). Source maps
-// are content-addressed uploads with their own GC, not age-based.
-var Kinds = []string{"events", "transactions", "logs"}
-
 // Age bucket bounds in days (last bucket is open-ended).
 var AgeBounds = []int{7, 14, 30, 90, 180, 365}
 
@@ -46,12 +42,6 @@ type RetentionResponse struct {
 	Settings RetentionSettings `json:"settings"`
 	NextRunAt *string         `json:"next_run_at,omitempty"`
 	LastRun   *RetentionRun   `json:"last_run,omitempty"`
-}
-
-type KindCounts struct {
-	Events       int64 `json:"events_count"`
-	Transactions int64 `json:"transactions_count"`
-	Logs         int64 `json:"logs_count"`
 }
 
 type ProjectStorage struct {
@@ -96,8 +86,6 @@ type CleanupStatus struct {
 	Removed   map[string]int64 `json:"removed,omitempty"`
 	Error     *string        `json:"error,omitempty"`
 }
-
-func intPtr(n int) *int { return &n }
 
 func (s *Store) settingRetentionDefault(key string, fallback int) *int {
 	var v sql.NullString
@@ -334,7 +322,7 @@ func (s *Store) Projects(ctx context.Context) ([]ProjectStorage, error) {
 	rows.Close()
 	rs := s.GetRetention()
 	totalRows := int64(0)
-	type counts struct{ e, t, l, sm int64 }
+	type counts struct{ e, t, l int64 }
 	byID := map[int64]*counts{}
 	var smBytesByProject = map[int64]int64{}
 	smRows, _ := s.db.QueryContext(ctx, `SELECT project_id, COALESCE(SUM(size_bytes),0) FROM source_maps GROUP BY project_id`)

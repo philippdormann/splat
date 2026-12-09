@@ -50,9 +50,6 @@ type Config struct {
 	GroupsClaim string
 }
 
-// Enabled reports whether SSO is configured.
-func (c Config) Enabled() bool { return c.Issuer != "" && c.ClientID != "" }
-
 func (c Config) client() *http.Client {
 	if c.HTTPClient != nil {
 		return c.HTTPClient

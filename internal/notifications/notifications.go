@@ -16,7 +16,6 @@ import (
 	"log/slog"
 	"math"
 	"net/url"
-	"sort"
 	"strings"
 	"text/template"
 	"time"
@@ -41,9 +40,6 @@ func ValidProvider(p string) bool {
 	return false
 }
 
-// ValidChannel is kept for backwards compatibility; providers replaced channels.
-func ValidChannel(c string) bool { return ValidProvider(c) }
-
 // Integration is a named set of credentials for one provider.
 // Credentials hold defaults only; per-rule routing lives in RoutingOverride.
 type Integration struct {
@@ -54,30 +50,6 @@ type Integration struct {
 	IsEnabled    bool
 	FailureCount int
 	LastFailure  string
-}
-
-type TelegramCreds struct {
-	BotToken      string `json:"bot_token"`
-	DefaultChatID string `json:"default_chat_id"`
-}
-
-type WebhookCreds struct {
-	URL string `json:"url"`
-}
-
-type SMTPCreds struct {
-	Host     string `json:"host"`
-	Port     int    `json:"port"`
-	Username string `json:"username"`
-	Password string `json:"password"`
-	From     string `json:"from"`
-	UseTLS   bool   `json:"use_tls"`
-}
-
-type GenericCreds struct {
-	URL     string            `json:"url"`
-	Secret  string            `json:"secret"`
-	Headers map[string]string `json:"headers"`
 }
 
 // RoutingOverride is stored per rule->integration link. Only the fields
@@ -271,25 +243,6 @@ func parseHeaders(raw string) map[string]string {
 		out[name] = value
 	}
 	return out
-}
-
-func encodeHeaders(headers map[string]string) string {
-	names := make([]string, 0, len(headers))
-	for k, v := range headers {
-		if strings.TrimSpace(k) == "" || strings.TrimSpace(v) == "" {
-			continue
-		}
-		names = append(names, k)
-	}
-	sort.Strings(names)
-	var b strings.Builder
-	for _, k := range names {
-		b.WriteString(strings.TrimSpace(k))
-		b.WriteString(": ")
-		b.WriteString(strings.TrimSpace(headers[k]))
-		b.WriteString("\n")
-	}
-	return b.String()
 }
 
 // genericPayload is the JSON body every generic webhook receives.
@@ -1221,23 +1174,6 @@ func (s *Store) NotifyQuotaBreach(ctx context.Context, projectName, projectURL, 
 		if _, err := s.deliver(ctx, in, RoutingOverride{}, e); err != nil {
 			s.logger.Error("quota breach notify", "error", err, "integration", in.ID, "project", projectName)
 		}
-	}
-}
-
-func formatForChannel(channel string, a webhooks.Alert) []byte {
-	switch channel {
-	case "slack":
-		return webhooks.FormatSlack(a)
-	case "discord":
-		return webhooks.FormatDiscord(a)
-	case "teams":
-		return webhooks.FormatTeams(a)
-	case "sheets":
-		return webhooks.FormatSheets(a)
-	case "mattermost":
-		return webhooks.FormatMattermost(a)
-	default:
-		return nil
 	}
 }
 

@@ -580,17 +580,3 @@ func Valid(id string) bool {
 	_, ok := byID[id]
 	return ok
 }
-
-// LanguageLabels mirrors rustrak's LANGUAGE_LABELS for grouping the picker.
-var LanguageLabels = map[string]string{
-	"as3": "ActionScript", "c": "C", "cfml": "ColdFusion", "cocoa": "Cocoa",
-	"csharp": "C#", "groovy": "Groovy", "haskell": "Haskell", "objc": "Objective-C",
-	"other": "Other", "perl": "Perl", "apple": "Apple", "android": "Android",
-	"bun": "Bun", "capacitor": "Capacitor", "console": "Consoles", "cordova": "Cordova",
-	"dart": "Dart", "deno": "Deno", "dotnet": ".NET", "electron": "Electron",
-	"elixir": "Elixir", "flutter": "Flutter", "go": "Go", "godot": "Godot",
-	"ionic": "Ionic", "java": "Java", "javascript": "JavaScript", "kotlin": "Kotlin",
-	"minidump": "Minidump", "native": "Native", "node": "Node.js", "php": "PHP",
-	"powershell": "PowerShell", "python": "Python", "react-native": "React Native",
-	"ruby": "Ruby", "rust": "Rust", "unity": "Unity", "unreal": "Unreal Engine",
-}

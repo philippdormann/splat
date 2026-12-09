@@ -125,24 +125,6 @@ func (s *Store) TeamMembers(teamID int64) ([]int64, error) {
 	return s.idList(`SELECT user_id FROM team_members WHERE team_id = ? ORDER BY user_id`, teamID)
 }
 
-func (s *Store) UserTeams(userID int64) ([]Team, error) {
-	rows, err := s.db.Query(`SELECT t.id, t.name, t.slug, t.created_at FROM teams t
-		JOIN team_members m ON m.team_id = t.id WHERE m.user_id = ? ORDER BY t.name`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Team{}
-	for rows.Next() {
-		var t Team
-		if err := rows.Scan(&t.ID, &t.Name, &t.Slug, &t.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
-}
-
 func (s *Store) AddProjectMember(projectID, userID int64) error {
 	if _, err := s.db.Exec(`INSERT INTO project_members (project_id, user_id) VALUES (?, ?)`, projectID, userID); err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {

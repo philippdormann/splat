@@ -32,15 +32,6 @@ type PerformanceSummary struct {
 	Timeseries  []PerformanceBucket `json:"timeseries"`
 }
 
-func isFailureStatus(status string) bool {
-	s := strings.ToLower(strings.TrimSpace(status))
-	switch s {
-	case "", "ok", "unknown":
-		return false
-	}
-	return true
-}
-
 // failureCase is the SQL fragment counting a transaction as a failure.
 const failureCase = `CASE WHEN COALESCE(status,'') <> '' AND LOWER(status) NOT IN ('ok','unknown') THEN 1 ELSE 0 END`
 
@@ -64,12 +55,6 @@ func pgBucketFormatFor(span time.Duration) string {
 	default:
 		return "YYYY-MM-DD"
 	}
-}
-
-// Performance computes throughput and failure-rate rollups for one project's
-// transactions at or after since.
-func (s *Store) Performance(projectID int64, since time.Time) (PerformanceSummary, error) {
-	return s.PerformanceBetween(projectID, since, time.Now())
 }
 
 // PerformanceBetween computes the same rollups over the half-open window

@@ -486,14 +486,3 @@ func (s *Store) List(projectID int64, f Filter) ([]Entry, error) {
 	}
 	return out, rows.Err()
 }
-
-// SweepBefore deletes records older than cutoff for retention, returning
-// the row count removed.
-func (s *Store) SweepBefore(projectID int64, cutoff time.Time) (int64, error) {
-	res, err := s.db.Exec(`DELETE FROM logs WHERE project_id = ? AND timestamp < ?`,
-		projectID, cutoff.UTC().Format(time.RFC3339Nano))
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}

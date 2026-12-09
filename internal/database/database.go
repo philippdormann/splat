@@ -223,22 +223,9 @@ type Stmt struct {
 // Open opens (creating if needed) the SQLite database at path, applies
 // pragmas suited to a single-instance low-concurrency deployment, and runs
 // any pending migrations. Kept for backwards compatibility (tests, sqlite
-// default); prefer OpenWithDriver for driver selection.
+// default).
 func Open(path string) (*DB, error) {
 	return OpenSQLite(path)
-}
-
-// OpenWithDriver selects the backend: "sqlite" (pathOrURL = file path,
-// default) or "postgres" (pathOrURL = connection URL).
-func OpenWithDriver(driver, pathOrURL string) (*DB, error) {
-	switch Driver(strings.ToLower(driver)) {
-	case "", DriverSQLite:
-		return OpenSQLite(pathOrURL)
-	case DriverPostgres:
-		return OpenPostgres(pathOrURL)
-	default:
-		return nil, fmt.Errorf("unknown database driver %q (want sqlite or postgres)", driver)
-	}
 }
 
 // configureNewSQLite enables incremental auto-vacuum on databases created by

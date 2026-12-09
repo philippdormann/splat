@@ -69,7 +69,6 @@ func Clamp(s string, n int) string {
 const (
 	MaxEventID         = 64
 	MaxLevel           = 20
-	MaxPlatform        = 64
 	MaxEnvironment     = 64
 	MaxRelease         = 200
 	MaxName            = 200 // transaction name / issue title
@@ -77,8 +76,6 @@ const (
 	MaxSpanID          = 32
 	MaxSpanOp          = 128
 	MaxStatus          = 32
-	MaxSDKName         = 255
-	MaxSDKVersion      = 255
 	MaxSpanDescription = 500
 	MaxLogMessage      = 4000
 	MaxEventMessage    = 8192

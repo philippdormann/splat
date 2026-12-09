@@ -36,10 +36,6 @@ const (
 	ScopeWrite        = "write"
 	ScopeReleases     = "releases"
 	ScopeCreateTokens = "tokens:create"
-	// Aliases kept for callers that name the automation scope differently;
-	// all of them normalize to ScopeReleases when a key is created.
-	ScopeRelease = ScopeReleases
-	ScopeCI      = ScopeReleases
 )
 
 // Prefix identifies the secret to its owner in listings ("egt_a1b2c3d4").
