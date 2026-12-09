@@ -1,4 +1,4 @@
-<img src="splat-long.png" alt="Splat logo" width="320" />
+<img src="frontend/src/lib/assets/splat-long.png" alt="Splat logo" width="320" />
 
 # Splat
 
