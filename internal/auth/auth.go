@@ -11,6 +11,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -58,11 +59,39 @@ func NewStore(db *database.DB, sessionSecret string) *Store {
 // EnsureAdmin creates the admin user from env-provided credentials if no
 // users exist yet. Safe to call on every startup.
 func (s *Store) EnsureAdmin(username, password string) error {
+	return s.EnsureAdminWithEmail(username, password, "")
+}
+
+// EnsureAdminWithEmail is EnsureAdmin plus an optional email for the admin
+// account, used by the JSON bootstrap file (SPLAT_BOOTSTRAP_FILE). When no
+// users exist the admin is created with the email. When users already exist
+// (an admin created from SPLAT_ADMIN_* on a previous startup, or a restart
+// re-applying the same file) the email is applied to the existing account
+// with the same username,
+// if any; the existing password is never changed, and a bootstrap username
+// that matches no account changes nothing, mirroring EnsureAdmin's
+// first-admin-only rule. Email failures (e.g. the address belongs to another
+// user) are returned to the caller instead of being discarded.
+func (s *Store) EnsureAdminWithEmail(username, password, email string) error {
 	var count int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&count); err != nil {
 		return err
 	}
 	if count > 0 {
+		if strings.TrimSpace(email) == "" {
+			return nil
+		}
+		var id int64
+		err := s.db.QueryRow(`SELECT id FROM users WHERE username = ?`, strings.TrimSpace(username)).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := s.SetEmail(id, email); err != nil {
+			return fmt.Errorf("apply bootstrap admin email: %w", err)
+		}
 		return nil
 	}
 	if username == "" || password == "" {
@@ -71,8 +100,19 @@ func (s *Store) EnsureAdmin(username, password string) error {
 	if isBootstrapWeakPassword(password) {
 		return errors.New("refusing to bootstrap admin with weak password: use a strong, unique password (16+ chars, not a placeholder like change-me)")
 	}
-	_, err := s.CreateUser(username, password, RoleAdmin)
-	return err
+	u, err := s.CreateUser(username, password, RoleAdmin)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(email) != "" {
+		// No users existed a moment ago, so the email cannot conflict; a
+		// failure here is transient and the next startup retries via the
+		// existing-account path above.
+		if err := s.SetEmail(u.ID, email); err != nil {
+			return fmt.Errorf("apply bootstrap admin email: %w", err)
+		}
+	}
+	return nil
 }
 
 // isBootstrapWeakPassword rejects placeholders and short secrets for the

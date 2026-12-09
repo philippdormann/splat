@@ -235,6 +235,7 @@ All configuration is environment variables (see `internal/config/config.go`):
 | `SPLAT_DATABASE_URL` | - | Postgres connection URL, e.g. `postgres://splat:splat@localhost:5432/splat?sslmode=disable` (postgres driver only, **required** there) |
 | `SPLAT_PUBLIC_URL` | `http://localhost:8080` | used to build DSNs and alert links; `https://` here also makes session cookies `Secure` |
 | `SPLAT_ADMIN_USERNAME` / `SPLAT_ADMIN_PASSWORD` | - | bootstraps the first admin user when no users exist yet; ignored afterwards (manage users in the UI) |
+| `SPLAT_BOOTSTRAP_FILE` | - | optional JSON file seeded idempotently on every startup (first admin + projects); see [Bootstrap file](#bootstrap-file) |
 | `SPLAT_SESSION_SECRET` | - | **required**; any random 32+ byte string |
 | `SPLAT_RETENTION_SWEEP` | `1h` | how often the retention sweeper runs |
 | `SPLAT_AUTO_RESOLVE_SWEEP` | `5m` | how often the auto-resolve sweeper checks for quiet issues |
@@ -256,6 +257,53 @@ All configuration is environment variables (see `internal/config/config.go`):
 | `SPLAT_OIDC_TRUST_PROVIDER_MFA` | `false` | require a local TOTP step after SSO unless the ID token asserts MFA via `amr`/`acr`; leave off to keep trusting the provider completely |
 | `SPLAT_WEBAUTHN_RPID` | host of `SPLAT_PUBLIC_URL` | optional Relying Party ID override for passkeys (no scheme or port) |
 | `SPLAT_WEBAUTHN_ORIGINS` | origin of `SPLAT_PUBLIC_URL` | optional comma-separated origins whose passkey ceremonies are accepted; add each domain that serves this instance |
+
+### Bootstrap file
+
+Set `SPLAT_BOOTSTRAP_FILE` to a JSON file and Splat seeds the instance from
+it on every startup, idempotently - handy for reproducible first boots
+(Docker, test fixtures) without driving the UI or API:
+
+```json
+{
+  "admin": {
+    "username": "admin",
+    "password": "a-very-strong-unique-password",
+    "email": "admin@example.com"
+  },
+  "projects": [
+    {
+      "name": "App",
+      "slug": "app",
+      "platform": "python-django",
+      "defaultEnvironment": "production",
+      "retentionDays": 30,
+      "logo": "https://example.com/logo.png"
+    }
+  ]
+}
+```
+
+- **`admin`** (optional) - `username` and `password` must both be set
+  together, and the password has to pass the same strength check as
+  `SPLAT_ADMIN_PASSWORD` (16+ chars, no placeholders). The admin is only
+  *created* when no users exist yet, so the file alone can seed a fresh
+  instance; on later restarts an existing account with the same username
+  keeps its password, and only `email` is (re-)applied to it. An email that
+  belongs to a different user fails startup instead of being silently
+  dropped. The email also enables the SSO first-login linking and the
+  security-email notices described under Users below.
+- **`projects`** (optional) - each entry needs `name` and `slug` (entries
+  missing either are skipped); a project whose `slug` already exists is left
+  untouched. `platform` falls back to the default platform when empty or
+  unknown, `defaultEnvironment` to `production`, and `retentionDays` of `0`
+  (or omitted) keeps events forever, like the UI setting. `logo` is an
+  `http(s)` URL or an inline `data:image/...;base64` URI, validated the same
+  way as a logo uploaded in the UI.
+
+A missing or malformed file, a partial `admin` section, a weak admin
+password, or an invalid logo stops startup with an error naming the problem -
+fix the file and restart; re-running is always safe.
 
 ### Self-reporting (dogfooding)
 
@@ -759,7 +807,9 @@ are binary - there are no per-project roles. Everything else follows:
   probed. Members never reach Settings, user/team/key management, or
   project create/delete.
 - `SPLAT_ADMIN_USERNAME`/`SPLAT_ADMIN_PASSWORD` bootstrap the
-  first admin only when no users exist. Create the rest in the UI.
+  first admin only when no users exist. A `SPLAT_BOOTSTRAP_FILE` can seed
+  that first admin (including its email) and initial projects instead - see
+  [Bootstrap file](#bootstrap-file). Create the rest in the UI.
 - Safety guards: the last user can't be deleted, admins can't be demoted
   (or change their own role), and admins can't delete their own account
   out from under their session.

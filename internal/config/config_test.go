@@ -68,6 +68,27 @@ func TestWebAuthnRP(t *testing.T) {
 	}
 }
 
+func TestLoadReadsBootstrapFile(t *testing.T) {
+	t.Setenv("SPLAT_SESSION_SECRET", "test-secret-0123456789abcdef01234567")
+	t.Setenv("SPLAT_BOOTSTRAP_FILE", "/run/secrets/splat-bootstrap.json")
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if c.BootstrapFile != "/run/secrets/splat-bootstrap.json" {
+		t.Fatalf("BootstrapFile = %q, want /run/secrets/splat-bootstrap.json", c.BootstrapFile)
+	}
+
+	t.Setenv("SPLAT_BOOTSTRAP_FILE", "")
+	c, err = Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if c.BootstrapFile != "" {
+		t.Fatalf("BootstrapFile = %q, want empty when unset", c.BootstrapFile)
+	}
+}
+
 func TestLoadReadsSelfDSN(t *testing.T) {
 	t.Setenv("SPLAT_SESSION_SECRET", "test-secret-0123456789abcdef01234567")
 	t.Setenv("SPLAT_SELF_DSN", " https://key@errors.example.com/1 ")

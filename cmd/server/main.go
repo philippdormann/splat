@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -145,6 +146,18 @@ func main() {
 	defer db.Close()
 
 	authStore := auth.NewStore(db, cfg.SessionSecret)
+	projectStore := projects.NewStore(db)
+	// Optional JSON bootstrap file (SPLAT_BOOTSTRAP_FILE): seed the first
+	// admin and projects idempotently on startup. It runs before the
+	// env-var admin below so a fresh instance can be seeded from the file
+	// alone; on later restarts both are no-ops apart from re-applying the
+	// file's admin email to the account with that username.
+	if path := strings.TrimSpace(cfg.BootstrapFile); path != "" {
+		if err := runBootstrap(logger, authStore, projectStore, path); err != nil {
+			logger.Error("bootstrap file", "error", err, "path", path)
+			os.Exit(1)
+		}
+	}
 	if err := authStore.EnsureAdmin(cfg.AdminUsername, cfg.AdminPassword); err != nil {
 		logger.Error("bootstrap admin", "error", err)
 		os.Exit(1)
@@ -229,17 +242,6 @@ func main() {
 	closer := forgeclose.NewQueue(db, repoLinks, logger)
 	autoResolver.Closer = closer
 
-	projectStore := projects.NewStore(db)
-	// Optional JSON bootstrap file (SPLAT_BOOTSTRAP_FILE): seed the first
-	// admin, projects, and API keys idempotently on startup. JSON is used
-	// instead of TOML to avoid an extra dependency; the shape mirrors a
-	// minimal instance definition.
-	if path := strings.TrimSpace(cfg.BootstrapFile); path != "" {
-		if err := runBootstrap(logger, authStore, projectStore, path); err != nil {
-			logger.Error("bootstrap file", "error", err, "path", path)
-			os.Exit(1)
-		}
-	}
 	issueStore := issues.NewStore(db)
 	cronStore := crons.NewStore(db, crons.Alerts{
 		Issues: issueStore, Notifications: notif, Projects: projectStore,
@@ -363,10 +365,15 @@ func main() {
 //	  "admin": {"username":"admin","password":"...","email":"..."},
 //	  "projects": [{"name":"app","slug":"app","platform":"python-django","defaultEnvironment":"production","retentionDays":30,"logo":"https://example.com/logo.png"}]
 //	}
+//
+// The admin's email is stored on the seeded account (see
+// auth.Store.EnsureAdminWithEmail); errors applying it fail startup rather
+// than being discarded. Projects whose slug already exists are left
+// untouched, and entries without a name or slug are skipped.
 func runBootstrap(logger *slog.Logger, authStore *auth.Store, projectStore *projects.Store, path string) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return err
+		return fmt.Errorf("read bootstrap file: %w", err)
 	}
 	var cfg struct {
 		Admin struct {
@@ -384,13 +391,15 @@ func runBootstrap(logger *slog.Logger, authStore *auth.Store, projectStore *proj
 		} `json:"projects"`
 	}
 	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return err
+		return fmt.Errorf("parse bootstrap file: %w", err)
 	}
-	if cfg.Admin.Username != "" && cfg.Admin.Password != "" {
-		if err := authStore.EnsureAdmin(cfg.Admin.Username, cfg.Admin.Password); err != nil {
+	if cfg.Admin.Username != "" || cfg.Admin.Password != "" || cfg.Admin.Email != "" {
+		if cfg.Admin.Username == "" || cfg.Admin.Password == "" {
+			return fmt.Errorf("bootstrap file: admin.username and admin.password must both be set")
+		}
+		if err := authStore.EnsureAdminWithEmail(cfg.Admin.Username, cfg.Admin.Password, cfg.Admin.Email); err != nil {
 			return err
 		}
-		_ = cfg.Admin.Email
 	}
 	for _, p := range cfg.Projects {
 		if p.Name == "" || p.Slug == "" {
