@@ -931,7 +931,7 @@ func sortableNow() string {
 
 // DrainOnce sends up to batchSize pending notifications.
 func (s *Store) DrainOnce(ctx context.Context, batchSize int) {
-	rows, err := s.db.Query(`SELECT id, channel, provider, integration_id, routing_override, payload_json, attempts FROM notification_queue WHERE status = 'pending' AND next_attempt_at <= ? ORDER BY id LIMIT ?`,
+	rows, err := s.db.Query(`SELECT id, integration_id, routing_override, payload_json, attempts FROM notification_queue WHERE status = 'pending' AND next_attempt_at <= ? ORDER BY id LIMIT ?`,
 		sortableNow(), batchSize)
 	if err != nil {
 		s.logger.Error("query notification queue", "error", err)
@@ -939,8 +939,6 @@ func (s *Store) DrainOnce(ctx context.Context, batchSize int) {
 	}
 	type job struct {
 		id            int64
-		channel       string
-		provider      string
 		integrationID int64
 		override      string
 		payload       string
@@ -949,7 +947,7 @@ func (s *Store) DrainOnce(ctx context.Context, batchSize int) {
 	var jobs []job
 	for rows.Next() {
 		var j job
-		if err := rows.Scan(&j.id, &j.channel, &j.provider, &j.integrationID, &j.override, &j.payload, &j.attempts); err != nil {
+		if err := rows.Scan(&j.id, &j.integrationID, &j.override, &j.payload, &j.attempts); err != nil {
 			continue
 		}
 		jobs = append(jobs, j)
@@ -962,16 +960,12 @@ func (s *Store) DrainOnce(ctx context.Context, batchSize int) {
 			s.markFailed(j.id, "invalid payload: "+err.Error())
 			continue
 		}
-		provider := j.provider
-		if provider == "" {
-			provider = j.channel
-		}
 		override, err := s.decodeOverride(j.override)
 		if err != nil {
 			s.markFailed(j.id, "cannot decrypt routing override: "+err.Error())
 			continue
 		}
-		skip, err := s.sendToIntegration(ctx, j.integrationID, provider, override, e)
+		skip, err := s.sendToIntegration(ctx, j.integrationID, override, e)
 		switch {
 		case skip:
 			s.markSkipped(j.id)
@@ -983,7 +977,7 @@ func (s *Store) DrainOnce(ctx context.Context, batchSize int) {
 	}
 }
 
-func (s *Store) sendToIntegration(ctx context.Context, integrationID int64, provider string, override RoutingOverride, e AlertEvent) (bool, error) {
+func (s *Store) sendToIntegration(ctx context.Context, integrationID int64, override RoutingOverride, e AlertEvent) (bool, error) {
 	in, err := s.GetIntegration(integrationID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -996,9 +990,6 @@ func (s *Store) sendToIntegration(ctx context.Context, integrationID int64, prov
 	}
 	if !in.IsEnabled {
 		return true, nil
-	}
-	if provider == "" {
-		provider = in.Provider
 	}
 	skip, err := s.deliver(ctx, in, override, e)
 	if err != nil {

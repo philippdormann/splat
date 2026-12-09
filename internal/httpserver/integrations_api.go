@@ -138,9 +138,6 @@ func mergeCredentials(provider string, input map[string]any, stored map[string]a
 		for k, val := range inHeaders {
 			if val == "" {
 				// leave stored value in place (already seeded)
-				if _, ok := merged[k]; !ok {
-					// nothing stored; drop empty
-				}
 				continue
 			}
 			if strings.Contains(val, "•") {
@@ -343,28 +340,7 @@ func ruleJSON(r notifications.Rule) map[string]any {
 		"environment": r.Environment, "notifyNewIssue": r.NotifyNewIssue,
 		"notifyThreshold": r.NotifyThreshold, "notifyReopened": r.NotifyReopened,
 		"cooldownSeconds": r.CooldownSeconds, "integrations": links,
-		// Deprecated: old channel names, derived for backwards compat.
-		"channels": ruleChannelsCompat(r),
 	}
-}
-
-func ruleChannelsCompat(r notifications.Rule) []string {
-	seen := map[string]bool{}
-	out := []string{}
-	for _, l := range r.Integrations {
-		if l.Provider == "smtp" {
-			if !seen["email"] {
-				seen["email"] = true
-				out = append(out, "email")
-			}
-			continue
-		}
-		if !seen[l.Provider] {
-			seen[l.Provider] = true
-			out = append(out, l.Provider)
-		}
-	}
-	return out
 }
 
 type ruleIntegrationInput struct {
@@ -381,8 +357,6 @@ type ruleInput struct {
 	NotifyReopened  bool                   `json:"notifyReopened"`
 	CooldownSeconds int                    `json:"cooldownSeconds"`
 	Integrations    []ruleIntegrationInput `json:"integrations"`
-	// Deprecated: accepted for backwards compat, ignored when integrations present.
-	Channels []string `json:"channels"`
 }
 
 // mergeRoutingOverride keeps stored secret header values when the client

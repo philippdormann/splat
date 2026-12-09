@@ -793,22 +793,6 @@
           "cooldownSeconds": {
             "type": "integer"
           },
-          "channels": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "telegram",
-                "slack",
-                "discord",
-                "teams",
-                "sheets",
-                "mattermost",
-                "email"
-              ]
-            },
-            "description": "Empty means every enabled channel."
-          },
           "integrations": {
             "type": "array",
             "items": {

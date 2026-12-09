@@ -1035,7 +1035,6 @@ export interface AlertRule {
   notifyReopened: boolean;
   cooldownSeconds: number;
   integrations: RuleIntegration[];
-  channels?: string[];
 }
 
 export interface RuleIntegration {
@@ -1062,7 +1061,6 @@ export interface AlertRuleInput {
   notifyReopened?: boolean;
   cooldownSeconds?: number;
   integrations?: { integrationId: number; routingOverride?: RoutingOverride }[];
-  channels?: string[];
 }
 
 export interface Integration {
