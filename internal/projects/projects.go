@@ -14,6 +14,7 @@ import (
 
 	"github.com/philippdormann/splat/internal/database"
 	"github.com/philippdormann/splat/internal/platforms"
+	"github.com/philippdormann/splat/internal/strutil"
 )
 
 type Project struct {
@@ -116,27 +117,8 @@ func scanProject(row interface{ Scan(...any) error }) (*Project, error) {
 		return nil, err
 	}
 	p.Enabled = enabled != 0
-	p.CreatedAt = parseCreatedAt(createdAt)
+	p.CreatedAt = strutil.ParseDBTime(createdAt)
 	return &p, nil
-}
-
-// parseCreatedAt tolerates every timestamp shape this column can hold:
-// RFC3339Nano written by Go, and Postgres now()::text ("2006-01-02
-// 15:04:05.999999+00") left behind by the column default on rows created
-// before inserts set created_at explicitly. A strict RFC3339 parse
-// silently zeroed those rows, showing up as "739917d ago" in the UI.
-func parseCreatedAt(s string) time.Time {
-	for _, layout := range []string{
-		time.RFC3339Nano,
-		time.RFC3339,
-		"2006-01-02 15:04:05.999999999-07",
-		"2006-01-02T15:04:05.999999999-07",
-	} {
-		if t, err := time.Parse(layout, s); err == nil {
-			return t
-		}
-	}
-	return time.Time{}
 }
 
 const selectCols = `id, name, slug, public_key, enabled, default_environment, retention_days, platform, created_at, auto_resolve_after_seconds, logo`

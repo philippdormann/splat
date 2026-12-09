@@ -16,6 +16,7 @@ import (
 
 	"github.com/philippdormann/splat/internal/database"
 	"github.com/philippdormann/splat/internal/sentryprotocol"
+	"github.com/philippdormann/splat/internal/strutil"
 )
 
 type Store struct {
@@ -144,8 +145,8 @@ func (s *Store) Insert(projectID int64, defaultEnv string, txn *sentryprotocol.T
 	}
 	tc := txn.Trace()
 	lcp, inp, cls, fcp, ttfb := txn.WebVitals()
-	start, _ := parseTime(txn.StartTimestamp)
-	end, ok := parseTime(txn.Timestamp)
+	start, _ := sentryprotocol.ParseFlexibleTimestamp(txn.StartTimestamp)
+	end, ok := sentryprotocol.ParseFlexibleTimestamp(txn.Timestamp)
 	if !ok {
 		end = start
 	}
@@ -159,7 +160,10 @@ func (s *Store) Insert(projectID int64, defaultEnv string, txn *sentryprotocol.T
 	}
 	eventID := txn.EventID
 	if eventID == "" {
-		eventID = newEventID()
+		var err error
+		if eventID, err = strutil.NewID(); err != nil {
+			return err
+		}
 	}
 	s1 := sentryprotocol.Clamp
 	env, name = s1(env, sentryprotocol.MaxEnvironment), s1(name, sentryprotocol.MaxName)
@@ -293,7 +297,7 @@ func (s *Store) insertSpans(txnID, projectID int64, traceID, endpoint string, sp
 			descID = ref.id
 			desc = ""
 		}
-		if _, err := stmt.Exec(txnID, projectID, clamp(firstNonEmpty(sp.TraceID, traceID), sentryprotocol.MaxTraceID),
+		if _, err := stmt.Exec(txnID, projectID, clamp(strutil.FirstNonEmpty(sp.TraceID, traceID), sentryprotocol.MaxTraceID),
 			clamp(sp.SpanID, sentryprotocol.MaxSpanID), clamp(sp.ParentSpanID, sentryprotocol.MaxSpanID),
 			clamp(sp.Op, sentryprotocol.MaxSpanOp), desc, descID, clamp(sp.Status, sentryprotocol.MaxStatus),
 			start.UTC().Format(time.RFC3339Nano), end.UTC().Format(time.RFC3339Nano),

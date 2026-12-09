@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { api, ApiError, type SSOConfig, type PasskeyConfig, type PasskeyLoginBegin } from "$lib/api";
   import { conditionalMediationAvailable, getPasskey } from "$lib/webauthn";
+  import { createCodeCopier } from "$lib/clipboard";
   import * as Card from "$lib/components/ui/card/index.js";
   import * as Alert from "$lib/components/ui/alert/index.js";
   import Input from "$lib/components/input.svelte";
@@ -21,7 +22,7 @@
   let challenge: string | null = null;
   let enrollRequired = false;
   let code = "";
-  let copied: Record<string, boolean> = {};
+  const { copied, copyCode } = createCodeCopier();
   let recoveryCodes: string[] | null = null;
 
   let sso: SSOConfig | null = null;
@@ -176,15 +177,6 @@
     recoveryCodes = null;
   }
 
-  async function copyCode(c: string) {
-    try {
-      await navigator.clipboard.writeText(c);
-      copied = { ...copied, [c]: true };
-      setTimeout(() => (copied = { ...copied, [c]: false }), 2000);
-    } catch {
-      // Clipboard unavailable: codes remain visible below.
-    }
-  }
 </script>
 
 <div class="flex min-h-screen items-center justify-center p-4">
@@ -218,7 +210,7 @@
                   on:click={() => copyCode(c)}
                 >
                   <span>{c}</span>
-                  {#if copied[c]}<Check class="size-4" />{:else}<span class="text-muted-foreground">copy</span>{/if}
+                  {#if $copied[c]}<Check class="size-4" />{:else}<span class="text-muted-foreground">copy</span>{/if}
                 </button>
               </li>
             {/each}

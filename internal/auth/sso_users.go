@@ -6,15 +6,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"strings"
+
+	"github.com/philippdormann/splat/internal/strutil"
 )
 
 // SSO identity: users carry an email (matching/linking) and an
 // issuer+subject pair (login lookup). Password-only users keep NULLs,
 // which never conflict in the unique indexes.
-
-func normalizeEmail(email string) string {
-	return strings.ToLower(strings.TrimSpace(email))
-}
 
 // FindBySSO returns the user linked to an issuer+subject pair.
 func (s *Store) FindBySSO(issuer, subject string) (User, error) {
@@ -45,7 +43,7 @@ func (s *Store) FindBySSO(issuer, subject string) (User, error) {
 
 // FindByEmail returns the user with an email address (case-insensitive).
 func (s *Store) FindByEmail(email string) (User, error) {
-	email = normalizeEmail(email)
+	email = strutil.NormalizeEmail(email)
 	if email == "" {
 		return User{}, sql.ErrNoRows
 	}
@@ -75,7 +73,7 @@ func (s *Store) FindByEmail(email string) (User, error) {
 
 // SetEmail stores (or clears) a user's email address.
 func (s *Store) SetEmail(userID int64, email string) error {
-	email = normalizeEmail(email)
+	email = strutil.NormalizeEmail(email)
 	_, err := s.db.Exec(`UPDATE users SET email = ? WHERE id = ?`, nullIfEmpty(email), userID)
 	if err != nil && strings.Contains(strings.ToLower(err.Error()), "unique") {
 		return errors.New("email already in use")
@@ -86,7 +84,7 @@ func (s *Store) SetEmail(userID int64, email string) error {
 // LinkSSO attaches an SSO identity (and email) to a user. Unique
 // violations mean the subject or email belongs to someone else.
 func (s *Store) LinkSSO(userID int64, email, issuer, subject string) error {
-	email = normalizeEmail(email)
+	email = strutil.NormalizeEmail(email)
 	_, err := s.db.Exec(`UPDATE users SET email = ?, sso_issuer = ?, sso_subject = ? WHERE id = ?`,
 		nullIfEmpty(email), issuer, subject, userID)
 	if err != nil && strings.Contains(strings.ToLower(err.Error()), "unique") {
@@ -117,7 +115,7 @@ func (s *Store) CreateSSOUser(username, email, issuer, subject string) (User, er
 	if err := s.LinkSSO(u.ID, email, issuer, subject); err != nil {
 		return User{}, err
 	}
-	u.Email = normalizeEmail(email)
+	u.Email = strutil.NormalizeEmail(email)
 	u.SSO = true
 	return u, nil
 }

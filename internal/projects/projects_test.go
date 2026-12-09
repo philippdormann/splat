@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/philippdormann/splat/internal/database"
+	"github.com/philippdormann/splat/internal/strutil"
 )
 
 // TestDSNPathIsBareProjectID guards against a real bug caught by running the
@@ -104,9 +105,9 @@ func TestCreatedAtIsRecent(t *testing.T) {
 		"2026-10-28 12:34:56.789+00", // Postgres now()::text default
 		"2026-10-28 12:34:56+00",
 	} {
-		got := parseCreatedAt(raw)
+		got := strutil.ParseDBTime(raw)
 		if got.IsZero() {
-			t.Fatalf("parseCreatedAt(%q) = zero time", raw)
+			t.Fatalf("ParseDBTime(%q) = zero time", raw)
 		}
 		if got.Year() != 2026 || got.Month() != time.October || got.Day() != 28 {
 			t.Fatalf("parseCreatedAt(%q) = %v, want 2026-10-28", raw, got)

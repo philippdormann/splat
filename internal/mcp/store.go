@@ -5,7 +5,6 @@ package mcp
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"github.com/philippdormann/splat/internal/database"
+	"github.com/philippdormann/splat/internal/strutil"
 )
 
 // ScopeRead allows read-only tools, ScopeWrite adds mutating ones.
@@ -57,11 +57,6 @@ type Connection struct {
 type Store struct{ db *database.DB }
 
 func NewStore(db *database.DB) *Store { return &Store{db: db} }
-
-func hashSecret(secret string) string {
-	sum := sha256.Sum256([]byte(secret))
-	return hex.EncodeToString(sum[:])
-}
 
 func cleanScopes(scopes []string) ([]string, error) {
 	if len(scopes) == 0 {
@@ -133,13 +128,13 @@ func (s *Store) Create(userID int64, name string, scopes []string, projectIDs []
 		err = s.db.QueryRow(`
 			INSERT INTO mcp_connections (user_id, name, token_hash, token_prefix, scopes, project_ids, project_scopes)
 			VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-			userID, name, hashSecret(secret), secret[:12], encodeScopes(clean), encodeProjectIDs(projectIDs), encodeProjectScopes(grants)).Scan(&id)
+			userID, name, strutil.HashSecret(secret), secret[:12], strutil.EncodeScopes(clean), encodeProjectIDs(projectIDs), encodeProjectScopes(grants)).Scan(&id)
 	} else {
 		var res sql.Result
 		res, err = s.db.Exec(`
 			INSERT INTO mcp_connections (user_id, name, token_hash, token_prefix, scopes, project_ids, project_scopes)
 			VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			userID, name, hashSecret(secret), secret[:12], encodeScopes(clean), encodeProjectIDs(projectIDs), encodeProjectScopes(grants))
+			userID, name, strutil.HashSecret(secret), secret[:12], strutil.EncodeScopes(clean), encodeProjectIDs(projectIDs), encodeProjectScopes(grants))
 		if err == nil {
 			id, err = res.LastInsertId()
 		}
@@ -171,7 +166,7 @@ func (s *Store) Update(id, userID int64, name string, scopes []string, projectID
 	res, err := s.db.Exec(`
 		UPDATE mcp_connections SET name = ?, scopes = ?, project_ids = ?, project_scopes = ?
 		WHERE id = ? AND user_id = ?`,
-		name, encodeScopes(clean), encodeProjectIDs(projectIDs), encodeProjectScopes(grants), id, userID)
+		name, strutil.EncodeScopes(clean), encodeProjectIDs(projectIDs), encodeProjectScopes(grants), id, userID)
 	if err != nil {
 		return Connection{}, err
 	}
@@ -221,11 +216,6 @@ func normalizeProjectIDs(ids []int64) []int64 {
 		return nil
 	}
 	return out
-}
-
-func encodeScopes(scopes []string) string {
-	b, _ := json.Marshal(scopes)
-	return string(b)
 }
 
 const connectionCols = `id, user_id, name, token_prefix, scopes, project_ids, project_scopes, created_at, last_used_at`
@@ -309,7 +299,7 @@ func (s *Store) Validate(secret string) (Connection, error) {
 	if secret == "" {
 		return Connection{}, errors.New("empty token")
 	}
-	want := hashSecret(secret)
+	want := strutil.HashSecret(secret)
 	rows, err := s.db.Query(`SELECT ` + connectionCols + `, token_hash FROM mcp_connections`)
 	if err != nil {
 		return Connection{}, err

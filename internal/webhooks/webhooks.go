@@ -14,6 +14,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/philippdormann/splat/internal/strutil"
 )
 
 type Client struct {
@@ -55,24 +57,10 @@ func kind(a Alert) string {
 	}
 }
 
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "…"
-}
-
-func orDash(s string) string {
-	if s == "" {
-		return "-"
-	}
-	return s
-}
-
 // FormatSlack builds a Slack Incoming Webhook payload using Block Kit.
 func FormatSlack(a Alert) []byte {
 	text := fmt.Sprintf("*%s* · %s\n*%s*\n%s\nOccurrences: %d · %s",
-		kind(a), a.ProjectName, a.ExceptionType, truncate(a.Message, 300), a.EventCount, a.Timestamp.Format("2006-01-02 15:04 MST"))
+		kind(a), a.ProjectName, a.ExceptionType, strutil.Truncate(a.Message, 300), a.EventCount, a.Timestamp.Format("2006-01-02 15:04 MST"))
 	if a.Level != "" {
 		text = "Level: " + a.Level + "\n" + text
 	}
@@ -103,10 +91,10 @@ func FormatDiscord(a Alert) []byte {
 
 	embed := map[string]any{
 		"title":       fmt.Sprintf("%s · %s", kind(a), a.ProjectName),
-		"description": fmt.Sprintf("**%s**\n%s", a.ExceptionType, truncate(a.Message, 300)),
+		"description": fmt.Sprintf("**%s**\n%s", a.ExceptionType, strutil.Truncate(a.Message, 300)),
 		"color":       color,
 		"fields": []map[string]any{
-			{"name": "Environment", "value": orDash(a.Environment), "inline": true},
+			{"name": "Environment", "value": strutil.OrDash(a.Environment), "inline": true},
 			{"name": "Occurrences", "value": fmt.Sprintf("%d", a.EventCount), "inline": true},
 		},
 		"timestamp": a.Timestamp.Format(time.RFC3339),
@@ -129,7 +117,7 @@ func FormatTeams(a Alert) []byte {
 		"themeColor": "DC2626",
 		"title":      fmt.Sprintf("%s · %s", kind(a), a.ProjectName),
 		"text": fmt.Sprintf("**%s**\n\n%s\n\nEnvironment: %s · Occurrences: %d · %s",
-			a.ExceptionType, truncate(a.Message, 300), orDash(a.Environment), a.EventCount, a.Timestamp.Format("2006-01-02 15:04 MST")),
+			a.ExceptionType, strutil.Truncate(a.Message, 300), strutil.OrDash(a.Environment), a.EventCount, a.Timestamp.Format("2006-01-02 15:04 MST")),
 	}
 	if a.IssueURL != "" {
 		payload["potentialAction"] = []map[string]any{{
@@ -146,7 +134,7 @@ func FormatTeams(a Alert) []byte {
 // Markdown, so we render the alert as a single Markdown message.
 func FormatMattermost(a Alert) []byte {
 	text := fmt.Sprintf("**%s** · %s\n\n**%s**\n%s\n\nEnvironment: %s · Occurrences: %d · %s",
-		kind(a), a.ProjectName, a.ExceptionType, truncate(a.Message, 300), orDash(a.Environment), a.EventCount, a.Timestamp.Format("2006-01-02 15:04 MST"))
+		kind(a), a.ProjectName, a.ExceptionType, strutil.Truncate(a.Message, 300), strutil.OrDash(a.Environment), a.EventCount, a.Timestamp.Format("2006-01-02 15:04 MST"))
 	if a.IssueURL != "" {
 		text += fmt.Sprintf("\n\n[View issue](%s)", a.IssueURL)
 	}
@@ -163,9 +151,9 @@ func FormatSheets(a Alert) []byte {
 		"timestamp":   a.Timestamp.Format(time.RFC3339),
 		"kind":        kind(a),
 		"project":     a.ProjectName,
-		"environment": orDash(a.Environment),
+		"environment": strutil.OrDash(a.Environment),
 		"exception":   a.ExceptionType,
-		"message":     truncate(a.Message, 500),
+		"message":     strutil.Truncate(a.Message, 500),
 		"occurrences": a.EventCount,
 		"issue_url":   a.IssueURL,
 	})

@@ -11,6 +11,7 @@
   import PlatformIcon from "$lib/components/PlatformIcon.svelte";
   import { ArrowLeft, Pencil, RotateCcw, LoaderCircle, TriangleAlert } from "lucide-svelte";
   import { cn } from "$lib/utils";
+  import { slugify } from "$lib/slug";
 
   export let navigate: (path: string) => void;
 
@@ -33,10 +34,6 @@
       error = e instanceof Error ? e.message : "Failed to load.";
     }
   });
-
-  function slugify(s: string) {
-    return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-  }
 
   function takenSlugs(): Set<string> {
     return new Set(existing.map((p) => p.slug));

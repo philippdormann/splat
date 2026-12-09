@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/philippdormann/splat/internal/database"
+	"github.com/philippdormann/splat/internal/strutil"
 )
 
 const (
@@ -55,21 +56,6 @@ func NewStore(db *database.DB) *Store { return &Store{db: db} }
 const selectCols = `v.id, v.user_id, u.username, v.scope, COALESCE(v.project_id, 0), v.name, v.filters_json, v.shared, v.is_default, v.created_at, v.updated_at`
 const fromJoin = ` FROM saved_views v JOIN users u ON u.id = v.user_id `
 
-// parseTime tolerates the timestamp shapes the created_at/updated_at columns
-// can hold (Go RFC3339Nano and Postgres now()::text).
-func parseTime(s string) time.Time {
-	for _, layout := range []string{
-		time.RFC3339Nano,
-		time.RFC3339,
-		"2006-01-02 15:04:05.999999999-07",
-	} {
-		if t, err := time.Parse(layout, s); err == nil {
-			return t
-		}
-	}
-	return time.Time{}
-}
-
 func scanView(row interface{ Scan(...any) error }) (*View, error) {
 	var v View
 	var shared, isDefault int
@@ -83,8 +69,8 @@ func scanView(row interface{ Scan(...any) error }) (*View, error) {
 	if err := json.Unmarshal([]byte(filtersJSON), &v.Filters); err != nil || v.Filters == nil {
 		v.Filters = map[string]string{}
 	}
-	v.CreatedAt = parseTime(createdAt)
-	v.UpdatedAt = parseTime(updatedAt)
+	v.CreatedAt = strutil.ParseDBTime(createdAt)
+	v.UpdatedAt = strutil.ParseDBTime(updatedAt)
 	return &v, nil
 }
 

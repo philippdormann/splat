@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/philippdormann/splat/internal/database"
+	"github.com/philippdormann/splat/internal/strutil"
 )
 
 // SessionUpdate is one "session" envelope item.
@@ -209,8 +210,6 @@ func bucketDay(ts string) string {
 	return time.Now().UTC().Format("2006-01-02")
 }
 
-func fmtTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
-
 // CrashFree aggregates release health over the window. Release "" means
 // all releases; the zero time means all-time.
 func (s *Store) CrashFree(projectID int64, release string, since time.Time) (Summary, error) {
@@ -223,7 +222,7 @@ func (s *Store) CrashFree(projectID int64, release string, since time.Time) (Sum
 		COUNT(DISTINCT CASE WHEN distinct_id != '' THEN distinct_id END),
 		COUNT(DISTINCT CASE WHEN distinct_id != '' AND ` + fatalExpr + ` THEN distinct_id END)
 		FROM sdk_sessions WHERE project_id = ? AND updated_at >= ?`
-	qargs := []any{projectID, fmtTime(since)}
+	qargs := []any{projectID, strutil.FormatTime(since)}
 	if release != "" {
 		q += ` AND release = ?`
 		qargs = append(qargs, release)
@@ -303,7 +302,7 @@ func (s *Store) HealthTimeseries(projectID int64, since time.Time) ([]HealthPoin
 			SUM(CASE WHEN `+erroredExpr+` THEN 1 ELSE 0 END),
 			SUM(CASE WHEN `+fatalExpr+` THEN 1 ELSE 0 END)
 		FROM sdk_sessions WHERE project_id = ? AND updated_at >= ?
-		GROUP BY day ORDER BY day`, projectID, fmtTime(since))
+		GROUP BY day ORDER BY day`, projectID, strutil.FormatTime(since))
 	if err != nil {
 		return nil, err
 	}

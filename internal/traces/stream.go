@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/philippdormann/splat/internal/sentryprotocol"
+	"github.com/philippdormann/splat/internal/strutil"
 )
 
 // A streamed segment is open for as long as its spans can arrive. Holding
@@ -200,7 +201,7 @@ func segmentTransaction(defaultEnv string, root *sentryprotocol.StreamedSpan, ch
 		Name:           root.TransactionName(),
 		Platform:       root.Platform(),
 		Release:        root.Attribute("sentry.release"),
-		Environment:    firstNonEmpty(root.Attribute("sentry.environment"), defaultEnv),
+		Environment:    strutil.FirstNonEmpty(root.Attribute("sentry.environment"), defaultEnv),
 		StartTimestamp: json.RawMessage(strconv.Quote(start.Format(time.RFC3339Nano))),
 		Timestamp:      json.RawMessage(strconv.Quote(end.Format(time.RFC3339Nano))),
 		Contexts:       contexts,

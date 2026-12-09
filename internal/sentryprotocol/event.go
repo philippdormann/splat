@@ -231,7 +231,14 @@ func parseFlexibleTimestamp(raw json.RawMessage) (time.Time, bool) {
 	}
 	var str string
 	if err := json.Unmarshal(raw, &str); err == nil {
-		for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		// The colon-less-offset layouts cover Postgres now()::text values
+		// ("2006-01-02 15:04:05.999999+00") read back from DB TEXT columns
+		// via strutil.ParseDBTime; accepting them here is a widening only.
+		for _, layout := range []string{
+			time.RFC3339Nano, time.RFC3339,
+			"2006-01-02 15:04:05.999999999-07",
+			"2006-01-02T15:04:05.999999999-07",
+		} {
 			if t, err := time.Parse(layout, str); err == nil {
 				return validYear(t.UTC())
 			}

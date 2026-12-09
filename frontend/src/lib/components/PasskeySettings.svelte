@@ -3,6 +3,7 @@
   import { api, type PasskeyRecord, type PasskeyStatus } from "$lib/api";
   import { createPasskey } from "$lib/webauthn";
   import { formatLocal, clock24h } from "$lib/time";
+  import { createCodeCopier } from "$lib/clipboard";
   import * as Card from "$lib/components/ui/card/index.js";
   import * as Alert from "$lib/components/ui/alert/index.js";
   import Input from "$lib/components/input.svelte";
@@ -18,7 +19,7 @@
   let recoveryPassword = "";
   let pendingDelete: PasskeyRecord | null = null;
   let freshCodes: string[] | null = null;
-  let copied: Record<string, boolean> = {};
+  const { copied, copyCode } = createCodeCopier();
 
   async function load() {
     try {
@@ -138,15 +139,6 @@
     }
   }
 
-  async function copyCode(code: string) {
-    try {
-      await navigator.clipboard.writeText(code);
-      copied = { ...copied, [code]: true };
-      setTimeout(() => (copied = { ...copied, [code]: false }), 2000);
-    } catch {
-      // Clipboard unavailable: the codes stay visible to copy manually.
-    }
-  }
 </script>
 
 <Card.Root class="gap-0">
@@ -290,7 +282,7 @@
               on:click={() => copyCode(code)}
             >
               <span>{code}</span>
-              {#if copied[code]}<Check class="size-4" />{:else}<span class="text-muted-foreground">copy</span>{/if}
+              {#if $copied[code]}<Check class="size-4" />{:else}<span class="text-muted-foreground">copy</span>{/if}
             </button>
           </li>
         {/each}

@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"regexp"
 	"strings"
+
+	"github.com/philippdormann/splat/internal/strutil"
 )
 
 // Query shapes are computed once at ingestion and stored on the span, so
@@ -90,10 +92,8 @@ func replaceQuotedLiterals(s string, quote byte) string {
 	return b.String()
 }
 
-func isDigit(c byte) bool { return c >= '0' && c <= '9' }
-
 func isIdentByte(c byte) bool {
-	return isDigit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+	return strutil.IsDigit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
 }
 
 // replaceNumbers turns numeric literals into placeholders while leaving
@@ -103,23 +103,23 @@ func replaceNumbers(s string) string {
 	b.Grow(len(s))
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if !isDigit(c) || (i > 0 && isIdentByte(s[i-1])) {
+		if !strutil.IsDigit(c) || (i > 0 && isIdentByte(s[i-1])) {
 			b.WriteByte(c)
 			continue
 		}
 		j := i
 		if c == '0' && j+1 < len(s) && (s[j+1] == 'x' || s[j+1] == 'X') {
 			j += 2
-			for j < len(s) && (isDigit(s[j]) || (s[j] >= 'a' && s[j] <= 'f') || (s[j] >= 'A' && s[j] <= 'F')) {
+			for j < len(s) && (strutil.IsDigit(s[j]) || (s[j] >= 'a' && s[j] <= 'f') || (s[j] >= 'A' && s[j] <= 'F')) {
 				j++
 			}
 		} else {
-			for j < len(s) && isDigit(s[j]) {
+			for j < len(s) && strutil.IsDigit(s[j]) {
 				j++
 			}
 			if j < len(s) && s[j] == '.' {
 				j++
-				for j < len(s) && isDigit(s[j]) {
+				for j < len(s) && strutil.IsDigit(s[j]) {
 					j++
 				}
 			}
@@ -128,9 +128,9 @@ func replaceNumbers(s string) string {
 				if k < len(s) && (s[k] == '+' || s[k] == '-') {
 					k++
 				}
-				if k < len(s) && isDigit(s[k]) {
+				if k < len(s) && strutil.IsDigit(s[k]) {
 					j = k
-					for j < len(s) && isDigit(s[j]) {
+					for j < len(s) && strutil.IsDigit(s[j]) {
 						j++
 					}
 				}

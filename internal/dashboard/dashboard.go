@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"fmt"
 	"github.com/philippdormann/splat/internal/database"
+	"github.com/philippdormann/splat/internal/strutil"
 	"strings"
 	"time"
 )
@@ -32,8 +33,6 @@ type Point struct {
 	Value int64
 }
 
-func fmtTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
-
 // inClause builds " AND <col> IN (?,?,...)" plus args for an optional
 // project scope. Empty ids mean unscoped (admin callers).
 func inClause(col string, ids []int64) (string, []any) {
@@ -53,28 +52,28 @@ func (s *Store) Stats(since, previousSince time.Time, projectIDs ...int64) (Stat
 	var st Stats
 	scope, scopeArgs := inClause("project_id", projectIDs)
 
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE timestamp >= ?`+scope, append([]any{fmtTime(since)}, scopeArgs...)...).Scan(&st.TotalEvents); err != nil {
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE timestamp >= ?`+scope, append([]any{strutil.FormatTime(since)}, scopeArgs...)...).Scan(&st.TotalEvents); err != nil {
 		return st, err
 	}
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM issues WHERE status = 'unresolved'`+scope, scopeArgs...).Scan(&st.UnresolvedIssues); err != nil {
 		return st, err
 	}
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM issues WHERE first_seen >= ?`+scope, append([]any{fmtTime(since)}, scopeArgs...)...).Scan(&st.NewIssues); err != nil {
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM issues WHERE first_seen >= ?`+scope, append([]any{strutil.FormatTime(since)}, scopeArgs...)...).Scan(&st.NewIssues); err != nil {
 		return st, err
 	}
-	if err := s.db.QueryRow(`SELECT COUNT(DISTINCT project_id) FROM events WHERE timestamp >= ?`+scope, append([]any{fmtTime(since)}, scopeArgs...)...).Scan(&st.AffectedProjects); err != nil {
+	if err := s.db.QueryRow(`SELECT COUNT(DISTINCT project_id) FROM events WHERE timestamp >= ?`+scope, append([]any{strutil.FormatTime(since)}, scopeArgs...)...).Scan(&st.AffectedProjects); err != nil {
 		return st, err
 	}
 	todayStart := time.Now().UTC().Truncate(24 * time.Hour)
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE timestamp >= ?`+scope, append([]any{fmtTime(todayStart)}, scopeArgs...)...).Scan(&st.EventsToday); err != nil {
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE timestamp >= ?`+scope, append([]any{strutil.FormatTime(todayStart)}, scopeArgs...)...).Scan(&st.EventsToday); err != nil {
 		return st, err
 	}
-	if err := s.db.QueryRow(`SELECT COUNT(DISTINCT issue_id) FROM events WHERE timestamp >= ?`+scope, append([]any{fmtTime(since)}, scopeArgs...)...).Scan(&st.UniqueIssues); err != nil {
+	if err := s.db.QueryRow(`SELECT COUNT(DISTINCT issue_id) FROM events WHERE timestamp >= ?`+scope, append([]any{strutil.FormatTime(since)}, scopeArgs...)...).Scan(&st.UniqueIssues); err != nil {
 		return st, err
 	}
 
 	var previousTotal int64
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE timestamp >= ? AND timestamp < ?`+scope, append([]any{fmtTime(previousSince), fmtTime(since)}, scopeArgs...)...).Scan(&previousTotal); err != nil {
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE timestamp >= ? AND timestamp < ?`+scope, append([]any{strutil.FormatTime(previousSince), strutil.FormatTime(since)}, scopeArgs...)...).Scan(&previousTotal); err != nil {
 		return st, err
 	}
 	switch {
@@ -128,7 +127,7 @@ func (s *Store) EventsOverTime(since time.Time, projectIDs ...int64) ([]Point, e
 		format := pgBucketFormat(since)
 		rows, err := s.db.Query(`
 			SELECT to_char(timestamp::timestamptz, ?) AS bucket, COUNT(*) FROM events
-			WHERE timestamp >= ?`+scope+` GROUP BY bucket ORDER BY bucket`, append([]any{format, fmtTime(since)}, scopeArgs...)...)
+			WHERE timestamp >= ?`+scope+` GROUP BY bucket ORDER BY bucket`, append([]any{format, strutil.FormatTime(since)}, scopeArgs...)...)
 		if err != nil {
 			return nil, err
 		}
@@ -138,7 +137,7 @@ func (s *Store) EventsOverTime(since time.Time, projectIDs ...int64) ([]Point, e
 	format := bucketFormat(since)
 	rows, err := s.db.Query(`
 		SELECT strftime(?, timestamp) AS bucket, COUNT(*) FROM events
-		WHERE timestamp >= ?`+scope+` GROUP BY bucket ORDER BY bucket`, append([]any{format, fmtTime(since)}, scopeArgs...)...)
+		WHERE timestamp >= ?`+scope+` GROUP BY bucket ORDER BY bucket`, append([]any{format, strutil.FormatTime(since)}, scopeArgs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -150,7 +149,7 @@ func (s *Store) ByProject(since time.Time, projectIDs ...int64) ([]Point, error)
 	scope, scopeArgs := inClause("e.project_id", projectIDs)
 	rows, err := s.db.Query(`
 		SELECT p.name, COUNT(*) FROM events e JOIN projects p ON p.id = e.project_id
-		WHERE p.deleting = 0 AND e.timestamp >= ?`+scope+` GROUP BY p.id ORDER BY 2 DESC LIMIT 10`, append([]any{fmtTime(since)}, scopeArgs...)...)
+		WHERE p.deleting = 0 AND e.timestamp >= ?`+scope+` GROUP BY p.id ORDER BY 2 DESC LIMIT 10`, append([]any{strutil.FormatTime(since)}, scopeArgs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +161,7 @@ func (s *Store) TopExceptionTypes(since time.Time, projectIDs ...int64) ([]Point
 	scope, scopeArgs := inClause("project_id", projectIDs)
 	rows, err := s.db.Query(`
 		SELECT COALESCE(NULLIF(exception_type, ''), 'message'), COUNT(*) FROM events
-		WHERE timestamp >= ?`+scope+` GROUP BY 1 ORDER BY 2 DESC LIMIT 10`, append([]any{fmtTime(since)}, scopeArgs...)...)
+		WHERE timestamp >= ?`+scope+` GROUP BY 1 ORDER BY 2 DESC LIMIT 10`, append([]any{strutil.FormatTime(since)}, scopeArgs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +173,7 @@ func (s *Store) ByEnvironment(since time.Time, projectIDs ...int64) ([]Point, er
 	scope, scopeArgs := inClause("project_id", projectIDs)
 	rows, err := s.db.Query(`
 		SELECT COALESCE(NULLIF(environment, ''), 'unknown'), COUNT(*) FROM events
-		WHERE timestamp >= ?`+scope+` GROUP BY 1 ORDER BY 2 DESC`, append([]any{fmtTime(since)}, scopeArgs...)...)
+		WHERE timestamp >= ?`+scope+` GROUP BY 1 ORDER BY 2 DESC`, append([]any{strutil.FormatTime(since)}, scopeArgs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -193,7 +192,7 @@ func (s *Store) IssuesByStatus(since time.Time, projectIDs ...int64) ([]Point, e
 	rows, err := s.db.Query(`
 		SELECT i.status, COUNT(DISTINCT i.id) FROM issues i
 		JOIN events e ON e.issue_id = i.id
-		WHERE e.timestamp >= ?`+scope+` GROUP BY i.status`, append([]any{fmtTime(since)}, scopeArgs...)...)
+		WHERE e.timestamp >= ?`+scope+` GROUP BY i.status`, append([]any{strutil.FormatTime(since)}, scopeArgs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +204,7 @@ func (s *Store) IssuesByStatus(since time.Time, projectIDs ...int64) ([]Point, e
 // first seen in-range ("new") versus issues that already existed ("recurring").
 func (s *Store) NewVsRecurring(since time.Time, projectIDs ...int64) (newCount, recurringCount int64, err error) {
 	scope, scopeArgs := inClause("e.project_id", projectIDs)
-	args := append([]any{fmtTime(since), fmtTime(since), fmtTime(since)}, scopeArgs...)
+	args := append([]any{strutil.FormatTime(since), strutil.FormatTime(since), strutil.FormatTime(since)}, scopeArgs...)
 	err = s.db.QueryRow(`
 		SELECT
 			SUM(CASE WHEN i.first_seen >= ? THEN 1 ELSE 0 END),
@@ -274,14 +273,14 @@ func (s *Store) EventsBySeverity(projectID int64, since time.Time) ([]SeverityPo
 			SELECT to_char(e.timestamp::timestamptz, ?) AS bucket, COALESCE(NULLIF(i.level, ''), 'error'), COUNT(*)
 			FROM events e JOIN issues i ON i.id = e.issue_id
 			WHERE e.project_id = ? AND e.timestamp >= ?
-			GROUP BY bucket, 2 ORDER BY bucket`, format, projectID, fmtTime(since))
+			GROUP BY bucket, 2 ORDER BY bucket`, format, projectID, strutil.FormatTime(since))
 	} else {
 		format := bucketFormat(since)
 		rows, err = s.db.Query(`
 			SELECT strftime(?, e.timestamp) AS bucket, COALESCE(NULLIF(i.level, ''), 'error'), COUNT(*)
 			FROM events e JOIN issues i ON i.id = e.issue_id
 			WHERE e.project_id = ? AND e.timestamp >= ?
-			GROUP BY bucket, 2 ORDER BY bucket`, format, projectID, fmtTime(since))
+			GROUP BY bucket, 2 ORDER BY bucket`, format, projectID, strutil.FormatTime(since))
 	}
 	if err != nil {
 		return nil, err
@@ -302,7 +301,7 @@ func (s *Store) EventsBySeverity(projectID int64, since time.Time) ([]SeverityPo
 func (s *Store) NewIssues(projectID int64, since time.Time) (int64, error) {
 	var n int64
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM issues WHERE project_id = ? AND first_seen >= ?`,
-		projectID, fmtTime(since)).Scan(&n); err != nil {
+		projectID, strutil.FormatTime(since)).Scan(&n); err != nil {
 		return 0, err
 	}
 	return n, nil
@@ -312,7 +311,7 @@ func (s *Store) NewIssues(projectID int64, since time.Time) (int64, error) {
 func (s *Store) ProjectEvents(projectID int64, since time.Time) (int64, error) {
 	var n int64
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE project_id = ? AND timestamp >= ?`,
-		projectID, fmtTime(since)).Scan(&n); err != nil {
+		projectID, strutil.FormatTime(since)).Scan(&n); err != nil {
 		return 0, err
 	}
 	return n, nil
@@ -321,7 +320,7 @@ func (s *Store) ProjectEvents(projectID int64, since time.Time) (int64, error) {
 func (s *Store) ProjectStats(projectID int64) (ProjectStats, error) {
 	var ps ProjectStats
 	since := time.Now().AddDate(0, 0, -7)
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE project_id = ? AND timestamp >= ?`, projectID, fmtTime(since)).Scan(&ps.Events7d); err != nil {
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE project_id = ? AND timestamp >= ?`, projectID, strutil.FormatTime(since)).Scan(&ps.Events7d); err != nil {
 		return ps, err
 	}
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM issues WHERE project_id = ? AND status = 'unresolved'`, projectID).Scan(&ps.Unresolved); err != nil {

@@ -10,6 +10,7 @@
   import Button from "$lib/components/button.svelte";
   import Breadcrumb from "$lib/components/Breadcrumb.svelte";
   import DateTime from "$lib/components/DateTime.svelte";
+  import { tier } from "$lib/release";
   import PlatformIcon from "$lib/components/PlatformIcon.svelte";
 
   export let id: string;
@@ -19,12 +20,6 @@
   let platform = "";
   let releases: ReleaseHealth[] | null = null;
   let error = "";
-
-  function tier(pct: number): string {
-    if (pct >= 99) return "text-green-700 dark:text-green-400";
-    if (pct >= 95) return "text-amber-700 dark:text-amber-400";
-    return "text-destructive";
-  }
 
   onMount(async () => {
     try {

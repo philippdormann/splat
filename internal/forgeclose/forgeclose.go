@@ -19,6 +19,7 @@ import (
 	"github.com/philippdormann/splat/internal/database"
 	"github.com/philippdormann/splat/internal/forge"
 	"github.com/philippdormann/splat/internal/repolink"
+	"github.com/philippdormann/splat/internal/strutil"
 )
 
 const (
@@ -228,7 +229,7 @@ func (q *Queue) done(ctx context.Context, j job) {
 
 func (q *Queue) retry(ctx context.Context, j job, cause error) {
 	attempts := j.attempts + 1
-	message := truncateError(cause.Error())
+	message := strutil.Truncate(cause.Error(), maxErrorChars)
 	now := time.Now().UTC()
 	if attempts >= q.maxAttempts() || errors.Is(cause, errLinkMismatch) {
 		if _, err := q.db.ExecContext(ctx, `UPDATE forge_close_queue
@@ -273,10 +274,3 @@ func (q *Queue) retryDelay() time.Duration {
 }
 
 func sortableNow() string { return time.Now().UTC().Format(time.RFC3339) }
-
-func truncateError(s string) string {
-	if len(s) > maxErrorChars {
-		return s[:maxErrorChars] + "…"
-	}
-	return s
-}

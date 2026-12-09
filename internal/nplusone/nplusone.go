@@ -21,6 +21,7 @@ import (
 	"github.com/philippdormann/splat/internal/notifications"
 	"github.com/philippdormann/splat/internal/projects"
 	"github.com/philippdormann/splat/internal/sentryprotocol"
+	"github.com/philippdormann/splat/internal/strutil"
 )
 
 const (
@@ -89,11 +90,10 @@ var (
 	punctRE      = regexp.MustCompile(`\s*([=(),<>])\s*`)
 )
 
-func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 func isLower(c byte) bool { return c >= 'a' && c <= 'z' }
-func isHex(c byte) bool   { return isDigit(c) || (c >= 'a' && c <= 'f') }
+func isHex(c byte) bool   { return strutil.IsDigit(c) || (c >= 'a' && c <= 'f') }
 
-func isIdent(c byte) bool { return isLower(c) || isDigit(c) || c == '_' }
+func isIdent(c byte) bool { return isLower(c) || strutil.IsDigit(c) || c == '_' }
 
 // Normalize reduces a span description to a query shape: literals, quoted
 // values and bind parameters become placeholders, lists of placeholders
@@ -114,12 +114,12 @@ func Normalize(description string) string {
 			}
 			return i
 		}
-		for i < len(src) && isDigit(src[i]) {
+		for i < len(src) && strutil.IsDigit(src[i]) {
 			i++
 		}
-		if i < len(src) && src[i] == '.' && i+1 < len(src) && isDigit(src[i+1]) {
+		if i < len(src) && src[i] == '.' && i+1 < len(src) && strutil.IsDigit(src[i+1]) {
 			i++
-			for i < len(src) && isDigit(src[i]) {
+			for i < len(src) && strutil.IsDigit(src[i]) {
 				i++
 			}
 		}
@@ -128,9 +128,9 @@ func Normalize(description string) string {
 			if j < len(src) && (src[j] == '-' || src[j] == '+') {
 				j++
 			}
-			if j < len(src) && isDigit(src[j]) {
+			if j < len(src) && strutil.IsDigit(src[j]) {
 				i = j + 1
-				for i < len(src) && isDigit(src[i]) {
+				for i < len(src) && strutil.IsDigit(src[i]) {
 					i++
 				}
 			}
@@ -161,10 +161,10 @@ func Normalize(description string) string {
 				i++
 			}
 			b.WriteByte('?')
-		case isDigit(c) && (i == 0 || !isIdent(src[i-1])):
+		case strutil.IsDigit(c) && (i == 0 || !isIdent(src[i-1])):
 			i = consumeNumber(i)
 			b.WriteByte('?')
-		case (c == '-' || c == '+') && i+1 < len(src) && isDigit(src[i+1]) && (i == 0 || !isIdent(src[i-1])):
+		case (c == '-' || c == '+') && i+1 < len(src) && strutil.IsDigit(src[i+1]) && (i == 0 || !isIdent(src[i-1])):
 			i = consumeNumber(i + 1)
 			b.WriteByte('?')
 		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
@@ -341,7 +341,7 @@ func (d *Detector) Inspect(ctx context.Context, projectID int64, defaultEnv stri
 		fp := patternFingerprint(projectID, env, name, p.Shape)
 		title := sentryprotocol.Clamp(fmt.Sprintf("N+1 query in %s: %s", name, p.Shape), sentryprotocol.MaxName)
 		message := fmt.Sprintf("Transaction %q ran %d queries with the same shape (longest run %d, %.1f ms total): %s. Trace: %s",
-			name, p.Count, p.Streak, p.TotalMS, p.Shape, firstNonEmpty(tx.TraceID, "-"))
+			name, p.Count, p.Streak, p.TotalMS, p.Shape, strutil.FirstNonEmpty(tx.TraceID, "-"))
 		result, err := d.alerts.Issues.Upsert(ctx, projectID, fp, title, "NPlusOneQuery", message, name, "warning", env, release, seenAt)
 		if err != nil {
 			if d.alerts.Logger != nil {
@@ -425,13 +425,4 @@ func (d *Detector) notify(ctx context.Context, projectID int64, env string, resu
 		Timestamp:     result.Issue.LastSeen,
 		IssueURL:      issueURL,
 	})
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }

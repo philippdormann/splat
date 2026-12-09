@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/philippdormann/splat/internal/strutil"
 )
 
 // Batched project-list stats (Rustrak-style list_stats): two queries per
@@ -17,12 +19,12 @@ type MetricDelta struct {
 }
 
 type ProjectListStats struct {
-	Trend     []int64     `json:"trend"`
-	Events    MetricDelta `json:"events"`
-	NewIssues MetricDelta `json:"new_issues"`
-	OpenIssues int64      `json:"open_issues"`
-	FatalIssues int64     `json:"fatal_issues"`
-	TotalEvents int64     `json:"total_events"`
+	Trend       []int64     `json:"trend"`
+	Events      MetricDelta `json:"events"`
+	NewIssues   MetricDelta `json:"new_issues"`
+	OpenIssues  int64       `json:"open_issues"`
+	FatalIssues int64       `json:"fatal_issues"`
+	TotalEvents int64       `json:"total_events"`
 }
 
 func zeroStats() ProjectListStats {
@@ -41,7 +43,7 @@ func zeroStats() ProjectListStats {
 // a single cheap range query regardless of how many projects exist.
 func (s *Store) ProjectIDsWithIssueSeenSince(since time.Time) (map[int64]bool, error) {
 	out := map[int64]bool{}
-	rows, err := s.db.Query(`SELECT DISTINCT project_id FROM issues WHERE last_seen >= ?`, fmtTime(since))
+	rows, err := s.db.Query(`SELECT DISTINCT project_id FROM issues WHERE last_seen >= ?`, strutil.FormatTime(since))
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +97,7 @@ func (s *Store) ProjectListStats(ids []int64, periodHours int) (map[int64]Projec
 
 	// Query 1: event timestamps in the full 2-window span. Bucket in Go
 	// (timestamps are RFC3339 text in both dialects).
-	rows, err := s.db.Query(`SELECT project_id, timestamp FROM events WHERE project_id IN (`+placeholders+`) AND timestamp >= ?`, append(args, fmtTime(first))...)
+	rows, err := s.db.Query(`SELECT project_id, timestamp FROM events WHERE project_id IN (`+placeholders+`) AND timestamp >= ?`, append(args, strutil.FormatTime(first))...)
 	if err == nil {
 		for rows.Next() {
 			var pid int64
@@ -176,8 +178,8 @@ func (s *Store) ProjectListStats(ids []int64, periodHours int) (map[int64]Projec
 	// Query 4: new issues current vs previous window.
 	for _, pid := range ids {
 		var cur, prev int64
-		_ = s.db.QueryRow(`SELECT COUNT(*) FROM issues WHERE project_id = ? AND first_seen >= ?`, pid, fmtTime(currentStart)).Scan(&cur)
-		_ = s.db.QueryRow(`SELECT COUNT(*) FROM issues WHERE project_id = ? AND first_seen >= ? AND first_seen < ?`, pid, fmtTime(first), fmtTime(currentStart)).Scan(&prev)
+		_ = s.db.QueryRow(`SELECT COUNT(*) FROM issues WHERE project_id = ? AND first_seen >= ?`, pid, strutil.FormatTime(currentStart)).Scan(&cur)
+		_ = s.db.QueryRow(`SELECT COUNT(*) FROM issues WHERE project_id = ? AND first_seen >= ? AND first_seen < ?`, pid, strutil.FormatTime(first), strutil.FormatTime(currentStart)).Scan(&prev)
 		st := out[pid]
 		st.NewIssues.Current = cur
 		p := prev

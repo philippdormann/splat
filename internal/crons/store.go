@@ -2,9 +2,7 @@ package crons
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -17,6 +15,7 @@ import (
 	"github.com/philippdormann/splat/internal/notifications"
 	"github.com/philippdormann/splat/internal/projects"
 	"github.com/philippdormann/splat/internal/sentryprotocol"
+	"github.com/philippdormann/splat/internal/strutil"
 )
 
 // checkinRetentionDays is deliberately fixed: check-ins are operational
@@ -163,14 +162,20 @@ func (s *Store) Ingest(ctx context.Context, project *projects.Project, in *sentr
 	if err != nil {
 		return err
 	}
-	env := firstNonEmpty(in.Environment, project.DefaultEnvironment, "production")
+	env := strutil.FirstNonEmpty(in.Environment, project.DefaultEnvironment, "production")
 	state, err := s.ensureEnv(m.ID, env)
 	if err != nil {
 		return err
 	}
 
 	now := time.Now().UTC()
-	checkinID := firstNonEmpty(in.CheckInID, newID())
+	checkinID := in.CheckInID
+	if checkinID == "" {
+		var err error
+		if checkinID, err = strutil.NewID(); err != nil {
+			return err
+		}
+	}
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO monitor_checkins (monitor_id, environment, check_in_id, status, duration_ms, received_at, release)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`, m.ID, env, checkinID, status, in.Duration*1000, stamp(now), in.Release)
@@ -554,7 +559,7 @@ func (s *Store) reportIssue(ctx context.Context, m Monitor, state *EnvState, rea
 	if s.alerts.Issues == nil {
 		return
 	}
-	title := fmt.Sprintf("Cron monitor %s: %s in %s", firstNonEmpty(m.Name, m.Slug), strings.ReplaceAll(reason, "_", " "), state.Environment)
+	title := fmt.Sprintf("Cron monitor %s: %s in %s", strutil.FirstNonEmpty(m.Name, m.Slug), strings.ReplaceAll(reason, "_", " "), state.Environment)
 	message := fmt.Sprintf("Scheduled job %q (%s, %s) %s.", m.Slug, m.ScheduleValue, m.Timezone, strings.ReplaceAll(reason, "_", " "))
 	fp := "crons|" + strconv.FormatInt(m.ID, 10) + "|" + state.Environment
 	result, err := s.alerts.Issues.Upsert(ctx, m.ProjectID, fp, title, "CronMonitor", message, m.Slug, "error", state.Environment, "", at)
@@ -581,7 +586,7 @@ func (s *Store) reportIssue(ctx context.Context, m Monitor, state *EnvState, rea
 	s.alerts.Notifications.Evaluate(ctx, notifications.AlertEvent{
 		IssueID: result.Issue.ID, ProjectID: m.ProjectID, ProjectName: projectName,
 		Environment: state.Environment, ExceptionType: "CronMonitor", Message: message,
-		Level: result.Issue.Level,
+		Level:      result.Issue.Level,
 		EventCount: result.Issue.EventCount, IsNew: result.IsNew, Reopened: result.Reopened,
 		Status: string(result.Issue.Status), Timestamp: at, IssueURL: issueURL,
 	})
@@ -636,19 +641,4 @@ func stamp(t time.Time) string {
 		return ""
 	}
 	return t.UTC().Format(time.RFC3339Nano)
-}
-
-func newID() string {
-	buf := make([]byte, 16)
-	_, _ = rand.Read(buf)
-	return hex.EncodeToString(buf)
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }

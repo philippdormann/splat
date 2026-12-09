@@ -8,6 +8,7 @@
   import Dialog from "$lib/components/Dialog.svelte";
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import { toast } from "svelte-sonner";
+  import { now, formatRelative } from "$lib/time";
   import { Bot, Copy, Pencil, TriangleAlert } from "lucide-svelte";
 
   export let navigate: (to: string) => void;
@@ -184,14 +185,6 @@
     }
   }
 
-  function relTime(iso?: string): string {
-    if (!iso) return "never used";
-    const d = Date.now() - new Date(iso).getTime();
-    if (d < 60000) return "just now";
-    if (d < 3600000) return `${Math.round(d / 60000)}m ago`;
-    if (d < 86400000) return `${Math.round(d / 3600000)}h ago`;
-    return `${Math.round(d / 86400000)}d ago`;
-  }
 </script>
 
 <div class="mx-auto w-full max-w-2xl space-y-4">
@@ -261,7 +254,7 @@
               <div class="flex flex-wrap items-center justify-between gap-2 p-2 text-xs">
                 <span>
                   <span class="font-medium">{c.name}</span>
-                  <span class="block font-mono text-muted-foreground">{c.prefix}… · {c.scopes.join(", ")} · {projectScopeLabel(c)} · created {relTime(c.createdAt)} · used {relTime(c.lastUsedAt)}</span>
+                  <span class="block font-mono text-muted-foreground">{c.prefix}… · {c.scopes.join(", ")} · {projectScopeLabel(c)} · created {formatRelative(c.createdAt, $now)} · used {c.lastUsedAt ? formatRelative(c.lastUsedAt, $now) : "never used"}</span>
                 </span>
                 <span class="flex gap-2">
                   <Button size="sm" variant="outline" on:click={() => openEdit(c)}><Pencil class="size-3" /> Edit</Button>

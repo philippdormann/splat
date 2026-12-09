@@ -6,8 +6,6 @@ package ingestion
 import (
 	"compress/gzip"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,6 +29,7 @@ import (
 	"github.com/philippdormann/splat/internal/quotas"
 	"github.com/philippdormann/splat/internal/sentryprotocol"
 	"github.com/philippdormann/splat/internal/sessions"
+	"github.com/philippdormann/splat/internal/strutil"
 	"github.com/philippdormann/splat/internal/traces"
 )
 
@@ -346,7 +345,11 @@ func (h *Handler) Store(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ev.EventID == "" {
-		ev.EventID = newEventID()
+		var err error
+		if ev.EventID, err = strutil.NewID(); err != nil {
+			h.reject(w, "id_generation_failed", http.StatusInternalServerError, `{"error":"id generation failed"}`)
+			return
+		}
 	}
 	if h.ingestEvent(r.Context(), project, ev) != nil {
 		h.ingested()
@@ -465,12 +468,6 @@ func authKeyFromRequest(r *http.Request) string {
 	return r.URL.Query().Get("sentry_key")
 }
 
-func newEventID() string {
-	buf := make([]byte, 16)
-	rand.Read(buf)
-	return hex.EncodeToString(buf)
-}
-
 // ingestEvent persists one parsed Sentry event, groups it into an issue,
 // and evaluates it for notification. Errors are logged, not surfaced to the
 // client: the SDK fires-and-forgets, and a 5xx just trains it to retry the
@@ -511,7 +508,7 @@ func (h *Handler) ingestEvent(ctx context.Context, project *projects.Project, ev
 		Environment:     environment,
 		Release:         release,
 		Timestamp:       ts,
-		Message:         sentryprotocol.Clamp(firstNonEmpty(ev.Message.Text, excValue), sentryprotocol.MaxEventMessage),
+		Message:         sentryprotocol.Clamp(strutil.FirstNonEmpty(ev.Message.Text, excValue), sentryprotocol.MaxEventMessage),
 		ExceptionType:   sentryprotocol.Clamp(excType, sentryprotocol.MaxName),
 		ExceptionValue:  sentryprotocol.Clamp(excValue, sentryprotocol.MaxExceptionValue),
 		Culprit:         sentryprotocol.Clamp(culprit, sentryprotocol.MaxName),
@@ -536,7 +533,7 @@ func (h *Handler) ingestEvent(ctx context.Context, project *projects.Project, ev
 		ProjectName:   project.Name,
 		Environment:   environment,
 		ExceptionType: excType,
-		Message:       firstNonEmpty(excValue, ev.Message.Text),
+		Message:       strutil.FirstNonEmpty(excValue, ev.Message.Text),
 		Level:         result.Issue.Level,
 		EventCount:    result.Issue.EventCount,
 		IsNew:         result.IsNew,
@@ -553,8 +550,12 @@ func (h *Handler) ingestEvent(ctx context.Context, project *projects.Project, ev
 // issue's id for linking.
 func (h *Handler) SendTestEvent(ctx context.Context, project *projects.Project) (int64, error) {
 	ts := time.Now().UTC()
+	eventID, err := strutil.NewID()
+	if err != nil {
+		return 0, err
+	}
 	ev := &sentryprotocol.Event{
-		EventID:     newEventID(),
+		EventID:     eventID,
 		Timestamp:   json.RawMessage(strconv.Quote(ts.Format(time.RFC3339Nano))),
 		Level:       "error",
 		Platform:    "other",
@@ -592,31 +593,14 @@ func issueTitle(excType, excValue, message string) string {
 	switch {
 	case excType != "":
 		if excValue != "" {
-			return excType + ": " + truncate(excValue, 200)
+			return excType + ": " + strutil.Truncate(excValue, 200)
 		}
 		return excType
 	case message != "":
-		return truncate(message, 200)
+		return strutil.Truncate(message, 200)
 	default:
 		return "<unlabeled event>"
 	}
-}
-
-func truncate(s string, n int) string {
-	cut := sentryprotocol.Clamp(s, n)
-	if cut == s {
-		return s
-	}
-	return cut + "…"
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 func marshalOrNil(v any) []byte {

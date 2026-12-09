@@ -16,7 +16,6 @@ package apikeys
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
@@ -28,6 +27,7 @@ import (
 	"time"
 
 	"github.com/philippdormann/splat/internal/database"
+	"github.com/philippdormann/splat/internal/strutil"
 )
 
 const (
@@ -118,11 +118,6 @@ type Store struct{ db *database.DB }
 
 func NewStore(db *database.DB) *Store { return &Store{db: db} }
 
-func hashSecret(secret string) string {
-	sum := sha256.Sum256([]byte(secret))
-	return hex.EncodeToString(sum[:])
-}
-
 func newSecret() (string, error) {
 	buf := make([]byte, 24)
 	if _, err := rand.Read(buf); err != nil {
@@ -186,11 +181,6 @@ func isSubset(sub, super []string) bool {
 		}
 	}
 	return true
-}
-
-func encodeScopes(scopes []string) string {
-	b, _ := json.Marshal(scopes)
-	return string(b)
 }
 
 // CreateOptions describes a key to mint. Parent nil creates a root key;
@@ -309,14 +299,14 @@ func (s *Store) create(opts CreateOptions, createdBy sql.NullInt64) (Key, error)
 		err = s.db.QueryRow(`
 			INSERT INTO api_keys (name, key_hash, key_prefix, project_id, scopes, plugin_permissions, expires_at, created_by, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-			opts.Name, hashSecret(secret), secret[:12], project, encodeScopes(clean), encodeScopes(perms), opts.ExpiresAt, parent,
+			opts.Name, strutil.HashSecret(secret), secret[:12], project, strutil.EncodeScopes(clean), strutil.EncodeScopes(perms), opts.ExpiresAt, parent,
 			time.Now().UTC().Format(time.RFC3339Nano)).Scan(&id)
 	} else {
 		var res sql.Result
 		res, err = s.db.Exec(`
 			INSERT INTO api_keys (name, key_hash, key_prefix, project_id, scopes, plugin_permissions, expires_at, created_by, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			opts.Name, hashSecret(secret), secret[:12], project, encodeScopes(clean), encodeScopes(perms), opts.ExpiresAt, parent,
+			opts.Name, strutil.HashSecret(secret), secret[:12], project, strutil.EncodeScopes(clean), strutil.EncodeScopes(perms), opts.ExpiresAt, parent,
 			time.Now().UTC().Format(time.RFC3339Nano))
 		if err == nil {
 			id, err = res.LastInsertId()
@@ -422,7 +412,7 @@ func (s *Store) Validate(secret string) (Key, error) {
 	if secret == "" {
 		return Key{}, errors.New("empty secret")
 	}
-	want := hashSecret(secret)
+	want := strutil.HashSecret(secret)
 	rows, err := s.db.Query(`SELECT ` + keyCols + `, key_hash FROM api_keys WHERE revoked = 0`)
 	if err != nil {
 		return Key{}, err

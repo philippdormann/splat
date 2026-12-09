@@ -15,6 +15,7 @@
   import TablePagination from "$lib/components/TablePagination.svelte";
   import { toast } from "svelte-sonner";
   import { loadPersisted, savePersisted, isString, isStringIn } from "$lib/persisted";
+  import { now, formatRelative } from "$lib/time";
   import { FolderOpen, Plus, Trash2, MoreVertical, Search, TriangleAlert, LoaderCircle, ArrowUpDown } from "lucide-svelte";
 
   export let navigate: (path: string) => void;
@@ -118,15 +119,6 @@
     if (d === 0) return { text: "±0", bad: false };
     return { text: d > 0 ? `+${compact(d)}` : `−${compact(-d)}`, bad: d > 0 };
   }
-  function relTime(iso: string | undefined): string {
-    if (!iso) return "—";
-    const d = Date.now() - new Date(iso).getTime();
-    if (d < 60000) return "just now";
-    if (d < 3600000) return `${Math.round(d / 60000)}m ago`;
-    if (d < 86400000) return `${Math.round(d / 3600000)}h ago`;
-    return `${Math.round(d / 86400000)}d ago`;
-  }
-
   async function confirmDelete() {
     const ids = pendingDelete ? [pendingDelete.id] : [...selected];
     if (ids.length === 0) return;
@@ -297,7 +289,7 @@
               {#if p.stats}<TrendSparkline trend={p.stats.trend} health={h} label={`Issue activity: ${healthLabel(h)}`} />{/if}
             </div>
             <div role="cell" class="hidden w-28 shrink-0 text-right xl:block">
-              <span class="text-sm text-muted-foreground">{relTime(p.createdAt)}</span>
+              <span class="text-sm text-muted-foreground">{p.createdAt ? formatRelative(p.createdAt, $now) : "—"}</span>
             </div>
             <span role="cell"><DropdownMenu.Root>
               <DropdownMenu.Trigger class="flex size-8 items-center justify-center rounded-md hover:bg-muted" aria-label={`Actions for ${p.name}`}>

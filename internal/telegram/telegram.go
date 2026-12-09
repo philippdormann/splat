@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/philippdormann/splat/internal/strutil"
 )
 
 type Client struct {
@@ -49,7 +51,7 @@ func Format(a Alert) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "<b>%s</b> · %s\n", esc(kind), esc(a.ProjectName))
-	fmt.Fprintf(&b, "Environment: <code>%s</code>\n", esc(orDash(a.Environment)))
+	fmt.Fprintf(&b, "Environment: <code>%s</code>\n", esc(strutil.OrDash(a.Environment)))
 	fmt.Fprintf(&b, "<b>%s</b>\n", esc(a.ExceptionType))
 	if msg != "" {
 		fmt.Fprintf(&b, "%s\n", esc(msg))
@@ -59,13 +61,6 @@ func Format(a Alert) string {
 		fmt.Fprintf(&b, "%s", esc(a.IssueURL))
 	}
 	return b.String()
-}
-
-func orDash(s string) string {
-	if s == "" {
-		return "-"
-	}
-	return s
 }
 
 func esc(s string) string {

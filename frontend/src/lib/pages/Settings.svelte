@@ -8,6 +8,7 @@
   import Button from "$lib/components/button.svelte";
   import { toast } from "svelte-sonner";
   import { loadPersisted, savePersisted, isStringIn } from "$lib/persisted";
+  import { now, formatRelative } from "$lib/time";
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import Dialog from "$lib/components/Dialog.svelte";
   import { Bell, KeyRound, Database, SlidersHorizontal, ScrollText, Users, TriangleAlert, ShieldCheck, History, UserPlus, Copy, X, Mail, Trash2, Settings2, Pencil, Search, Loader2, Bot, Fingerprint } from "lucide-svelte";
@@ -569,13 +570,6 @@
     if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
     if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
     return String(n);
-  }
-  function relTime(iso: string): string {
-    const d = Date.now() - new Date(iso).getTime();
-    if (d < 60000) return "just now";
-    if (d < 3600000) return `${Math.round(d / 60000)}m ago`;
-    if (d < 86400000) return `${Math.round(d / 3600000)}h ago`;
-    return `${Math.round(d / 86400000)}d ago`;
   }
   function roleBadge(role: string): string {
     if (role === "admin") return "bg-primary text-primary-foreground";
@@ -1315,7 +1309,7 @@
                   </td>
                   <td class="px-2 py-2"><span class={`rounded-md px-2 py-0.5 text-xs font-medium ${roleBadge(u.role)}`}>{u.role}</span></td>
                   <td class="px-2 py-2 text-xs text-muted-foreground">active</td>
-                  <td class="px-2 py-2 text-xs text-muted-foreground">{u.lastLogin ? relTime(u.lastLogin) : "never"}</td>
+                  <td class="px-2 py-2 text-xs text-muted-foreground">{u.lastLogin ? formatRelative(u.lastLogin, $now) : "never"}</td>
                   <td class="px-2 py-2">
                     <select class="h-8 rounded-md border border-input bg-background px-2 text-xs" value={u.role} disabled={isLocked(u)} on:change={(e) => setRole(u, (e.target as HTMLSelectElement).value)} aria-label={`Change role for ${u.username}`}>
                       <option value="member">member</option>
@@ -1342,7 +1336,7 @@
               <div class="flex items-start justify-between gap-2">
                 <div class="min-w-0"><p class="truncate text-sm font-medium">{u.username}{#if u.username === meUsername}<span class="text-muted-foreground"> (you)</span>{/if}</p>
                 <p class="truncate font-mono text-xs text-muted-foreground">{u.email || "—"}</p>
-                <p class="text-xs text-muted-foreground">{u.lastLogin ? `last login ${relTime(u.lastLogin)}` : "never logged in"}</p>
+                <p class="text-xs text-muted-foreground">{u.lastLogin ? `last login ${formatRelative(u.lastLogin, $now)}` : "never logged in"}</p>
                 {#if u.passkeyCount > 0}<button class="text-left text-[11px] font-medium text-violet-700 hover:underline dark:text-violet-400" on:click={() => resetUserPasskeys(u.id, u.username)}>Passkey{u.passwordless ? " only" : ""} · reset</button>{/if}</div>
                 <span class={`shrink-0 rounded-md px-2 py-0.5 text-xs font-medium ${roleBadge(u.role)}`}>{u.role}</span>
               </div>
@@ -1375,7 +1369,7 @@
           {#each invitations.filter((i) => i.status === "pending") as inv}
             <li class="flex items-center justify-between gap-3 rounded-lg border p-3">
               <div class="min-w-0"><p class="truncate text-sm font-medium">{inv.email} <span class="font-mono text-xs text-muted-foreground">({inv.username})</span></p>
-              <p class="text-xs text-muted-foreground">expires {relTime(inv.expiresAt)} · <span class={`rounded px-1.5 py-0.5 text-[11px] font-medium ${roleBadge(inv.role)}`}>{inv.role}</span></p></div>
+              <p class="text-xs text-muted-foreground">expires {formatRelative(inv.expiresAt, $now)} · <span class={`rounded px-1.5 py-0.5 text-[11px] font-medium ${roleBadge(inv.role)}`}>{inv.role}</span></p></div>
               <span class="flex shrink-0 gap-1">
                 <Button size="sm" variant="outline" on:click={() => copyInvite(inv.token)} aria-label={`Copy invite for ${inv.email}`}><Copy class="size-4" /></Button>
                 <Button size="sm" variant="outline" on:click={() => revokeInvite(inv.token, inv.email)} aria-label={`Revoke invite for ${inv.email}`}><X class="size-4" /></Button>
@@ -1553,7 +1547,7 @@
           </dl>
           <div class="border-t pt-3 text-sm">
             {#if retention && retention.last_run?.status === "running"}<p class="flex items-center gap-2"><Loader2 class="size-3.5 animate-spin" /> Cleaning…</p>
-            {:else if retention && retention.next_run_at}<p>Next cleanup {relTime(retention.next_run_at)} · frees ~{formatBytes(storageSummary.frees_estimate)}</p>
+            {:else if retention && retention.next_run_at}<p>Next cleanup {formatRelative(retention.next_run_at, $now)} · frees ~{formatBytes(storageSummary.frees_estimate)}</p>
             {:else}<p class="text-muted-foreground">Retention keeps everything forever — nothing is ever cleaned.</p>{/if}
           </div>
         </CardUI.Content></CardUI.Root>

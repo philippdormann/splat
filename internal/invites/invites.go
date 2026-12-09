@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/philippdormann/splat/internal/database"
+	"github.com/philippdormann/splat/internal/strutil"
 )
 
 const TTL = 48 * time.Hour
@@ -36,10 +37,6 @@ type Invitation struct {
 type Store struct{ db *database.DB }
 
 func NewStore(db *database.DB) *Store { return &Store{db: db} }
-
-func normalizeEmail(email string) string {
-	return strings.ToLower(strings.TrimSpace(email))
-}
 
 func normalizeUsername(username string) string {
 	return strings.TrimSpace(username)
@@ -76,7 +73,7 @@ func IsAcceptable(status, expiresAt string, now time.Time) bool {
 }
 
 func (s *Store) Create(email, username, role string, invitedBy int64) (Invitation, error) {
-	email = normalizeEmail(email)
+	email = strutil.NormalizeEmail(email)
 	username = normalizeUsername(username)
 	role = strings.ToLower(strings.TrimSpace(role))
 	if role == "" {

@@ -7,6 +7,7 @@
   import Button from "$lib/components/button.svelte";
   import TwoFASetup from "$lib/components/TwoFASetup.svelte";
   import PasskeySettings from "$lib/components/PasskeySettings.svelte";
+  import { createCodeCopier } from "$lib/clipboard";
   import { toast } from "svelte-sonner";
   import { TriangleAlert, ShieldCheck, ShieldOff, KeyRound, Check } from "lucide-svelte";
 
@@ -16,7 +17,7 @@
   let freshCodes: string[] | null = null;
   let password = "";
   let busy = "";
-  let copied: Record<string, boolean> = {};
+  const { copied, copyCode } = createCodeCopier();
 
   async function load() {
     try {
@@ -66,15 +67,6 @@
     }
   }
 
-  async function copyCode(c: string) {
-    try {
-      await navigator.clipboard.writeText(c);
-      copied = { ...copied, [c]: true };
-      setTimeout(() => (copied = { ...copied, [c]: false }), 2000);
-    } catch {
-      // Clipboard unavailable: codes remain visible below.
-    }
-  }
 </script>
 
 <div class="mx-auto w-full max-w-2xl space-y-4">
@@ -158,7 +150,7 @@
                   on:click={() => copyCode(c)}
                 >
                   <span>{c}</span>
-                  {#if copied[c]}<Check class="size-4" />{:else}<span class="text-muted-foreground">copy</span>{/if}
+                  {#if $copied[c]}<Check class="size-4" />{:else}<span class="text-muted-foreground">copy</span>{/if}
                 </button>
               </li>
             {/each}
