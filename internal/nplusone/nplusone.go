@@ -343,6 +343,14 @@ func (d *Detector) Inspect(ctx context.Context, projectID int64, defaultEnv stri
 		message := fmt.Sprintf("Transaction %q ran %d queries with the same shape (longest run %d, %.1f ms total): %s. Trace: %s",
 			name, p.Count, p.Streak, p.TotalMS, p.Shape, strutil.FirstNonEmpty(tx.TraceID, "-"))
 		result, err := d.alerts.Issues.Upsert(ctx, projectID, fp, title, "NPlusOneQuery", message, name, "warning", env, release, seenAt)
+		if err == nil && tx.TraceID != "" {
+			// Structured trace reference for API/MCP clients; the
+			// free-text message keeps its "Trace: <id>" suffix.
+			if terr := d.alerts.Issues.SetLatestTraceID(result.Issue.ID, tx.TraceID); terr != nil && d.alerts.Logger != nil {
+				d.alerts.Logger.Error("n+1 issue trace id update failed", "error", terr, "project_id", projectID)
+			}
+			result.Issue.LatestTraceID = tx.TraceID
+		}
 		if err != nil {
 			if d.alerts.Logger != nil {
 				d.alerts.Logger.Error("n+1 issue upsert failed", "error", err, "project_id", projectID)

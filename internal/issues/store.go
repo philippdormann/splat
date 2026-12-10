@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/philippdormann/splat/internal/database"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -58,6 +59,29 @@ type Issue struct {
 	// issue back to unresolved (regressions, lapsed mutes) - the
 	// chronic-regressor signal shown during triage.
 	ReopenedCount int64
+	// LatestTraceID is the most recent trace id seen for this issue: the
+	// trace context of the latest ingested event, the originating trace
+	// of a detector-created issue (e.g. N+1), or a "Trace: <id>" suffix
+	// parsed from the exception value at upsert time. Empty when none is
+	// known. Exposed structurally so clients can call get_trace without
+	// regexing ExceptionValue.
+	LatestTraceID string
+}
+
+// traceIDInValueRE matches the "Trace: <id>" suffix the N+1 detector
+// embeds in its issue message. The token must be at least 8 characters so
+// ordinary prose ("Trace: not found") does not register as a trace id.
+var traceIDInValueRE = regexp.MustCompile(`Trace:\s*([A-Za-z0-9][A-Za-z0-9_-]{7,127})`)
+
+// TraceIDFromExceptionValue extracts a structured trace id from a
+// free-text exception value, or "" when it carries none. The exception
+// value itself is left unchanged for compatibility.
+func TraceIDFromExceptionValue(value string) string {
+	m := traceIDInValueRE.FindStringSubmatch(value)
+	if m == nil {
+		return ""
+	}
+	return strings.TrimRight(m[1], "-_")
 }
 
 // StatusDetails carries the Sentry-style resolution details used by the
@@ -98,8 +122,9 @@ type UpsertResult struct {
 // letting Postgres row locking serialize the same race.
 func (s *Store) Upsert(ctx context.Context, projectID int64, fingerprint string, title, excType, excValue, culprit, level, environment, release string, seenAt time.Time) (*UpsertResult, error) {
 	s.registerRelease(ctx, projectID, release, seenAt)
+	traceID := TraceIDFromExceptionValue(excValue)
 	if s.db.IsPostgres() {
-		return s.upsertPostgres(ctx, projectID, fingerprint, title, excType, excValue, culprit, level, environment, release, seenAt)
+		return s.upsertPostgres(ctx, projectID, fingerprint, title, excType, excValue, culprit, level, environment, release, seenAt, traceID)
 	}
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
@@ -110,7 +135,7 @@ func (s *Store) Upsert(ctx context.Context, projectID int64, fingerprint string,
 	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		return nil, err
 	}
-	issue, err := s.upsertTx(ctx, conn, projectID, fingerprint, title, excType, excValue, culprit, level, environment, release, seenAt)
+	issue, err := s.upsertTx(ctx, conn, projectID, fingerprint, title, excType, excValue, culprit, level, environment, release, seenAt, traceID)
 	if err != nil {
 		conn.ExecContext(ctx, "ROLLBACK")
 		return nil, err
@@ -119,6 +144,20 @@ func (s *Store) Upsert(ctx context.Context, projectID int64, fingerprint string,
 		return nil, err
 	}
 	return issue, nil
+}
+
+// SetLatestTraceID records traceID as the issue's most recent trace id.
+// Ingestion (from the event's trace context) and detectors (from the
+// originating transaction) call it explicitly; Upsert additionally parses
+// a "Trace: <id>" suffix from the exception value. An empty traceID is a
+// no-op so a trace-less occurrence never erases a known one.
+func (s *Store) SetLatestTraceID(issueID int64, traceID string) error {
+	traceID = strings.TrimSpace(traceID)
+	if traceID == "" || traceID == "-" {
+		return nil
+	}
+	_, err := s.db.Exec(`UPDATE issues SET latest_trace_id = ? WHERE id = ?`, traceID, issueID)
+	return err
 }
 
 // muteExpired reports whether a mute timestamp has lapsed as of now. Empty
@@ -218,7 +257,7 @@ func (s *Store) laterRelease(projectID int64, pinned, release string, seenAt tim
 // upsertPostgres is the Postgres variant of Upsert: one transaction, row
 // lock on the matching issue when it exists, INSERT ... RETURNING id when
 // it does not.
-func (s *Store) upsertPostgres(ctx context.Context, projectID int64, fingerprint, title, excType, excValue, culprit, level, environment, release string, seenAt time.Time) (*UpsertResult, error) {
+func (s *Store) upsertPostgres(ctx context.Context, projectID int64, fingerprint, title, excType, excValue, culprit, level, environment, release string, seenAt time.Time, traceID string) (*UpsertResult, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -235,9 +274,9 @@ func (s *Store) upsertPostgres(ctx context.Context, projectID int64, fingerprint
 	case errors.Is(err, sql.ErrNoRows):
 		var newID int64
 		if err := tx.QueryRowContext(ctx, `
-			INSERT INTO issues (project_id, fingerprint, title, exception_type, exception_value, culprit, level, status, event_count, user_count, first_seen, last_seen, environment, release)
-			VALUES (?, ?, ?, ?, ?, ?, ?, 'unresolved', 1, 0, ?, ?, ?, ?) RETURNING id`,
-			projectID, fingerprint, title, excType, excValue, culprit, level, seenStr, seenStr, environment, release).Scan(&newID); err != nil {
+			INSERT INTO issues (project_id, fingerprint, title, exception_type, exception_value, culprit, level, status, event_count, user_count, first_seen, last_seen, environment, release, latest_trace_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, 'unresolved', 1, 0, ?, ?, ?, ?, ?) RETURNING id`,
+			projectID, fingerprint, title, excType, excValue, culprit, level, seenStr, seenStr, environment, release, traceID).Scan(&newID); err != nil {
 			tx.Rollback()
 			return nil, fmt.Errorf("insert issue: %w", err)
 		}
@@ -275,9 +314,10 @@ func (s *Store) upsertPostgres(ctx context.Context, projectID int64, fingerprint
 			exception_value = ?,
 			culprit = ?,
 			environment = ?,
-			release = ?
+			release = ?,
+			latest_trace_id = CASE WHEN ? <> '' THEN ? ELSE latest_trace_id END
 		WHERE id = ?`,
-		seenStr, newStatus, mutedOut, mutedCountOut, resolvedOut, boolInt(resolvedNextOut), reopenedN, title, excValue, culprit, environment, release, id); err != nil {
+		seenStr, newStatus, mutedOut, mutedCountOut, resolvedOut, boolInt(resolvedNextOut), reopenedN, title, excValue, culprit, environment, release, traceID, traceID, id); err != nil {
 		tx.Rollback()
 		return nil, fmt.Errorf("update issue: %w", err)
 	}
@@ -293,7 +333,7 @@ func (s *Store) upsertPostgres(ctx context.Context, projectID int64, fingerprint
 	return &UpsertResult{Issue: issue, IsNew: false, Reopened: reopened}, nil
 }
 
-func (s *Store) upsertTx(ctx context.Context, conn *database.Conn, projectID int64, fingerprint string, title, excType, excValue, culprit, level, environment, release string, seenAt time.Time) (*UpsertResult, error) {
+func (s *Store) upsertTx(ctx context.Context, conn *database.Conn, projectID int64, fingerprint string, title, excType, excValue, culprit, level, environment, release string, seenAt time.Time, traceID string) (*UpsertResult, error) {
 	var id int64
 	var status string
 	var mutedUntil string
@@ -306,9 +346,9 @@ func (s *Store) upsertTx(ctx context.Context, conn *database.Conn, projectID int
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		res, err := conn.ExecContext(ctx, `
-			INSERT INTO issues (project_id, fingerprint, title, exception_type, exception_value, culprit, level, status, event_count, user_count, first_seen, last_seen, environment, release)
-			VALUES (?, ?, ?, ?, ?, ?, ?, 'unresolved', 1, 0, ?, ?, ?, ?)`,
-			projectID, fingerprint, title, excType, excValue, culprit, level, seenStr, seenStr, environment, release)
+			INSERT INTO issues (project_id, fingerprint, title, exception_type, exception_value, culprit, level, status, event_count, user_count, first_seen, last_seen, environment, release, latest_trace_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, 'unresolved', 1, 0, ?, ?, ?, ?, ?)`,
+			projectID, fingerprint, title, excType, excValue, culprit, level, seenStr, seenStr, environment, release, traceID)
 		if err != nil {
 			return nil, fmt.Errorf("insert issue: %w", err)
 		}
@@ -347,9 +387,10 @@ func (s *Store) upsertTx(ctx context.Context, conn *database.Conn, projectID int
 			exception_value = ?,
 			culprit = ?,
 			environment = ?,
-			release = ?
+			release = ?,
+			latest_trace_id = CASE WHEN ? <> '' THEN ? ELSE latest_trace_id END
 		WHERE id = ?`,
-		seenStr, newStatus, mutedOut, mutedCountOut, resolvedOut, boolInt(resolvedNextOut), reopenedN, title, excValue, culprit, environment, release, id)
+		seenStr, newStatus, mutedOut, mutedCountOut, resolvedOut, boolInt(resolvedNextOut), reopenedN, title, excValue, culprit, environment, release, traceID, traceID, id)
 	if err != nil {
 		return nil, fmt.Errorf("update issue: %w", err)
 	}
@@ -361,14 +402,14 @@ func (s *Store) upsertTx(ctx context.Context, conn *database.Conn, projectID int
 	return &UpsertResult{Issue: issue, IsNew: false, Reopened: reopened}, nil
 }
 
-const selectCols = `id, project_id, fingerprint, title, exception_type, exception_value, culprit, level, status, event_count, user_count, first_seen, last_seen, environment, release, muted_until, muted_until_count, resolved_in_release, reopened_count, resolved_in_next_release`
+const selectCols = `id, project_id, fingerprint, title, exception_type, exception_value, culprit, level, status, event_count, user_count, first_seen, last_seen, environment, release, muted_until, muted_until_count, resolved_in_release, reopened_count, resolved_in_next_release, latest_trace_id`
 
 func scan(row interface{ Scan(...any) error }) (*Issue, error) {
 	var iss Issue
 	var firstSeen, lastSeen, status, mutedUntil string
 	var resolvedInNext int64
 	if err := row.Scan(&iss.ID, &iss.ProjectID, &iss.Fingerprint, &iss.Title, &iss.ExceptionType, &iss.ExceptionValue,
-		&iss.Culprit, &iss.Level, &status, &iss.EventCount, &iss.UserCount, &firstSeen, &lastSeen, &iss.Environment, &iss.Release, &mutedUntil, &iss.MutedCount, &iss.ResolvedInRelease, &iss.ReopenedCount, &resolvedInNext); err != nil {
+		&iss.Culprit, &iss.Level, &status, &iss.EventCount, &iss.UserCount, &firstSeen, &lastSeen, &iss.Environment, &iss.Release, &mutedUntil, &iss.MutedCount, &iss.ResolvedInRelease, &iss.ReopenedCount, &resolvedInNext, &iss.LatestTraceID); err != nil {
 		return nil, err
 	}
 	iss.ResolvedInNextRelease = resolvedInNext != 0

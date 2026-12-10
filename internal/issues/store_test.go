@@ -645,3 +645,54 @@ func TestResolveInReleaseAndBulkResolveInRelease(t *testing.T) {
 		t.Fatalf("bulk explicit pin = %q (next=%v)", got.ResolvedInRelease, got.ResolvedInNextRelease)
 	}
 }
+
+// The "Trace: <id>" suffix detector issues carry in their exception value
+// is parsed into the structured LatestTraceID at upsert time; a later
+// trace-less occurrence must not erase it, and an explicit update wins.
+func TestUpsertStoresLatestTraceID(t *testing.T) {
+	db, projectID := newTestDB(t)
+	store := NewStore(db)
+	ctx := context.Background()
+	const trace1 = "0123456789abcdef0123456789abcdef"
+	const trace2 = "fedcba9876543210fedcba9876543210"
+
+	r1, err := store.Upsert(ctx, projectID, "fp-trace", "N+1", "NPlusOneQuery",
+		`Transaction "GET /x" ran 4 queries. Trace: `+trace1, "", "warning", "production", "", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r1.Issue.LatestTraceID != trace1 {
+		t.Fatalf("latest trace = %q, want %q", r1.Issue.LatestTraceID, trace1)
+	}
+
+	r2, err := store.Upsert(ctx, projectID, "fp-trace", "N+1", "NPlusOneQuery",
+		"no trace here", "", "warning", "production", "", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r2.Issue.LatestTraceID != trace1 {
+		t.Fatalf("trace-less upsert erased trace: %q, want %q", r2.Issue.LatestTraceID, trace1)
+	}
+
+	r3, err := store.Upsert(ctx, projectID, "fp-trace", "N+1", "NPlusOneQuery",
+		`Transaction "GET /x" ran 5 queries. Trace: `+trace2, "", "warning", "production", "", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r3.Issue.LatestTraceID != trace2 {
+		t.Fatalf("latest trace = %q, want %q", r3.Issue.LatestTraceID, trace2)
+	}
+
+	if err := store.SetLatestTraceID(r3.Issue.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := store.Get(r3.Issue.ID); got.LatestTraceID != trace2 {
+		t.Fatalf("empty SetLatestTraceID changed trace to %q", got.LatestTraceID)
+	}
+	if got := TraceIDFromExceptionValue("Trace: not a trace"); got != "" {
+		t.Fatalf("prose parsed as trace id: %q", got)
+	}
+	if got := TraceIDFromExceptionValue("Trace: -"); got != "" {
+		t.Fatalf("placeholder parsed as trace id: %q", got)
+	}
+}

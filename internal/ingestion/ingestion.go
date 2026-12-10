@@ -468,6 +468,20 @@ func authKeyFromRequest(r *http.Request) string {
 	return r.URL.Query().Get("sentry_key")
 }
 
+// traceIDFromEventContexts extracts contexts.trace.trace_id from a parsed
+// event, or "" when the SDK captured no distributed tracing info.
+func traceIDFromEventContexts(raw json.RawMessage) string {
+	var wrapper struct {
+		Trace struct {
+			TraceID string `json:"trace_id"`
+		} `json:"trace"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &wrapper) != nil {
+		return ""
+	}
+	return wrapper.Trace.TraceID
+}
+
 // ingestEvent persists one parsed Sentry event, groups it into an issue,
 // and evaluates it for notification. Errors are logged, not surfaced to the
 // client: the SDK fires-and-forgets, and a 5xx just trains it to retry the
@@ -497,6 +511,11 @@ func (h *Handler) ingestEvent(ctx context.Context, project *projects.Project, ev
 	if err != nil {
 		h.Logger.Error("issue upsert failed", "error", err, "project", project.Slug)
 		return nil
+	}
+	if traceID := traceIDFromEventContexts(ev.Contexts); traceID != "" {
+		if err := h.Issues.SetLatestTraceID(result.Issue.ID, traceID); err != nil {
+			h.Logger.Error("issue trace id update failed", "error", err, "project", project.Slug)
+		}
 	}
 
 	tagsJSON, _ := json.Marshal(ev.Tags)
