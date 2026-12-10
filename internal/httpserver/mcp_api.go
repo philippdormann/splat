@@ -455,12 +455,13 @@ func mcpToolError(id json.RawMessage, message string) mcpResponse {
 // --- tool catalog ---
 
 type mcpTool struct {
-	Write       bool           `json:"-"`
-	Method      string         `json:"-"`
-	Path        string         `json:"-"`
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	Schema      map[string]any `json:"inputSchema"`
+	Write       bool              `json:"-"`
+	Method      string            `json:"-"`
+	Path        string            `json:"-"`
+	Aliases     map[string]string `json:"-"`
+	Name        string            `json:"name"`
+	Description string            `json:"description"`
+	Schema      map[string]any    `json:"inputSchema"`
 }
 
 func mcpObject(props map[string]any, required ...string) map[string]any {
@@ -487,30 +488,60 @@ func mcpBool(description string) map[string]any {
 	return map[string]any{"type": "boolean", "description": description}
 }
 
+// The canonical project-id argument is `id` (the REST path parameter),
+// except on list_issues where the REST query parameter is `project`.
+// The other name is accepted as an alias so agents do not have to guess
+// which spelling a tool expects; the canonical name wins on conflict.
+const (
+	projectIDArgNote     = "Project id: canonical `id`; `project` is accepted as an alias."
+	projectFilterArgNote = "Project filter: canonical `project`; `id` is accepted as an alias."
+)
+
+var (
+	mcpProjectIDAliases     = map[string]string{"project": "id"}
+	mcpProjectFilterAliases = map[string]string{"id": "project"}
+)
+
+// mcpAliasedObject builds a schema where one argument may be given under
+// its canonical name or its alias: anyOf expresses that either suffices.
+func mcpAliasedObject(props map[string]any, canonical, alias string, otherRequired ...string) map[string]any {
+	schema := mcpObject(props, otherRequired...)
+	schema["anyOf"] = []any{
+		map[string]any{"required": []string{canonical}},
+		map[string]any{"required": []string{alias}},
+	}
+	return schema
+}
+
 var mcpTools = []mcpTool{
 	{
 		Name: "list_projects", Description: "List projects visible to the caller, with optional search, platform/activity filters and pagination.",
 		Method: http.MethodGet, Path: "/api/v1/projects",
 		Schema: mcpObject(map[string]any{
-			"query": mcpString("Filter by project name or slug."),
+			"query":    mcpString("Filter by project name or slug."),
 			"platform": mcpString("Comma-separated platform ids, e.g. python-django,node-express."),
-			"seen": mcpString("Keep projects with an issue seen in this window (24h, 7d, ... up to 90d)."),
-			"page": mcpInteger("1-based page, default 1."),
+			"seen":     mcpString("Keep projects with an issue seen in this window (24h, 7d, ... up to 90d)."),
+			"page":     mcpInteger("1-based page, default 1."),
 			"per_page": mcpInteger("Page size, default 25, max 100."),
 		}),
 	},
 	{
-		Name: "get_project", Description: "Get one project's settings, DSN and setup snippets.",
-		Method: http.MethodGet, Path: "/api/v1/projects/{id}",
-		Schema: mcpObject(map[string]any{"id": mcpInteger("Project id.")}, "id"),
+		Name: "get_project", Description: "Get one project's settings, DSN and setup snippets. " + projectIDArgNote,
+		Method: http.MethodGet, Path: "/api/v1/projects/{id}", Aliases: mcpProjectIDAliases,
+		Schema: mcpAliasedObject(map[string]any{
+			"id":      mcpInteger("Project id (canonical name)."),
+			"project": mcpInteger("Project id (alias for `id`)."),
+		}, "id", "project"),
 	},
 	{
-		Name: "list_issues", Description: "List issues with filters; results are limited to the caller's granted projects.",
-		Method: http.MethodGet, Path: "/api/v1/issues",
+		Name: "list_issues", Description: "List issues with filters; results are limited to the caller's granted projects. " + projectFilterArgNote,
+		Method: http.MethodGet, Path: "/api/v1/issues", Aliases: mcpProjectFilterAliases,
 		Schema: mcpObject(map[string]any{
 			"q": mcpString("Free-text search."), "status": mcpString("unresolved, resolved, ignored or muted."),
-			"environment": mcpString("Environment filter."), "project": mcpInteger("Project id filter."),
-			"page": mcpInteger("1-based page."), "per_page": mcpInteger("Page size, 10-200."),
+			"environment": mcpString("Environment filter."),
+			"project":     mcpInteger("Project id filter (canonical name)."),
+			"id":          mcpInteger("Project id filter (alias for `project`)."),
+			"page":        mcpInteger("1-based page."), "per_page": mcpInteger("Page size, 10-200."),
 			"sort": mcpString("Sort order."),
 		}),
 	},
@@ -518,40 +549,45 @@ var mcpTools = []mcpTool{
 		Name: "get_issue", Description: "Get an issue with stack trace, tags, breadcrumbs and notes. Large payloads are truncated.",
 		Method: http.MethodGet, Path: "/api/v1/issues/{id}",
 		Schema: mcpObject(map[string]any{
-			"id": mcpInteger("Issue id."), "event": mcpString("Optional event id to inspect."),
+			"id": mcpInteger("Issue id (not a project id)."), "event": mcpString("Optional event id to inspect."),
 		}, "id"),
 	},
 	{
-		Name: "list_project_logs", Description: "List stored log entries for a project.",
-		Method: http.MethodGet, Path: "/api/v1/projects/{id}/logs",
-		Schema: mcpObject(map[string]any{
-			"id":          mcpInteger("Project id."),
+		Name: "list_project_logs", Description: "List stored log entries for a project. " + projectIDArgNote,
+		Method: http.MethodGet, Path: "/api/v1/projects/{id}/logs", Aliases: mcpProjectIDAliases,
+		Schema: mcpAliasedObject(map[string]any{
+			"id":          mcpInteger("Project id (canonical name)."),
+			"project":     mcpInteger("Project id (alias for `id`)."),
 			"level":       mcpString("Level filter; comma-separated for several levels."),
 			"environment": mcpString("Environment filter; comma-separated for several."),
 			"q":           mcpString("Message substring search."),
 			"trace":       mcpString("Trace id filter; comma-separated for several."),
 			"attributes":  mcpString("Attribute filter, e.g. service:api status>400 dur:10..20 tags:[a,b]."),
 			"limit":       mcpInteger("Max entries."), "offset": mcpInteger("Offset."),
-		}, "id"),
+		}, "id", "project"),
 	},
 	{
-		Name: "list_project_traces", Description: "List recent transactions (traces) for a project.",
-		Method: http.MethodGet, Path: "/api/v1/projects/{id}/traces",
-		Schema: mcpObject(map[string]any{
-			"id": mcpInteger("Project id."), "limit": mcpInteger("Max transactions."),
-		}, "id"),
+		Name: "list_project_traces", Description: "List recent transactions (traces) for a project. " + projectIDArgNote,
+		Method: http.MethodGet, Path: "/api/v1/projects/{id}/traces", Aliases: mcpProjectIDAliases,
+		Schema: mcpAliasedObject(map[string]any{
+			"id": mcpInteger("Project id (canonical name)."), "project": mcpInteger("Project id (alias for `id`)."),
+			"limit": mcpInteger("Max transactions."),
+		}, "id", "project"),
 	},
 	{
-		Name: "get_trace", Description: "Get one transaction with its spans and events.",
-		Method: http.MethodGet, Path: "/api/v1/projects/{id}/traces/{traceId}",
-		Schema: mcpObject(map[string]any{
-			"id": mcpInteger("Project id."), "traceId": mcpString("Trace id."),
-		}, "id", "traceId"),
+		Name: "get_trace", Description: "Get one transaction with its spans and events. " + projectIDArgNote,
+		Method: http.MethodGet, Path: "/api/v1/projects/{id}/traces/{traceId}", Aliases: mcpProjectIDAliases,
+		Schema: mcpAliasedObject(map[string]any{
+			"id": mcpInteger("Project id (canonical name)."), "project": mcpInteger("Project id (alias for `id`)."),
+			"traceId": mcpString("Trace id."),
+		}, "id", "project", "traceId"),
 	},
 	{
-		Name: "list_releases", Description: "List releases and their crash-free health for a project.",
-		Method: http.MethodGet, Path: "/api/v1/projects/{id}/releases",
-		Schema: mcpObject(map[string]any{"id": mcpInteger("Project id.")}, "id"),
+		Name: "list_releases", Description: "List releases and their crash-free health for a project. " + projectIDArgNote,
+		Method: http.MethodGet, Path: "/api/v1/projects/{id}/releases", Aliases: mcpProjectIDAliases,
+		Schema: mcpAliasedObject(map[string]any{
+			"id": mcpInteger("Project id (canonical name)."), "project": mcpInteger("Project id (alias for `id`)."),
+		}, "id", "project"),
 	},
 	{
 		Name: "get_dashboard", Description: "Get fleet-wide dashboard stats and charts.",
@@ -559,17 +595,18 @@ var mcpTools = []mcpTool{
 		Schema: mcpObject(map[string]any{"range": mcpString("24h (default), 7d or 30d.")}),
 	},
 	{
-		Name: "get_project_overview", Description: "Get a project's event volume, top issues and session health.",
-		Method: http.MethodGet, Path: "/api/v1/projects/{id}/overview",
-		Schema: mcpObject(map[string]any{
-			"id": mcpInteger("Project id."), "period": mcpString("24h (default), 7d or 30d."),
-		}, "id"),
+		Name: "get_project_overview", Description: "Get a project's event volume, top issues and session health. " + projectIDArgNote,
+		Method: http.MethodGet, Path: "/api/v1/projects/{id}/overview", Aliases: mcpProjectIDAliases,
+		Schema: mcpAliasedObject(map[string]any{
+			"id": mcpInteger("Project id (canonical name)."), "project": mcpInteger("Project id (alias for `id`)."),
+			"period": mcpString("24h (default), 7d or 30d."),
+		}, "id", "project"),
 	},
 	{
 		Name: "set_issue_status", Write: true, Description: "Resolve, ignore, reopen or mute an issue.",
 		Method: http.MethodPost, Path: "/api/v1/issues/{id}/status",
 		Schema: mcpObject(map[string]any{
-			"id": mcpInteger("Issue id."), "status": mcpString("resolved, unresolved, ignored or muted."),
+			"id": mcpInteger("Issue id (not a project id)."), "status": mcpString("resolved, unresolved, ignored or muted."),
 			"mutedUntil": mcpString("RFC3339 timestamp for timed mute."), "mutedCount": mcpInteger("Mute the next N appearances."),
 			"resolveInRelease": mcpBool("Resolve in the next release instead."),
 		}, "id", "status"),
@@ -578,14 +615,14 @@ var mcpTools = []mcpTool{
 		Name: "add_issue_note", Write: true, Description: "Add a triage note to an issue.",
 		Method: http.MethodPost, Path: "/api/v1/issues/{id}/notes",
 		Schema: mcpObject(map[string]any{
-			"id": mcpInteger("Issue id."), "body": mcpString("Note text."),
+			"id": mcpInteger("Issue id (not a project id)."), "body": mcpString("Note text."),
 		}, "id", "body"),
 	},
 	{
 		Name: "delete_issue_note", Write: true, Description: "Delete a triage note from an issue.",
 		Method: http.MethodDelete, Path: "/api/v1/issues/{id}/notes/{noteId}",
 		Schema: mcpObject(map[string]any{
-			"id": mcpInteger("Issue id."), "noteId": mcpInteger("Note id."),
+			"id": mcpInteger("Issue id (not a project id)."), "noteId": mcpInteger("Note id."),
 		}, "id", "noteId"),
 	},
 	{
@@ -598,19 +635,22 @@ var mcpTools = []mcpTool{
 		}, "ids", "status"),
 	},
 	{
-		Name: "update_project", Write: true, Description: "Update a project's name, platform, environment, retention, logo or enabled flag.",
-		Method: http.MethodPatch, Path: "/api/v1/projects/{id}",
-		Schema: mcpObject(map[string]any{
-			"id": mcpInteger("Project id."), "name": mcpString("New name."),
+		Name: "update_project", Write: true, Description: "Update a project's name, platform, environment, retention, logo or enabled flag. " + projectIDArgNote,
+		Method: http.MethodPatch, Path: "/api/v1/projects/{id}", Aliases: mcpProjectIDAliases,
+		Schema: mcpAliasedObject(map[string]any{
+			"id": mcpInteger("Project id (canonical name)."), "project": mcpInteger("Project id (alias for `id`)."),
+			"name":               mcpString("New name."),
 			"defaultEnvironment": mcpString("New default environment."), "platform": mcpString("New platform id."),
 			"retentionDays": mcpInteger("Event retention in days."), "enabled": mcpBool("Enable or disable ingestion."),
 			"logo": mcpString("Logo as an http(s) URL or image data URI; empty string clears it."),
-		}, "id"),
+		}, "id", "project"),
 	},
 	{
-		Name: "send_test_event", Write: true, Description: "Send a synthetic error through the real ingestion pipeline to verify a project.",
-		Method: http.MethodPost, Path: "/api/v1/projects/{id}/test-event",
-		Schema: mcpObject(map[string]any{"id": mcpInteger("Project id.")}, "id"),
+		Name: "send_test_event", Write: true, Description: "Send a synthetic error through the real ingestion pipeline to verify a project. " + projectIDArgNote,
+		Method: http.MethodPost, Path: "/api/v1/projects/{id}/test-event", Aliases: mcpProjectIDAliases,
+		Schema: mcpAliasedObject(map[string]any{
+			"id": mcpInteger("Project id (canonical name)."), "project": mcpInteger("Project id (alias for `id`)."),
+		}, "id", "project"),
 	},
 }
 
@@ -642,15 +682,46 @@ func mcpPathArgs(path string) []string {
 	}
 }
 
+// normalizeMCPArgAliases folds each declared alias argument into its
+// canonical name and drops the alias, so it never leaks into the query
+// string or request body. The canonical name wins when both are given.
+func normalizeMCPArgAliases(tool mcpTool, args map[string]any) {
+	for alias, canonical := range tool.Aliases {
+		value, ok := args[alias]
+		if !ok {
+			continue
+		}
+		delete(args, alias)
+		if existing, present := args[canonical]; present && existing != nil && mcpValueString(existing) != "" {
+			continue
+		}
+		args[canonical] = value
+	}
+}
+
+func mcpToolAlias(tool mcpTool, canonical string) string {
+	for alias, canon := range tool.Aliases {
+		if canon == canonical {
+			return alias
+		}
+	}
+	return ""
+}
+
 // callMCPTool replays a tool call against the real JSON API with the
 // caller's Bearer token. Path placeholders come from arguments; the rest
 // become query parameters (reads) or the JSON body (writes).
 func (s *Server) callMCPTool(r *http.Request, tool mcpTool, args map[string]any) map[string]any {
+	normalizeMCPArgAliases(tool, args)
 	path := tool.Path
 	for _, key := range mcpPathArgs(tool.Path) {
 		value, ok := args[key]
 		if !ok || value == nil || mcpValueString(value) == "" {
-			return mcpToolErrorResult("invalid params: missing required argument " + key)
+			message := "invalid params: missing required argument " + key
+			if alias := mcpToolAlias(tool, key); alias != "" {
+				message += " (or its alias `" + alias + "`)"
+			}
+			return mcpToolErrorResult(message)
 		}
 		path = strings.ReplaceAll(path, "{"+key+"}", url.PathEscape(mcpValueString(value)))
 	}

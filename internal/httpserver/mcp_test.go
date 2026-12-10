@@ -12,6 +12,7 @@ import (
 
 	"github.com/philippdormann/splat/internal/auth"
 	"github.com/philippdormann/splat/internal/mcp"
+	"github.com/philippdormann/splat/internal/traces"
 )
 
 // mcpRPC sends a JSON-RPC message to /mcp with an optional Bearer token.
@@ -337,5 +338,127 @@ func TestMCPPerProjectScopesAndEditing(t *testing.T) {
 		`{"name":"Bad","projectIds":[`+itoa(alpha.ID)+`],"projectScopes":[{"projectId":`+itoa(beta.ID)+`,"scopes":["read"]}]}`)
 	if bad.Code != http.StatusBadRequest {
 		t.Fatalf("inconsistent project scope = %d %s", bad.Code, bad.Body.String())
+	}
+}
+
+// The project id argument is spelled `id` on most tools but `project` on
+// list_issues; both spellings must work everywhere a project id is taken,
+// and tools/list must say which name is canonical.
+func TestMCPProjectIDAlias(t *testing.T) {
+	s := mcpTestServer(t)
+	s.Traces = traces.NewStore(s.DB)
+	admin, err := s.Auth.CreateUser("admin", "password123", auth.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := sessionCookie(t, s.Auth, admin.ID)
+	if rec := postJSON(t, s, http.MethodPut, "/api/v1/settings/mcp", cookie, `{"enabled":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("enable = %d", rec.Code)
+	}
+	proj, err := s.Projects.Create("AliasProj", "aliasproj", "production", "", 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := s.DB.Exec(`INSERT INTO transactions
+		(event_id, project_id, name, trace_id, span_id, release, environment, start_timestamp, timestamp)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		"alias-event", proj.ID, "GET /checkout", "trace-alias", "root", "app@1.0.0", "production", stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Issues.Upsert(context.Background(), proj.ID, "fp-alias", "Bug", "E", "v", "", "error", "production", "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	rec := postJSON(t, s, http.MethodPost, "/api/v1/mcp/connections", cookie, `{"name":"Alias","scopes":["read"]}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create connection = %d %s", rec.Code, rec.Body.String())
+	}
+	var conn struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &conn); err != nil {
+		t.Fatal(err)
+	}
+
+	call := func(tool, args string) string {
+		t.Helper()
+		rec := mcpRPC(t, s, conn.Token,
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+tool+`","arguments":`+args+`}}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s = %d %s", tool, rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+	ok := func(tool, args, want string) {
+		t.Helper()
+		if body := call(tool, args); strings.Contains(body, `"isError":true`) || !strings.Contains(body, want) {
+			t.Fatalf("%s %s = %s, want success containing %q", tool, args, body, want)
+		}
+	}
+
+	// get_trace accepts the project id as `project` (the reported failure)
+	// and still accepts the canonical `id`.
+	ok("get_trace", `{"project":`+itoa(proj.ID)+`,"traceId":"trace-alias"}`, "trace-alias")
+	ok("get_trace", `{"id":`+itoa(proj.ID)+`,"traceId":"trace-alias"}`, "trace-alias")
+	// The canonical name wins when both are given.
+	ok("get_trace", `{"id":`+itoa(proj.ID)+`,"project":999999,"traceId":"trace-alias"}`, "trace-alias")
+	// Neither spelling: the error names both.
+	if body := call("get_trace", `{"traceId":"trace-alias"}`); !strings.Contains(body, "missing required argument id") || !strings.Contains(body, "alias `project`") {
+		t.Fatalf("get_trace without project id = %s", body)
+	}
+	// Other project-scoped tools take the alias too.
+	ok("get_project", `{"project":`+itoa(proj.ID)+`}`, "AliasProj")
+	ok("list_project_traces", `{"project":`+itoa(proj.ID)+`}`, "trace-alias")
+	// list_issues is the reverse: canonical `project`, alias `id`.
+	ok("list_issues", `{"project":`+itoa(proj.ID)+`}`, "Bug")
+	ok("list_issues", `{"id":`+itoa(proj.ID)+`}`, "Bug")
+
+	// tools/list advertises both spellings and states the canonical name.
+	toolsRec := mcpRPC(t, s, conn.Token, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	if toolsRec.Code != http.StatusOK {
+		t.Fatalf("tools/list = %d %s", toolsRec.Code, toolsRec.Body.String())
+	}
+	var listed struct {
+		Result struct {
+			Tools []struct {
+				Name        string `json:"name"`
+				Description string `json:"description"`
+				Schema      struct {
+					Properties map[string]any `json:"properties"`
+				} `json:"inputSchema"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(toolsRec.Body.Bytes(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]int{}
+	for i, tool := range listed.Result.Tools {
+		byName[tool.Name] = i
+	}
+	for toolName, canonical := range map[string]string{
+		"get_project":          "canonical `id`",
+		"list_project_logs":    "canonical `id`",
+		"list_project_traces":  "canonical `id`",
+		"get_trace":            "canonical `id`",
+		"list_releases":        "canonical `id`",
+		"get_project_overview": "canonical `id`",
+		"update_project":       "canonical `id`",
+		"send_test_event":      "canonical `id`",
+		"list_issues":          "canonical `project`",
+	} {
+		i, found := byName[toolName]
+		if !found {
+			t.Fatalf("tools/list is missing %s", toolName)
+		}
+		tool := listed.Result.Tools[i]
+		if !strings.Contains(tool.Description, canonical) {
+			t.Errorf("%s description = %q, want it to state %s", toolName, tool.Description, canonical)
+		}
+		for _, prop := range []string{"id", "project"} {
+			if _, found := tool.Schema.Properties[prop]; !found {
+				t.Errorf("%s schema is missing %q property", toolName, prop)
+			}
+		}
 	}
 }
