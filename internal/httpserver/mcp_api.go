@@ -605,12 +605,13 @@ var mcpTools = []mcpTool{
 		}, "id", "project"),
 	},
 	{
-		Name: "set_issue_status", Write: true, Description: "Resolve, ignore, reopen or mute an issue.",
+		Name: "set_issue_status", Write: true, Description: "Resolve, ignore, reopen or mute an issue. Returns the updated issue summary (id, status, statusDetails).",
 		Method: http.MethodPost, Path: "/api/v1/issues/{id}/status",
 		Schema: mcpObject(map[string]any{
 			"id": mcpInteger("Issue id (not a project id)."), "status": mcpString("resolved, unresolved, ignored or muted."),
 			"mutedUntil": mcpString("RFC3339 timestamp for timed mute."), "mutedCount": mcpInteger("Mute the next N appearances."),
-			"resolveInRelease": mcpBool("Resolve in the next release instead."),
+			"resolveInRelease": mcpBool("With status resolved: pin the resolve to the issue's current release (resolve in next release); only a later release reopens it."),
+			"inRelease":        mcpString("With status resolved: pin the resolve to this named release instead; only a later release reopens it."),
 		}, "id", "status"),
 	},
 	{
@@ -628,12 +629,14 @@ var mcpTools = []mcpTool{
 		}, "id", "noteId"),
 	},
 	{
-		Name: "bulk_update_issues", Write: true, Description: "Change the status of up to 100 issues at once.",
+		Name: "bulk_update_issues", Write: true, Description: "Change the status of up to 100 issues at once. Returns one updated issue summary (id, status, statusDetails) per issue under issues.",
 		Method: http.MethodPost, Path: "/api/v1/issues/bulk",
 		Schema: mcpObject(map[string]any{
 			"ids":        map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "1-100 issue ids."},
 			"status":     mcpString("resolved, unresolved, ignored or muted."),
 			"mutedUntil": mcpString("RFC3339 timestamp for timed mute."), "mutedCount": mcpInteger("Mute the next N appearances."),
+			"resolveInRelease": mcpBool("With status resolved: pin every resolve to each issue's current release (resolve in next release); only a later release reopens it."),
+			"inRelease":        mcpString("With status resolved: pin every resolve to this named release instead; only a later release reopens it."),
 		}, "ids", "status"),
 	},
 	{
@@ -710,6 +713,39 @@ func mcpToolAlias(tool mcpTool, canonical string) string {
 	return ""
 }
 
+// translateMCPResolvePin folds the status tools' flat release-pin
+// params (resolveInRelease, inRelease) into the statusDetails object
+// the HTTP status/bulk endpoints understand. Forwarded verbatim the
+// flat keys were ignored by the handlers, so a resolve-in-next-release
+// silently degraded to a plain resolve that reopened on the next event
+// in the same release. An explicit inRelease wins over
+// resolveInRelease, matching the HTTP handler, which passes the named
+// release through and only treats an empty one as "next release".
+func translateMCPResolvePin(args map[string]any) {
+	resolveInRelease, hasResolve := args["resolveInRelease"]
+	inRelease, hasInRelease := args["inRelease"]
+	if !hasResolve && !hasInRelease {
+		return
+	}
+	delete(args, "resolveInRelease")
+	delete(args, "inRelease")
+	details, _ := args["statusDetails"].(map[string]any)
+	if details == nil {
+		details = map[string]any{}
+	}
+	if s, ok := inRelease.(string); ok && s != "" {
+		details["inRelease"] = s
+	}
+	if b, ok := resolveInRelease.(bool); ok && b {
+		details["inNextRelease"] = true
+	}
+	if len(details) > 0 {
+		args["statusDetails"] = details
+	} else {
+		delete(args, "statusDetails")
+	}
+}
+
 // callMCPTool replays a tool call against the real JSON API with the
 // caller's Bearer token. Path placeholders come from arguments; the rest
 // become query parameters (reads) or the JSON body (writes).
@@ -726,6 +762,10 @@ func (s *Server) callMCPTool(r *http.Request, tool mcpTool, args map[string]any)
 			return mcpToolErrorResult(message)
 		}
 		path = strings.ReplaceAll(path, "{"+key+"}", url.PathEscape(mcpValueString(value)))
+	}
+
+	if tool.Name == "set_issue_status" || tool.Name == "bulk_update_issues" {
+		translateMCPResolvePin(args)
 	}
 
 	query := url.Values{}
