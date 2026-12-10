@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@fontsource-variable/oxanium": "5.3.1",
-    "@sentry/browser": "11.24.0",
+    "@sentry/browser": "11.26.0",
     "bits-ui": "2.24.0",
     "clsx": "2.1.1",
     "d3-scale": "4.0.3",
