@@ -71,6 +71,66 @@ func adminCookie(t *testing.T, s *Server) string {
 	return sessionCookie(t, s.Auth, admin.ID)
 }
 
+// TestIssuesListSparklineJustSeenIssue guards the list endpoint against
+// regressing to the all-zero sparkline reported live: an issue with an
+// event minutes ago must show a non-zero current-hour bucket.
+func TestIssuesListSparklineJustSeenIssue(t *testing.T) {
+	s, _, _, _ := fullTestServer(t)
+	p, err := s.Projects.Create("P", "p", "production", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seenAt := time.Now().UTC()
+	res, err := s.Issues.Upsert(context.Background(), p.ID, "fp-fresh", "Boom", "Boom", "x", "c", "error", "production", "1.0.0", seenAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two events: right now and two minutes ago. Depending on where the
+	// hour boundary falls they share the current bucket or straddle the
+	// last two, so the assertions below only assume the last two buckets.
+	for _, ev := range []struct {
+		id string
+		at time.Time
+	}{
+		{"fp-fresh-ev1", seenAt},
+		{"fp-fresh-ev2", seenAt.Add(-2 * time.Minute)},
+	} {
+		if err := s.Events.Insert(&events.Event{
+			EventID: ev.id, IssueID: res.Issue.ID, ProjectID: p.ID,
+			Environment: "production", Release: "1.0.0", Timestamp: ev.at,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cookie := adminCookie(t, s)
+
+	rec := get(t, s, "/api/v1/issues", cookie)
+	if rec.Code != 200 {
+		t.Fatalf("list = %d %s", rec.Code, rec.Body.String())
+	}
+	var out listResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Issues) != 1 {
+		t.Fatalf("want 1 issue, got %+v", out)
+	}
+	spark := out.Issues[0].Sparkline
+	if len(spark) != 24 {
+		t.Fatalf("sparkline has %d buckets, want 24 (%v)", len(spark), spark)
+	}
+	var total int64
+	for _, v := range spark {
+		total += v
+	}
+	if total == 0 {
+		t.Fatalf("sparkline is all zeros for an issue seen minutes ago: %v", spark)
+	}
+	if spark[22]+spark[23] != 2 {
+		t.Fatalf("just-seen events should land in the last two buckets, got %v", spark)
+	}
+}
+
 func TestIssuesListReleaseFilter(t *testing.T) {
 	s, _, _, _ := fullTestServer(t)
 	seedListIssues(t, s)

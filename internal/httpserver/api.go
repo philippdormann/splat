@@ -357,7 +357,13 @@ func (s *Server) apiIssuesList(w http.ResponseWriter, r *http.Request) {
 	for i, iss := range list {
 		ids[i] = iss.ID
 	}
-	sparklines, _ := s.Issues.Sparkline24h(ids)
+	sparklines, err := s.Issues.Sparkline24h(ids)
+	if err != nil {
+		// Sparklines are decorative; serve the page without them (null)
+		// rather than failing the list, but leave a trace.
+		s.Logger.Error("issue sparklines", "error", err)
+		sparklines = nil
+	}
 
 	rows := make([]map[string]any, 0, len(list))
 	for _, iss := range list {

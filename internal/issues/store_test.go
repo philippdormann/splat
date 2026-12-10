@@ -261,6 +261,27 @@ func TestListFilterByLastSeenRelease(t *testing.T) {
 	}
 }
 
+func TestSparklineBucketIndex(t *testing.T) {
+	const current = int64(500000)
+	cases := []struct {
+		bucketHour int64
+		wantIdx    int
+		wantOK     bool
+	}{
+		{current, 23, true},      // current (partial) hour is the rightmost bar
+		{current - 1, 22, true},  //
+		{current - 23, 0, true},  // oldest visible hour
+		{current - 24, 0, false}, // just outside the window
+		{current + 1, 0, false},  // future-dated event (skewed client clock)
+	}
+	for _, c := range cases {
+		idx, ok := sparklineBucketIndex(c.bucketHour, current)
+		if ok != c.wantOK || (ok && idx != c.wantIdx) {
+			t.Errorf("bucketHour %d: got (%d, %v), want (%d, %v)", c.bucketHour, idx, ok, c.wantIdx, c.wantOK)
+		}
+	}
+}
+
 func TestUpsertMutedIssueStaysMuted(t *testing.T) {
 	db, projectID := newTestDB(t)
 	store := NewStore(db)

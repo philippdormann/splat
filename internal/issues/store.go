@@ -551,10 +551,30 @@ func (s *Store) NewSince(projectID int64, since time.Time, until *time.Time, lim
 	return out, rows.Err()
 }
 
+// sparklineBucketIndex maps an epoch hour to a sparkline slot: index 23 is
+// the current (partial) hour, index 0 is 23 hours ago. Hours outside the
+// last 24 clock hours (older events, or future-dated ones from skewed
+// client clocks) report ok=false so the caller drops them.
+func sparklineBucketIndex(bucketHour, currentHour int64) (int, bool) {
+	idx := 23 - (currentHour - bucketHour)
+	if idx < 0 || idx > 23 {
+		return 0, false
+	}
+	return int(idx), true
+}
+
 // Sparkline24h returns, per issue id, 24 hourly event counts covering the
-// last 24 hours (oldest hour first, zero-filled where an hour had no
+// last 24 clock hours (oldest hour first, zero-filled where an hour had no
 // events) - one batched query for however many issues are on the current
 // page, rather than one query per row.
+//
+// Buckets are epoch hours (Unix seconds / 3600), computed in SQL and mapped
+// to slots in Go. The previous version compared hour-label strings produced
+// by the database against labels formatted from time.Now().UTC() in Go; on
+// Postgres, to_char on a timestamptz renders in the session timezone, so
+// with a non-UTC database timezone the current hour's label fell outside
+// the Go map and every just-seen issue rendered as 24 zero buckets. Epoch
+// hours are absolute on both backends, so no label formatting is involved.
 func (s *Store) Sparkline24h(ids []int64) (map[int64][]int64, error) {
 	out := make(map[int64][]int64, len(ids))
 	if len(ids) == 0 {
@@ -565,15 +585,11 @@ func (s *Store) Sparkline24h(ids []int64) (map[int64][]int64, error) {
 	}
 
 	now := time.Now().UTC()
-	since := now.Add(-24 * time.Hour)
-	const hourFormat = "2006-01-02 15"
-	// Index 23 must be the current (partial) hour, not the one before it -
-	// bucket i holds events from (23-i) hours ago, so "now" always lands in
-	// the last, rightmost bar instead of silently matching no bucket at all.
-	bucketIndex := make(map[string]int, 24)
-	for i := 0; i < 24; i++ {
-		bucketIndex[now.Add(-time.Duration(23-i)*time.Hour).Format(hourFormat)] = i
-	}
+	currentHour := now.Unix() / 3600
+	// Query a little wider than the visible window (and absorb any
+	// text-comparison fuzz at the boundary); sparklineBucketIndex drops
+	// buckets outside the last 24 clock hours.
+	since := now.Add(-25 * time.Hour)
 
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
 	args := make([]any, 0, len(ids)+1)
@@ -582,9 +598,9 @@ func (s *Store) Sparkline24h(ids []int64) (map[int64][]int64, error) {
 	}
 	args = append(args, since.Format(time.RFC3339Nano))
 
-	bucketExpr := `strftime('%Y-%m-%d %H', timestamp)`
+	bucketExpr := `CAST(strftime('%s', timestamp) AS INTEGER) / 3600`
 	if s.db.IsPostgres() {
-		bucketExpr = `to_char(timestamp::timestamptz, 'YYYY-MM-DD HH24')`
+		bucketExpr = `CAST(FLOOR(EXTRACT(EPOCH FROM timestamp::timestamptz) / 3600) AS BIGINT)`
 	}
 	query := fmt.Sprintf(`
 		SELECT issue_id, %s AS bucket, COUNT(*)
@@ -597,12 +613,15 @@ func (s *Store) Sparkline24h(ids []int64) (map[int64][]int64, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var issueID int64
-		var bucket string
+		var bucketHour sql.NullInt64
 		var count int64
-		if err := rows.Scan(&issueID, &bucket, &count); err != nil {
+		if err := rows.Scan(&issueID, &bucketHour, &count); err != nil {
 			return nil, err
 		}
-		if idx, ok := bucketIndex[bucket]; ok {
+		if !bucketHour.Valid {
+			continue
+		}
+		if idx, ok := sparklineBucketIndex(bucketHour.Int64, currentHour); ok {
 			if counts, ok := out[issueID]; ok {
 				counts[idx] = count
 			}
