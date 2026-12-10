@@ -692,7 +692,7 @@ func (s *Server) apiIssueSetStatus(w http.ResponseWriter, r *http.Request) {
 		} else {
 			s.enqueueClose(id)
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		s.writeIssueStatusOK(w, id)
 		return
 	}
 	if status == issues.StatusMuted {
@@ -712,7 +712,7 @@ func (s *Server) apiIssueSetStatus(w http.ResponseWriter, r *http.Request) {
 		if err := s.Issues.SetMuted(id, until, input.MutedCount); err != nil {
 			s.Logger.Error("set issue muted", "error", err)
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		s.writeIssueStatusOK(w, id)
 		return
 	}
 	if err := s.Issues.SetStatus(id, status); err != nil {
@@ -720,7 +720,42 @@ func (s *Server) apiIssueSetStatus(w http.ResponseWriter, r *http.Request) {
 	} else if status == issues.StatusResolved {
 		s.enqueueClose(id)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	s.writeIssueStatusOK(w, id)
+}
+
+// issueSummaryJSON is the compact postcondition returned by the single
+// and bulk status endpoints: id, status and statusDetails, so a caller
+// (notably an MCP agent) can verify the transition - including a
+// release pin - without a second fetch.
+func issueSummaryJSON(iss *issues.Issue) map[string]any {
+	return map[string]any{
+		"id":            iss.ID,
+		"status":        string(iss.Status),
+		"statusDetails": statusDetailsJSON(iss),
+	}
+}
+
+// statusDetailsJSON renders an issue's Sentry-style resolution details.
+// InNextRelease is reported only while the issue is resolved with a
+// next-release pin; a named-release pin reports InRelease instead.
+func statusDetailsJSON(iss *issues.Issue) issues.StatusDetails {
+	return issues.StatusDetails{
+		InNextRelease: iss.Status == issues.StatusResolved && iss.ResolvedInNextRelease,
+		InRelease:     iss.ResolvedInRelease,
+	}
+}
+
+// writeIssueStatusOK answers a successful single-issue status change
+// with ok plus the updated issue summary. A failed re-read (the update
+// itself already logged any error) degrades to the bare ok.
+func (s *Server) writeIssueStatusOK(w http.ResponseWriter, id int64) {
+	body := map[string]any{"ok": true}
+	if iss, err := s.Issues.Get(id); err == nil {
+		body["issue"] = issueSummaryJSON(iss)
+	} else {
+		s.Logger.Error("reload issue for status response", "error", err, "issue", id)
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 func issueNoteJSON(n issues.Note) map[string]any {
@@ -877,7 +912,19 @@ func (s *Server) apiIssuesBulk(w http.ResponseWriter, r *http.Request) {
 	} else if status == issues.StatusResolved {
 		s.enqueueClose(input.IDs...)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	// Answer with ok plus one summary per touched issue, in request
+	// order, so callers can verify every transition (release pins
+	// included) without re-reading each issue.
+	summaries := make([]map[string]any, 0, len(input.IDs))
+	for _, id := range input.IDs {
+		iss, err := s.Issues.Get(id)
+		if err != nil {
+			s.Logger.Error("reload issue for bulk status response", "error", err, "issue", id)
+			continue
+		}
+		summaries = append(summaries, issueSummaryJSON(iss))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "issues": summaries})
 }
 
 func (s *Server) apiIssuesMerge(w http.ResponseWriter, r *http.Request) {
@@ -935,10 +982,7 @@ func issueJSON(iss *issues.Issue) map[string]any {
 		"reopenedCount":   iss.ReopenedCount,
 		"mutedUntil":      mutedUntil,
 		"mutedUntilCount": iss.MutedCount,
-		"statusDetails": issues.StatusDetails{
-			InNextRelease: iss.Status == issues.StatusResolved && iss.ResolvedInNextRelease,
-			InRelease:     iss.ResolvedInRelease,
-		},
+		"statusDetails":   statusDetailsJSON(iss),
 	}
 }
 

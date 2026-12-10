@@ -1977,7 +1977,7 @@
         },
         "responses": {
           "200": {
-            "description": "Updated."
+            "description": "Updated. Body carries ok plus one issue summary (id, status, statusDetails) per touched issue under issues, in request order."
           }
         }
       }
@@ -2110,7 +2110,7 @@
         },
         "responses": {
           "200": {
-            "description": "Updated."
+            "description": "Updated. Body carries ok plus the updated issue summary (id, status, statusDetails) under issue."
           }
         }
       }
