@@ -24,22 +24,25 @@ const checkinRetentionDays = 90
 
 var ErrNotFound = errors.New("cron monitor not found")
 
-// Monitor is one scheduled job in a project.
+// Monitor is one scheduled job in a project. The JSON tags are the API
+// representation (embedded in MonitorView): without them encoding/json
+// emits the Go field names (PascalCase), which the dashboard - expecting
+// camelCase like every other endpoint - cannot read.
 type Monitor struct {
-	ID                int64
-	ProjectID         int64
-	Slug              string
-	Name              string
-	ScheduleType      string
-	ScheduleValue     string
-	Timezone          string
-	CheckinMargin     int // grace period in minutes
-	MaxRuntime        int // minutes; 0 disables the in_progress watchdog
-	FailureTolerance  int // consecutive failures allowed before an issue opens
-	RecoveryTolerance int // consecutive successes required to resolve it
-	MutedUntil        time.Time
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	ID                int64     `json:"id"`
+	ProjectID         int64     `json:"projectId"`
+	Slug              string    `json:"slug"`
+	Name              string    `json:"name"`
+	ScheduleType      string    `json:"scheduleType"`
+	ScheduleValue     string    `json:"scheduleValue"`
+	Timezone          string    `json:"timezone"`
+	CheckinMargin     int       `json:"checkinMargin"`     // grace period in minutes
+	MaxRuntime        int       `json:"maxRuntime"`        // minutes; 0 disables the in_progress watchdog
+	FailureTolerance  int       `json:"failureTolerance"`  // consecutive failures allowed before an issue opens
+	RecoveryTolerance int       `json:"recoveryTolerance"` // consecutive successes required to resolve it
+	MutedUntil        time.Time `json:"mutedUntil"`
+	CreatedAt         time.Time `json:"createdAt"`
+	UpdatedAt         time.Time `json:"updatedAt"`
 }
 
 // EnvState is the per-environment watchdog state of a monitor.

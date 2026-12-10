@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/philippdormann/splat/internal/auth"
@@ -32,6 +33,12 @@ func TestProjectCronsAPI(t *testing.T) {
 	if created.ID == 0 || created.Slug != "nightly" || created.NextRunAt == "" || created.Timezone != "Europe/Berlin" {
 		t.Fatalf("created = %+v", created)
 	}
+	// The dashboard reads camelCase keys; Go's decoder matches field names
+	// case-insensitively, so assert the wire format directly - a bare
+	// Monitor struct once serialized as PascalCase and broke the UI.
+	if body := rec.Body.String(); !strings.Contains(body, `"slug":"nightly"`) || strings.Contains(body, `"Slug"`) {
+		t.Fatalf("create body not camelCase: %s", body)
+	}
 
 	rec = get(t, s, base, cookie)
 	if rec.Code != http.StatusOK {
@@ -43,6 +50,9 @@ func TestProjectCronsAPI(t *testing.T) {
 	jsonUnmarshal(t, rec.Body.Bytes(), &list)
 	if len(list) != 1 || list[0].ID != created.ID {
 		t.Fatalf("list = %+v", list)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, `"scheduleType":"crontab"`) || strings.Contains(body, `"ScheduleType"`) {
+		t.Fatalf("list body not camelCase: %s", body)
 	}
 
 	item := base + "/" + itoa(created.ID)
