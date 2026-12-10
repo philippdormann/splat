@@ -708,3 +708,106 @@ func TestMCPGetIssuePreservesNotesWithinCap(t *testing.T) {
 		t.Fatalf("truncatedFields = %v, want it to name events", payload.TruncatedFields)
 	}
 }
+
+func TestMCPGetTraceDescriptionDocumentsSummaryAndSpanIDs(t *testing.T) {
+	tool, ok := mcpToolByName["get_trace"]
+	if !ok {
+		t.Fatal("get_trace tool missing")
+	}
+	for _, want := range []string{"spanId", "parentSpanId", "summary", "byOp", "dbByDescription", "repeated", "byProcedure", "orpc."} {
+		if !strings.Contains(tool.Description, want) {
+			t.Errorf("get_trace description missing %q: %s", want, tool.Description)
+		}
+	}
+}
+
+func TestMCPGetTraceIncludesSummary(t *testing.T) {
+	s := mcpTestServer(t)
+	s.Traces = traces.NewStore(s.DB)
+	admin, err := s.Auth.CreateUser("admin", "password123", auth.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := sessionCookie(t, s.Auth, admin.ID)
+	if rec := postJSON(t, s, http.MethodPut, "/api/v1/settings/mcp", cookie, `{"enabled":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("enable mcp = %d %s", rec.Code, rec.Body.String())
+	}
+	p, err := s.Projects.Create("Traces", "mcp-trace-summary", "production", "go", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	stamp := now.UTC().Format(time.RFC3339Nano)
+	res, err := s.DB.Exec(`INSERT INTO transactions
+		(event_id, project_id, name, trace_id, span_id, start_timestamp, timestamp)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		"mcp-summary-event", p.ID, "POST /batch", "trace-mcp-summary", "root-span", stamp, stamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	txnID, err := res.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := []struct{ spanID, parentID, op, description string }{
+		{"proc-a", "root-span", "orpc.listUsers", "listUsers"},
+		{"db-1", "proc-a", "db.query", "SELECT * FROM users WHERE id = ?"},
+		{"db-2", "proc-a", "db.query", "SELECT * FROM users WHERE id = ?"},
+		{"db-3", "proc-a", "db.query", "SELECT * FROM users WHERE id = ?"},
+		{"db-4", "proc-a", "db.query", "SELECT * FROM orders WHERE id = ?"},
+	}
+	for _, row := range rows {
+		if _, err := s.DB.Exec(`INSERT INTO spans
+			(transaction_id, project_id, trace_id, span_id, parent_span_id, op, description, start_timestamp, timestamp)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			txnID, p.ID, "trace-mcp-summary", row.spanID, row.parentID, row.op, row.description, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	key, err := s.APIKeys.Create("assistant", sql.NullInt64{}, []string{"read"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := mcpRPC(t, s, key.Secret,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_trace","arguments":{"id":`+itoa(p.ID)+`,"traceId":"trace-mcp-summary"}}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get_trace = %d %s", rec.Code, rec.Body.String())
+	}
+	var rpc struct {
+		Result struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+			IsError bool `json:"isError"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &rpc); err != nil || len(rpc.Result.Content) != 1 || rpc.Result.IsError {
+		t.Fatalf("get_trace response = %s (err %v)", rec.Body.String(), err)
+	}
+	var trace struct {
+		Spans   []map[string]any `json:"spans"`
+		Summary struct {
+			Repeated []struct {
+				Description string `json:"description"`
+				Count       int    `json:"count"`
+			} `json:"repeated"`
+			ByProcedure []struct {
+				Procedure string `json:"procedure"`
+				DBCount   int    `json:"dbCount"`
+			} `json:"byProcedure"`
+		} `json:"summary"`
+	}
+	if err := json.Unmarshal([]byte(rpc.Result.Content[0].Text), &trace); err != nil {
+		t.Fatalf("get_trace text is not trace JSON: %v (%s)", err, rpc.Result.Content[0].Text)
+	}
+	if len(trace.Spans) != len(rows) {
+		t.Fatalf("raw spans = %d, want %d unchanged", len(trace.Spans), len(rows))
+	}
+	if len(trace.Summary.Repeated) != 1 || trace.Summary.Repeated[0].Description != "SELECT * FROM users WHERE id = ?" || trace.Summary.Repeated[0].Count != 3 {
+		t.Fatalf("summary.repeated = %+v, want the users query x3 only", trace.Summary.Repeated)
+	}
+	if len(trace.Summary.ByProcedure) != 1 || trace.Summary.ByProcedure[0].Procedure != "orpc.listUsers" || trace.Summary.ByProcedure[0].DBCount != 4 {
+		t.Fatalf("summary.byProcedure = %+v, want orpc.listUsers with 4 DB spans", trace.Summary.ByProcedure)
+	}
+}

@@ -577,7 +577,7 @@ var mcpTools = []mcpTool{
 		}, "id", "project"),
 	},
 	{
-		Name: "get_trace", Description: "Get one transaction with its spans and events. " + projectIDArgNote,
+		Name: "get_trace", Description: "Get one transaction with its spans and events. " + projectIDArgNote + " Includes a server-side summary (byOp op counts, dbByDescription DB counts by op+description, repeated = the >=3 subset, byProcedure per-procedure splits attributed by walking parentSpanId to the orpc.<procedure> ancestor or root operation) so callers need not count spans themselves; the raw spans array is unchanged. Span objects use camelCase spanId and parentSpanId fields (plus op and description) to link each span to its parent.",
 		Method: http.MethodGet, Path: "/api/v1/projects/{id}/traces/{traceId}", Aliases: mcpProjectIDAliases,
 		Schema: mcpAliasedObject(map[string]any{
 			"id": mcpInteger("Project id (canonical name)."), "project": mcpInteger("Project id (alias for `id`)."),
