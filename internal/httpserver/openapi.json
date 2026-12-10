@@ -463,6 +463,10 @@
               },
               "release": {
                 "type": "string"
+              },
+              "latestTraceId": {
+                "type": "string",
+                "description": "Most recent trace id stored for the issue (from an event trace context or a detector), or empty when none is known. Use with get_trace."
               }
             }
           },
@@ -588,10 +592,22 @@
             }
           },
           "traceId": {
-            "type": "string"
+            "type": "string",
+            "description": "Trace id of the selected event, falling back to latestTraceId when the event carries none."
           },
           "traceURL": {
             "type": "string"
+          },
+          "latestTraceId": {
+            "type": "string",
+            "description": "Most recent trace id known for the issue, resolved server-side from event trace contexts, the stored latest trace id, or a Trace: suffix in the exception value. Use with get_trace."
+          },
+          "exampleTraceIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Up to five distinct trace ids for the issue, most recent first."
           }
         }
       },

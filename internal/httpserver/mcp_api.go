@@ -546,7 +546,7 @@ var mcpTools = []mcpTool{
 		}),
 	},
 	{
-		Name: "get_issue", Description: "Get an issue with stack trace, tags, breadcrumbs and notes. Large payloads shrink bulky fields first (named in truncatedFields); core issue fields and notes are preserved.",
+		Name: "get_issue", Description: "Get an issue with stack trace, tags, breadcrumbs and notes. latestTraceId/exampleTraceIds are structured trace references for get_trace. Large payloads shrink bulky fields first (named in truncatedFields); core issue fields and notes are preserved.",
 		Method: http.MethodGet, Path: "/api/v1/issues/{id}",
 		Schema: mcpObject(map[string]any{
 			"id": mcpInteger("Issue id (not a project id)."), "event": mcpString("Optional event id to inspect."),

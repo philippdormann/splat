@@ -429,16 +429,31 @@ func (s *Server) apiIssueDetail(w http.ResponseWriter, r *http.Request) {
 	eventID := r.URL.Query().Get("event")
 	event, err = s.resolveIssueEvent(issue.ID, eventID)
 	if err != nil {
-		// Issue with no events yet (possible right after grouping edge
-		// cases): return the issue without event detail.
+		// Issue with no events yet (detector-created issues such as N+1
+		// never get an event row): return the issue without event detail,
+		// but keep notes and the structured trace reference, which are
+		// the fields clients need most for these issues.
+		latestTraceID, exampleTraceIDs := issueTraceIDs(issue, nil, "")
+		ij := issueJSON(issue)
+		ij["latestTraceId"] = latestTraceID
+		traceTmpl := ""
+		if s.Tracing != nil {
+			traceTmpl, _ = s.Tracing.GetURLTemplate()
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"issue":       issueJSON(issue),
-			"project":     map[string]any{"id": project.ID, "name": project.Name},
-			"tags":        []map[string]string{},
-			"contexts":    []map[string]any{},
-			"breadcrumbs": []map[string]any{},
-			"stacktrace":  []map[string]any{},
-			"events":      []map[string]any{},
+			"issue":           ij,
+			"project":         map[string]any{"id": project.ID, "name": project.Name},
+			"tags":            []map[string]string{},
+			"contexts":        []map[string]any{},
+			"breadcrumbs":     []map[string]any{},
+			"stacktrace":      []map[string]any{},
+			"events":          []map[string]any{},
+			"notes":           issueNotesJSON(s, issue.ID),
+			"links":           []map[string]any{},
+			"traceId":         latestTraceID,
+			"traceURL":        tracing.BuildURL(traceTmpl, latestTraceID),
+			"latestTraceId":   latestTraceID,
+			"exampleTraceIds": exampleTraceIDs,
 		})
 		return
 	}
@@ -472,13 +487,19 @@ func (s *Server) apiIssueDetail(w http.ResponseWriter, r *http.Request) {
 	traceTmpl, _ := s.Tracing.GetURLTemplate()
 
 	eventsList, _ := s.Events.ListByIssue(issue.ID, 100, 0)
+	latestTraceID, exampleTraceIDs := issueTraceIDs(issue, eventsList, traceID)
+	if traceID == "" {
+		traceID = latestTraceID
+	}
+	issuePayload := issueJSON(issue)
+	issuePayload["latestTraceId"] = latestTraceID
 	evJSON := make([]map[string]any, 0, len(eventsList))
 	for _, e := range eventsList {
 		evJSON = append(evJSON, map[string]any{"eventId": e.EventID, "timestamp": e.Timestamp, "message": e.Message})
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"issue":   issueJSON(issue),
+		"issue":   issuePayload,
 		"project": map[string]any{"id": project.ID, "name": project.Name},
 		"tags":    kvJSON(sortedStringMap(tags, true)),
 		"user":    userJSON(buildUserView(event.UserJSON)),
@@ -552,17 +573,7 @@ func (s *Server) apiIssueDetail(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}(),
 		"rawEvent": rawEventJSON(event, issue),
-		"notes": func() []map[string]any {
-			notes, err := s.Issues.Notes(issue.ID)
-			if err != nil {
-				return []map[string]any{}
-			}
-			out := make([]map[string]any, 0, len(notes))
-			for _, n := range notes {
-				out = append(out, issueNoteJSON(n))
-			}
-			return out
-		}(),
+		"notes":    issueNotesJSON(s, issue.ID),
 		"links": func() []map[string]any {
 			if s.RepoLinks == nil {
 				return []map[string]any{}
@@ -577,9 +588,60 @@ func (s *Server) apiIssueDetail(w http.ResponseWriter, r *http.Request) {
 			}
 			return out
 		}(),
-		"traceId":  traceID,
-		"traceURL": tracing.BuildURL(traceTmpl, traceID),
+		"traceId":         traceID,
+		"traceURL":        tracing.BuildURL(traceTmpl, traceID),
+		"latestTraceId":   latestTraceID,
+		"exampleTraceIds": exampleTraceIDs,
 	})
+}
+
+// issueNotesJSON renders an issue's notes for the detail payload. Notes
+// are small and high-value, so both detail branches (with and without a
+// resolved event) always include them.
+func issueNotesJSON(s *Server, issueID int64) []map[string]any {
+	notes, err := s.Issues.Notes(issueID)
+	if err != nil {
+		return []map[string]any{}
+	}
+	out := make([]map[string]any, 0, len(notes))
+	for _, n := range notes {
+		out = append(out, issueNoteJSON(n))
+	}
+	return out
+}
+
+// issueTraceIDs resolves the structured trace reference for an issue:
+// distinct trace ids, most recent first (capped at 5), and the latest of
+// them. Sources in recency order are the issue's events (newest first),
+// the currently selected event, the stored latest trace id, and a
+// "Trace: <id>" suffix parsed from the exception value - the fallback
+// that keeps pre-column detector issues (e.g. N+1) resolvable. The
+// exception value itself is never altered.
+func issueTraceIDs(iss *issues.Issue, eventsList []*events.Event, selectedTraceID string) (string, []string) {
+	examples := []string{}
+	seen := map[string]bool{}
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" || id == "-" || seen[id] || len(examples) >= 5 {
+			return
+		}
+		seen[id] = true
+		examples = append(examples, id)
+	}
+	for _, e := range eventsList {
+		add(traceIDFromContexts(parseContexts(e.ContextsJSON)))
+		if len(examples) >= 5 {
+			break
+		}
+	}
+	add(selectedTraceID)
+	add(iss.LatestTraceID)
+	add(issues.TraceIDFromExceptionValue(iss.ExceptionValue))
+	latest := ""
+	if len(examples) > 0 {
+		latest = examples[0]
+	}
+	return latest, examples
 }
 
 // rawEventJSON rebuilds the Sentry-shaped event document from stored
@@ -980,6 +1042,7 @@ func issueJSON(iss *issues.Issue) map[string]any {
 		"firstSeen": iss.FirstSeen, "lastSeen": iss.LastSeen,
 		"environment": iss.Environment, "release": iss.Release,
 		"reopenedCount":   iss.ReopenedCount,
+		"latestTraceId":   iss.LatestTraceID,
 		"mutedUntil":      mutedUntil,
 		"mutedUntilCount": iss.MutedCount,
 		"statusDetails":   statusDetailsJSON(iss),
