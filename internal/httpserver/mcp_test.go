@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/philippdormann/splat/internal/auth"
+	"github.com/philippdormann/splat/internal/events"
 	"github.com/philippdormann/splat/internal/mcp"
 	"github.com/philippdormann/splat/internal/traces"
 )
@@ -600,5 +602,109 @@ func TestMCPListProjectTracesFilters(t *testing.T) {
 				t.Errorf("list_project_traces schema is missing %q property", prop)
 			}
 		}
+	}
+}
+
+// A large issue (100 events with long messages) must not push its notes
+// past the MCP result cap: core fields and notes survive, bulky arrays
+// are truncated first and named in an explicit truncation marker.
+func TestMCPGetIssuePreservesNotesWithinCap(t *testing.T) {
+	s := mcpTestServer(t)
+	admin, err := s.Auth.CreateUser("admin", "password123", auth.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := sessionCookie(t, s.Auth, admin.ID)
+	if rec := postJSON(t, s, http.MethodPut, "/api/v1/settings/mcp", cookie, `{"enabled":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("enable = %d %s", rec.Code, rec.Body.String())
+	}
+	rec := postJSON(t, s, http.MethodPost, "/api/v1/mcp/connections", cookie, `{"name":"Reader","scopes":["read"]}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("approve = %d %s", rec.Code, rec.Body.String())
+	}
+	var conn struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &conn); err != nil {
+		t.Fatal(err)
+	}
+
+	project, err := s.Projects.Create("Big", "big", "production", "", 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.Issues.Upsert(context.Background(), project.ID, "fp-big", "Big bug", "Error", "boom", "", "error", "production", "", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	issueID := res.Issue.ID
+	if _, err := s.Issues.AddNote(issueID, "verified-note-body-xyz"); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Now().UTC().Add(-time.Hour)
+	for i := 0; i < 100; i++ {
+		ev := &events.Event{
+			EventID:   fmt.Sprintf("ev-%03d", i),
+			IssueID:   issueID,
+			ProjectID: project.ID,
+			Timestamp: base.Add(time.Duration(i) * time.Second),
+			Message:   strings.Repeat("x", 4096),
+		}
+		if err := s.Events.Insert(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	resp := mcpRPC(t, s, conn.Token,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_issue","arguments":{"id":`+itoa(issueID)+`}}}`)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("get_issue = %d %s", resp.Code, resp.Body.String())
+	}
+	var rpc struct {
+		Result struct {
+			IsError bool `json:"isError"`
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(resp.Body.Bytes(), &rpc); err != nil {
+		t.Fatalf("decode rpc: %v", err)
+	}
+	if rpc.Result.IsError || len(rpc.Result.Content) != 1 {
+		t.Fatalf("get_issue result = %s", resp.Body.String())
+	}
+	text := rpc.Result.Content[0].Text
+	if len(text) > maxMCPResultBytes {
+		t.Fatalf("result text = %d bytes, want <= %d", len(text), maxMCPResultBytes)
+	}
+	var payload struct {
+		Issue struct {
+			ID int64 `json:"id"`
+		} `json:"issue"`
+		Notes []struct {
+			Body string `json:"body"`
+		} `json:"notes"`
+		TruncatedFields []string `json:"truncatedFields"`
+		Events          []any    `json:"events"`
+	}
+	if err := json.Unmarshal([]byte(text), &payload); err != nil {
+		t.Fatalf("inner payload is not valid JSON: %v (tail: %s)", err, text[max(0, len(text)-100):])
+	}
+	if payload.Issue.ID != issueID {
+		t.Fatalf("issue id = %d, want %d", payload.Issue.ID, issueID)
+	}
+	if len(payload.Notes) != 1 || payload.Notes[0].Body != "verified-note-body-xyz" {
+		t.Fatalf("notes = %+v, want the added note", payload.Notes)
+	}
+	found := false
+	for _, f := range payload.TruncatedFields {
+		if f == "events" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("truncatedFields = %v, want it to name events", payload.TruncatedFields)
 	}
 }

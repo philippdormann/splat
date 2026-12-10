@@ -779,7 +779,10 @@ Example client configuration (Streamable HTTP):
 `202` with no body, `DELETE` acknowledges session teardown with `204`, and
 other methods get `405`. The server is stateless, so no session id is
 required. Tool results are text content carrying the same JSON the REST
-API returns, truncated at 256 KiB; failures from the underlying endpoint
+API returns, truncated at 256 KiB (`get_issue` shrinks bulky fields such
+as events, breadcrumbs and stacktrace frames first and names them in a
+`truncatedFields` marker, preserving core issue fields and notes);
+failures from the underlying endpoint
 come back as tool errors (`isError: true`) so the assistant can report
 them.
 

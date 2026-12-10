@@ -546,7 +546,7 @@ var mcpTools = []mcpTool{
 		}),
 	},
 	{
-		Name: "get_issue", Description: "Get an issue with stack trace, tags, breadcrumbs and notes. Large payloads are truncated.",
+		Name: "get_issue", Description: "Get an issue with stack trace, tags, breadcrumbs and notes. Large payloads shrink bulky fields first (named in truncatedFields); core issue fields and notes are preserved.",
 		Method: http.MethodGet, Path: "/api/v1/issues/{id}",
 		Schema: mcpObject(map[string]any{
 			"id": mcpInteger("Issue id (not a project id)."), "event": mcpString("Optional event id to inspect."),
@@ -817,10 +817,144 @@ func (s *Server) callMCPTool(r *http.Request, tool mcpTool, args map[string]any)
 		}
 		return mcpToolErrorResult(text)
 	}
-	if len(text) > maxMCPResultBytes {
-		text = text[:maxMCPResultBytes] + "\n… result truncated"
+	return mcpToolText(truncateMCPResult(tool, text))
+}
+
+// truncateMCPResult caps a tool result at maxMCPResultBytes. For get_issue
+// it shrinks bulky fields first so core issue fields, trace ids and notes
+// survive; every shrunk field is named in the payload's truncatedFields
+// marker instead of a key silently vanishing past a byte cut. Other tools
+// keep the plain byte cap.
+func truncateMCPResult(tool mcpTool, text string) string {
+	if len(text) <= maxMCPResultBytes {
+		return text
 	}
-	return mcpToolText(text)
+	if tool.Name == "get_issue" {
+		if shrunk, ok := shrinkIssuePayload(text); ok {
+			return shrunk
+		}
+	}
+	return text[:maxMCPResultBytes] + "\n… result truncated"
+}
+
+// shrinkIssuePayload rewrites an oversized issue-detail payload to fit
+// maxMCPResultBytes. Omission order is least-value first: the duplicated
+// rawEvent/stacktraceJSON/exception views, then the events list and
+// breadcrumbs (halved repeatedly), then per-frame stacktrace detail and
+// frames, then contexts/tags/links. Note bodies are halved only as a last
+// resort and the notes themselves are never dropped.
+func shrinkIssuePayload(text string) (string, bool) {
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(text), &payload); err != nil {
+		return "", false
+	}
+	var truncated []string
+	mark := func(field string) {
+		for _, f := range truncated {
+			if f == field {
+				return
+			}
+		}
+		truncated = append(truncated, field)
+	}
+	fits := func() bool {
+		if len(truncated) > 0 {
+			payload["truncatedFields"] = truncated
+		} else {
+			delete(payload, "truncatedFields")
+		}
+		b, err := json.Marshal(payload)
+		return err == nil && len(b) <= maxMCPResultBytes
+	}
+	result := func() (string, bool) {
+		if len(truncated) > 0 {
+			payload["truncatedFields"] = truncated
+		}
+		b, err := json.Marshal(payload)
+		return string(b), err == nil
+	}
+	for _, field := range []string{"rawEvent", "stacktraceJSON", "exception"} {
+		if _, ok := payload[field]; !ok {
+			continue
+		}
+		delete(payload, field)
+		mark(field)
+		if fits() {
+			return result()
+		}
+	}
+	halve := func(field string) {
+		for !fits() {
+			arr, ok := payload[field].([]any)
+			if !ok || len(arr) == 0 {
+				return
+			}
+			payload[field] = arr[:len(arr)/2]
+			mark(field)
+		}
+	}
+	halve("events")
+	if fits() {
+		return result()
+	}
+	halve("breadcrumbs")
+	if fits() {
+		return result()
+	}
+	if frames, ok := payload["stacktrace"].([]any); ok && len(frames) > 0 {
+		changed := false
+		for _, frame := range frames {
+			m, ok := frame.(map[string]any)
+			if !ok {
+				continue
+			}
+			for _, key := range []string{"vars", "preContext", "postContext", "contextLine"} {
+				if _, present := m[key]; present {
+					delete(m, key)
+					changed = true
+				}
+			}
+		}
+		if changed {
+			mark("stacktrace")
+			if fits() {
+				return result()
+			}
+		}
+	}
+	halve("stacktrace")
+	halve("contexts")
+	halve("tags")
+	halve("links")
+	if fits() {
+		return result()
+	}
+	if notes, ok := payload["notes"].([]any); ok {
+		for !fits() {
+			changed := false
+			for _, note := range notes {
+				m, ok := note.(map[string]any)
+				if !ok {
+					continue
+				}
+				body, _ := m["body"].(string)
+				if body == "" {
+					continue
+				}
+				runes := []rune(body)
+				m["body"] = string(runes[:len(runes)/2])
+				changed = true
+			}
+			if !changed {
+				break
+			}
+			mark("notes")
+		}
+	}
+	if fits() {
+		return result()
+	}
+	return "", false
 }
 
 func mcpValueString(value any) string {
