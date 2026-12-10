@@ -3455,6 +3455,15 @@
         "responses": { "200": { "description": "Newest-first check-ins." } }
       }
     },
+    "/api/v1/projects/{id}/feedback": {
+      "get": {
+        "summary": "User feedback submitted through the SDK feedback widget (project access required)",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }
+        ],
+        "responses": { "200": { "description": "Newest-first feedback items with name, email, message, url and the linked issue id when the associated event is known." } }
+      }
+    },
     "/api/v1/projects/{id}/logs": {
       "get": {
         "summary": "Recent log records (project access required)",

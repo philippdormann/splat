@@ -133,6 +133,7 @@ func (s *Server) routes() {
 		Logs:          s.Logs,
 		Traces:        s.Traces,
 		Crons:         s.Crons,
+		Feedback:      s.Feedback,
 		Quotas:        s.Quotas,
 		Forwarder:     s.Relay,
 		Metrics:       s.Metrics,

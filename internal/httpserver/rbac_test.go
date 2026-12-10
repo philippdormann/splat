@@ -20,6 +20,7 @@ import (
 	"github.com/philippdormann/splat/internal/dashboard"
 	"github.com/philippdormann/splat/internal/database"
 	"github.com/philippdormann/splat/internal/events"
+	"github.com/philippdormann/splat/internal/feedback"
 	"github.com/philippdormann/splat/internal/forwarding"
 	"github.com/philippdormann/splat/internal/issues"
 	"github.com/philippdormann/splat/internal/notifications"
@@ -66,6 +67,7 @@ func fullTestServer(t *testing.T) (*Server, *auth.Store, *teams.Store, *projects
 		Quotas:        quotas.NewStore(db),
 		RepoLinks:     repolink.NewStore(db, "test-session-secret-32-bytes-minimum!!"),
 		Forwarding:    forwarding.NewStore(db, "test-session-secret-32-bytes-minimum!!", false),
+		Feedback:      feedback.NewStore(db),
 		SavedViews:    savedviews.NewStore(db),
 		DB:            db,
 		Logger:        logger,

@@ -244,6 +244,10 @@ func (h *Handler) Envelope(w http.ResponseWriter, r *http.Request) {
 				Environment: ev.Environment,
 				CreatedAt:   time.Now().UTC(),
 			}
+			if fb.EventID == "" {
+				fb.EventID = eventID
+			}
+			var associatedIssueID int64
 			// Extract Sentry's contexts.feedback fields.
 			if len(ev.Contexts) > 0 {
 				var wrapper struct {
@@ -265,16 +269,22 @@ func (h *Handler) Envelope(w http.ResponseWriter, r *http.Request) {
 					fb.Email = f.Email
 					fb.Message = f.Message
 					fb.URL = f.URL
-					// Try to link to an issue if the associated event was ingested.
-					if f.AssociatedEventID != "" && h.Issues != nil {
-						// best-effort: look up issue by event id not available; leave 0
+					// Link to the issue behind the associated event when that
+					// event was ingested into this project (best-effort: the
+					// widget can reference an event we never saw, or one from
+					// another project - both just stay unlinked).
+					if f.AssociatedEventID != "" && h.Events != nil {
+						if assoc, err := h.Events.Get(f.AssociatedEventID); err == nil &&
+							assoc.ProjectID == project.ID {
+							associatedIssueID = assoc.IssueID
+						}
 					}
 				}
 			}
 			if fb.Message == "" {
 				fb.Message = ev.Message.Text
 			}
-			if _, err := h.Feedback.Insert(project.ID, project.DefaultEnvironment, fb.EventID, fb.Name, fb.Email, fb.Message, fb.URL, fb.Environment, 0); err != nil {
+			if _, err := h.Feedback.Insert(project.ID, project.DefaultEnvironment, fb.EventID, fb.Name, fb.Email, fb.Message, fb.URL, fb.Environment, associatedIssueID); err != nil {
 				h.Logger.Error("feedback insert failed", "project", project.Slug, "error", err)
 			} else {
 				h.counted("splat_feedback_ingested_total")

@@ -16,6 +16,7 @@ import (
 	"github.com/philippdormann/splat/internal/crons"
 	"github.com/philippdormann/splat/internal/database"
 	"github.com/philippdormann/splat/internal/events"
+	"github.com/philippdormann/splat/internal/feedback"
 	"github.com/philippdormann/splat/internal/issues"
 	"github.com/philippdormann/splat/internal/logs"
 	"github.com/philippdormann/splat/internal/metrics"
@@ -52,6 +53,7 @@ func newTestHandler(t testing.TB) (*Handler, *projects.Project) {
 		Sessions:      sessions.NewStore(db),
 		Logs:          logs.NewStore(db),
 		Traces:        traces.NewStore(db),
+		Feedback:      feedback.NewStore(db),
 		Logger:        logger,
 		PublicURL:     "http://localhost:8080",
 	}
@@ -601,6 +603,86 @@ func TestEnvelopeStoresCheckIns(t *testing.T) {
 	found, _, err := h.Issues.List(issues.ListFilter{ProjectID: p.ID, Query: "Cron monitor"})
 	if err != nil || len(found) != 1 {
 		t.Fatalf("cron issues = %d, %v", len(found), err)
+	}
+}
+
+func TestEnvelopeStoresFeedback(t *testing.T) {
+	h, p := newTestHandler(t)
+	srv := httptest.NewServer(mux(h))
+	defer srv.Close()
+
+	post := func(body string) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/"+strconv.FormatInt(p.ID, 10)+"/envelope/", strings.NewReader(body))
+		req.Header.Set("X-Sentry-Auth", "Sentry sentry_version=7, sentry_key="+p.PublicKey)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("post: %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d", resp.StatusCode)
+		}
+	}
+
+	// A regular error event first, so feedback can link to its issue.
+	const errorEventID = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	postEnvelopeBody(t, srv.URL, p, djangoLikeEnvelope(errorEventID, p.PublicKey)).Body.Close()
+	list, _, err := h.Issues.List(issues.ListFilter{ProjectID: p.ID})
+	if err != nil || len(list) != 1 {
+		t.Fatalf("issues = %d, %v", len(list), err)
+	}
+	issueID := list[0].ID
+
+	// Feedback widget submission referencing that event.
+	feedbackPayload, _ := json.Marshal(map[string]any{
+		"event_id":    "ffffffffffffffffffffffffffffffff",
+		"environment": "production",
+		"contexts": map[string]any{"feedback": map[string]any{
+			"name":                "Maya R.",
+			"email":               "maya@example.com",
+			"message":             "It broke on checkout",
+			"url":                 "https://example.com/checkout/",
+			"associated_event_id": errorEventID,
+		}},
+	})
+	header, _ := json.Marshal(map[string]any{"event_id": "ffffffffffffffffffffffffffffffff"})
+	itemHeader, _ := json.Marshal(map[string]any{"type": "feedback", "length": len(feedbackPayload)})
+	post(strings.Join([]string{string(header), string(itemHeader), string(feedbackPayload), ""}, "\n"))
+
+	// Older shape: comments instead of message, unknown associated event.
+	feedbackPayload2, _ := json.Marshal(map[string]any{
+		"event_id": "11111111111111111111111111111111",
+		"contexts": map[string]any{"feedback": map[string]any{
+			"comments":            "still broken",
+			"associated_event_id": "22222222222222222222222222222222",
+		}},
+	})
+	header2, _ := json.Marshal(map[string]any{"event_id": "11111111111111111111111111111111"})
+	itemHeader2, _ := json.Marshal(map[string]any{"type": "feedback", "length": len(feedbackPayload2)})
+	post(strings.Join([]string{string(header2), string(itemHeader2), string(feedbackPayload2), ""}, "\n"))
+
+	entries, err := h.Feedback.List(p.ID, 10)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("feedback = %d, %v", len(entries), err)
+	}
+	byMessage := map[string]feedback.Entry{}
+	for _, e := range entries {
+		byMessage[e.Message] = e
+	}
+	linked, ok := byMessage["It broke on checkout"]
+	if !ok {
+		t.Fatalf("linked feedback missing: %+v", entries)
+	}
+	if linked.Name != "Maya R." || linked.Email != "maya@example.com" ||
+		linked.URL != "https://example.com/checkout/" || linked.Environment != "production" {
+		t.Fatalf("linked = %+v", linked)
+	}
+	if linked.AssociatedIssueID != issueID {
+		t.Fatalf("associated issue = %d, want %d", linked.AssociatedIssueID, issueID)
+	}
+	if unlinked, ok := byMessage["still broken"]; !ok || unlinked.AssociatedIssueID != 0 {
+		t.Fatalf("comments fallback = %+v (ok=%v)", unlinked, ok)
 	}
 }
 

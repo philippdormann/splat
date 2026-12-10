@@ -404,6 +404,9 @@
                     <p class="font-medium">{f.name || "Anonymous"} <span class="text-muted-foreground text-xs">{f.email}</span></p>
                     <p class="text-muted-foreground">{f.message}</p>
                     {#if f.url}<p class="text-xs text-muted-foreground">{f.url}</p>{/if}
+                    {#if f.associatedIssueId}
+                      <button class="text-xs text-link hover:underline" on:click={() => navigate(`/issues/${f.associatedIssueId}`)}>Issue #{f.associatedIssueId}</button>
+                    {/if}
                   </div>
                 {/each}
               </div>
