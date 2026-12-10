@@ -171,6 +171,9 @@
           "environment": {
             "type": "string"
           },
+          "release": {
+            "type": "string"
+          },
           "eventCount": {
             "type": "integer"
           },
@@ -1898,6 +1901,14 @@
           {
             "name": "environment",
             "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "release",
+            "in": "query",
+            "description": "Only issues whose last-seen release (the release of the most recent event, as returned by get_issue) exactly equals this value.",
             "schema": {
               "type": "string"
             }

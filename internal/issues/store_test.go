@@ -212,6 +212,55 @@ func TestSparkline24hBucketsByHourAndZeroFillsGaps(t *testing.T) {
 	}
 }
 
+func TestListFilterByLastSeenRelease(t *testing.T) {
+	db, projectID := newTestDB(t)
+	store := NewStore(db)
+	ctx := context.Background()
+	now := time.Now()
+
+	up := func(fp, release string, at time.Time) {
+		t.Helper()
+		if _, err := store.Upsert(ctx, projectID, fp, "t-"+fp, "T", "v", "c", "error", "production", release, at); err != nil {
+			t.Fatalf("upsert %s: %v", fp, err)
+		}
+	}
+	up("fp-old", "app@1.0.0", now)
+	up("fp-new", "app@2.0.0", now)
+	up("fp-moved", "app@1.0.0", now)
+	// The release column follows the most recent occurrence, so fp-moved
+	// leaves app@1.0.0 behind.
+	up("fp-moved", "app@2.0.0", now.Add(time.Minute))
+
+	got, total, err := store.List(ListFilter{ProjectID: projectID, Release: "app@1.0.0", Limit: 200})
+	if err != nil {
+		t.Fatalf("list by 1.0.0: %v", err)
+	}
+	if total != 1 || len(got) != 1 || got[0].Fingerprint != "fp-old" {
+		t.Fatalf("release app@1.0.0 should match only fp-old (last-seen semantics), got total=%d %+v", total, got)
+	}
+
+	got, total, err = store.List(ListFilter{ProjectID: projectID, Release: "app@2.0.0", Limit: 200})
+	if err != nil {
+		t.Fatalf("list by 2.0.0: %v", err)
+	}
+	if total != 2 || len(got) != 2 {
+		t.Fatalf("release app@2.0.0 should match fp-new and fp-moved, got total=%d %+v", total, got)
+	}
+	for _, iss := range got {
+		if iss.Release != "app@2.0.0" {
+			t.Fatalf("filtered issue carries release %q, want app@2.0.0", iss.Release)
+		}
+	}
+
+	// No filter still returns everything; an unknown release matches nothing.
+	if _, total, err := store.List(ListFilter{ProjectID: projectID, Limit: 200}); err != nil || total != 3 {
+		t.Fatalf("unfiltered total = %d, %v", total, err)
+	}
+	if _, total, err := store.List(ListFilter{ProjectID: projectID, Release: "app@9.9.9", Limit: 200}); err != nil || total != 0 {
+		t.Fatalf("unknown release total = %d, %v", total, err)
+	}
+}
+
 func TestUpsertMutedIssueStaysMuted(t *testing.T) {
 	db, projectID := newTestDB(t)
 	store := NewStore(db)

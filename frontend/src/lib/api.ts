@@ -711,6 +711,7 @@ export interface IssuesData {
     projectId: number;
     projectName: string;
     environment: string;
+    release: string;
     eventCount: number;
     userCount: number;
     firstSeen: string;

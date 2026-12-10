@@ -441,10 +441,15 @@ type ListFilter struct {
 	ProjectIDs  []int64 // optional scope: member sessions pass their grants
 	Environment string
 	Status      Status // "" = any
-	Query       string // substring match against title/exception_type
-	Limit       int
-	Offset      int
-	OrderBy     string // "last_seen" (default), "event_count", "first_seen"
+	// Release filters on the issue's last-seen release: the release column
+	// is rewritten by every occurrence, so this is the release of the most
+	// recent event (the same value Get returns as Issue.Release), not any
+	// release the issue was ever seen in. "" = any.
+	Release string
+	Query   string // substring match against title/exception_type
+	Limit   int
+	Offset  int
+	OrderBy string // "last_seen" (default), "event_count", "first_seen"
 }
 
 func (s *Store) List(f ListFilter) ([]*Issue, int, error) {
@@ -467,6 +472,10 @@ func (s *Store) List(f ListFilter) ([]*Issue, int, error) {
 	if f.Status != "" {
 		where += " AND status = ?"
 		args = append(args, f.Status)
+	}
+	if f.Release != "" {
+		where += " AND release = ?"
+		args = append(args, f.Release)
 	}
 	if f.Query != "" {
 		where += " AND (title LIKE ? OR exception_type LIKE ?)"

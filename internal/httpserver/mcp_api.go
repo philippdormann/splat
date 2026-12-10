@@ -534,13 +534,14 @@ var mcpTools = []mcpTool{
 		}, "id", "project"),
 	},
 	{
-		Name: "list_issues", Description: "List issues with filters; results are limited to the caller's granted projects. " + projectFilterArgNote,
+		Name: "list_issues", Description: "List issues with filters; results are limited to the caller's granted projects. " + projectFilterArgNote + " The release filter matches issues whose last-seen release (the get_issue release field) equals the given release.",
 		Method: http.MethodGet, Path: "/api/v1/issues", Aliases: mcpProjectFilterAliases,
 		Schema: mcpObject(map[string]any{
 			"q": mcpString("Free-text search."), "status": mcpString("unresolved, resolved, ignored or muted."),
 			"environment": mcpString("Environment filter."),
 			"project":     mcpInteger("Project id filter (canonical name)."),
 			"id":          mcpInteger("Project id filter (alias for `project`)."),
+			"release":     mcpString("Only issues whose last-seen release \u2014 the release of the issue's most recent event, i.e. the release field returned by get_issue \u2014 exactly equals this value (see list_releases for version names). It is not \"ever seen in\" this release."),
 			"page":        mcpInteger("1-based page."), "per_page": mcpInteger("Page size, 10-200."),
 			"sort": mcpString("Sort order."),
 		}),

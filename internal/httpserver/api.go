@@ -307,7 +307,7 @@ func (s *Server) apiIssuesList(w http.ResponseWriter, r *http.Request) {
 	if n, err := strconv.Atoi(q.Get("per_page")); err == nil && n >= 10 && n <= 200 {
 		perPage = n
 	}
-	f := issues.ListFilter{Limit: perPage, OrderBy: q.Get("sort"), Query: q.Get("q"), Environment: q.Get("environment"), Status: issues.Status(q.Get("status"))}
+	f := issues.ListFilter{Limit: perPage, OrderBy: q.Get("sort"), Query: q.Get("q"), Environment: q.Get("environment"), Status: issues.Status(q.Get("status")), Release: strings.TrimSpace(q.Get("release"))}
 	if id, err := strconv.ParseInt(q.Get("project"), 10, 64); err == nil {
 		f.ProjectID = id
 	}
@@ -365,7 +365,7 @@ func (s *Server) apiIssuesList(w http.ResponseWriter, r *http.Request) {
 			"id": iss.ID, "title": iss.Title, "culprit": iss.Culprit, "level": iss.Level,
 			"status":      string(iss.Status),
 			"projectId":   iss.ProjectID,
-			"projectName": names[iss.ProjectID], "environment": iss.Environment,
+			"projectName": names[iss.ProjectID], "environment": iss.Environment, "release": iss.Release,
 			"eventCount": iss.EventCount, "userCount": iss.UserCount,
 			"firstSeen": iss.FirstSeen, "lastSeen": iss.LastSeen, "lastSeenRelative": relativeTime(iss.LastSeen),
 			"sparkline": sparklines[iss.ID],
