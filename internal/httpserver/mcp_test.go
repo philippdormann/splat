@@ -462,3 +462,143 @@ func TestMCPProjectIDAlias(t *testing.T) {
 		}
 	}
 }
+
+// list_project_traces filters by name substring and exact release in the
+// API itself, so agents do not fetch a page and filter client-side.
+func TestMCPListProjectTracesFilters(t *testing.T) {
+	s := mcpTestServer(t)
+	s.Traces = traces.NewStore(s.DB)
+	admin, err := s.Auth.CreateUser("admin", "password123", auth.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := sessionCookie(t, s.Auth, admin.ID)
+	if rec := postJSON(t, s, http.MethodPut, "/api/v1/settings/mcp", cookie, `{"enabled":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("enable = %d", rec.Code)
+	}
+	proj, err := s.Projects.Create("FilterProj", "filterproj", "production", "", 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Now()
+	rows := []struct {
+		eventID, name, release string
+	}{
+		{"f-checkout", "GET /checkout", "app@1.0.0"},
+		{"f-login", "POST /login", "app@2.0.0"},
+		{"f-search", "GET /search", "app@1.0.0"},
+	}
+	for i, row := range rows {
+		stamp := base.Add(time.Duration(i) * time.Second).UTC().Format(time.RFC3339Nano)
+		if _, err := s.DB.Exec(`INSERT INTO transactions
+			(event_id, project_id, name, trace_id, span_id, release, environment, start_timestamp, timestamp)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			row.eventID, proj.ID, row.name, "trace-"+row.eventID, "root", row.release, "production", stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := postJSON(t, s, http.MethodPost, "/api/v1/mcp/connections", cookie, `{"name":"Filter","scopes":["read"]}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create connection = %d %s", rec.Code, rec.Body.String())
+	}
+	var conn struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &conn); err != nil {
+		t.Fatal(err)
+	}
+
+	// listTraces calls the tool and decodes the replayed API page; the
+	// returned names are joined newest-first for compact comparisons.
+	listTraces := func(args string) string {
+		t.Helper()
+		rec := mcpRPC(t, s, conn.Token,
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_project_traces","arguments":`+args+`}}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("list_project_traces = %d %s", rec.Code, rec.Body.String())
+		}
+		var outer struct {
+			Result struct {
+				IsError bool `json:"isError"`
+				Content []struct {
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &outer); err != nil {
+			t.Fatalf("decode rpc response: %v", err)
+		}
+		if outer.Result.IsError || len(outer.Result.Content) != 1 {
+			t.Fatalf("list_project_traces %s = %s", args, rec.Body.String())
+		}
+		var page struct {
+			Items []struct {
+				Name    string `json:"name"`
+				Release string `json:"release"`
+			} `json:"items"`
+			TotalCount int64 `json:"total_count"`
+		}
+		if err := json.Unmarshal([]byte(outer.Result.Content[0].Text), &page); err != nil {
+			t.Fatalf("decode page for %s: %v", args, err)
+		}
+		if page.TotalCount != int64(len(page.Items)) {
+			t.Fatalf("filter %s: total_count = %d with %d items", args, page.TotalCount, len(page.Items))
+		}
+		names := make([]string, 0, len(page.Items))
+		for _, item := range page.Items {
+			names = append(names, item.Name)
+		}
+		return strings.Join(names, ",")
+	}
+
+	pid := itoa(proj.ID)
+	cases := []struct {
+		args string
+		want string // comma-joined names, newest first
+	}{
+		{`{"id":` + pid + `}`, "GET /search,POST /login,GET /checkout"},
+		{`{"id":` + pid + `,"name":"checkout"}`, "GET /checkout"},
+		{`{"id":` + pid + `,"name":"GET"}`, "GET /search,GET /checkout"},
+		{`{"id":` + pid + `,"release":"app@1.0.0"}`, "GET /search,GET /checkout"},
+		// Release is exact, not a substring.
+		{`{"id":` + pid + `,"release":"1.0.0"}`, ""},
+		{`{"id":` + pid + `,"name":"GET","release":"app@2.0.0"}`, ""},
+		{`{"id":` + pid + `,"name":"login","release":"app@2.0.0"}`, "POST /login"},
+		// Filters compose with the project alias.
+		{`{"project":` + pid + `,"name":"search"}`, "GET /search"},
+	}
+	for _, tc := range cases {
+		if got := listTraces(tc.args); got != tc.want {
+			t.Errorf("list_project_traces %s = %q, want %q", tc.args, got, tc.want)
+		}
+	}
+
+	// tools/list advertises both filters.
+	toolsRec := mcpRPC(t, s, conn.Token, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	if toolsRec.Code != http.StatusOK {
+		t.Fatalf("tools/list = %d %s", toolsRec.Code, toolsRec.Body.String())
+	}
+	var listed struct {
+		Result struct {
+			Tools []struct {
+				Name   string `json:"name"`
+				Schema struct {
+					Properties map[string]any `json:"properties"`
+				} `json:"inputSchema"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(toolsRec.Body.Bytes(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range listed.Result.Tools {
+		if tool.Name != "list_project_traces" {
+			continue
+		}
+		for _, prop := range []string{"name", "release"} {
+			if _, found := tool.Schema.Properties[prop]; !found {
+				t.Errorf("list_project_traces schema is missing %q property", prop)
+			}
+		}
+	}
+}

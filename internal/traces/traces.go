@@ -406,20 +406,38 @@ func (s *Store) Append(projectID int64, eventID string, end time.Time, spans []s
 	return s.insertSpans(txnID, projectID, traceID, name, spans)
 }
 
+// TransactionFilter narrows a transaction listing. Name matches by
+// substring (mirroring the issues list free-text search); Release matches
+// exactly. Empty fields do not filter.
+type TransactionFilter struct {
+	Name    string
+	Release string
+}
+
 // Recent lists the newest transactions of a project, reading no further
 // back than since. The time bound keeps list queries fast on large tables;
 // detail lookups (ByID, Trace) deliberately have no such bound.
 func (s *Store) Recent(projectID int64, limit int, since time.Time) ([]Transaction, error) {
-	txns, _, err := s.ListTransactions(projectID, limit, 0, since)
+	txns, _, err := s.ListTransactions(projectID, limit, 0, since, TransactionFilter{})
 	return txns, err
 }
 
-// ListTransactions lists one page of a project's newest transactions. The
-// match count stops at ListCountCap so a large table never needs a full
-// COUNT(*); Capped tells the caller Total is a lower bound.
-func (s *Store) ListTransactions(projectID int64, limit, offset int, since time.Time) ([]Transaction, Count, error) {
+// ListTransactions lists one page of a project's newest transactions
+// matching filter. The match count stops at ListCountCap so a large table
+// never needs a full COUNT(*); Capped tells the caller Total is a lower
+// bound. Filters apply before paging and counting, so a filtered page
+// never needs client-side post-filtering.
+func (s *Store) ListTransactions(projectID int64, limit, offset int, since time.Time, filter TransactionFilter) ([]Transaction, Count, error) {
 	where := "WHERE project_id = ? AND timestamp >= ?"
 	args := []any{projectID, since.UTC().Format(time.RFC3339Nano)}
+	if filter.Name != "" {
+		where += " AND name LIKE ?"
+		args = append(args, "%"+filter.Name+"%")
+	}
+	if filter.Release != "" {
+		where += " AND release = ?"
+		args = append(args, filter.Release)
+	}
 	count, err := s.cappedCount(`SELECT 1 FROM transactions `+where, args...)
 	if err != nil {
 		return nil, Count{}, err

@@ -567,11 +567,13 @@ var mcpTools = []mcpTool{
 		}, "id", "project"),
 	},
 	{
-		Name: "list_project_traces", Description: "List recent transactions (traces) for a project. " + projectIDArgNote,
+		Name: "list_project_traces", Description: "List recent transactions (traces) for a project, optionally filtered by name substring and exact release. " + projectIDArgNote,
 		Method: http.MethodGet, Path: "/api/v1/projects/{id}/traces", Aliases: mcpProjectIDAliases,
 		Schema: mcpAliasedObject(map[string]any{
 			"id": mcpInteger("Project id (canonical name)."), "project": mcpInteger("Project id (alias for `id`)."),
-			"limit": mcpInteger("Max transactions."),
+			"name":    mcpString("Only transactions whose name contains this substring."),
+			"release": mcpString("Only transactions with exactly this release."),
+			"limit":   mcpInteger("Max transactions."),
 		}, "id", "project"),
 	},
 	{

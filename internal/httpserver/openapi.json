@@ -3542,6 +3542,22 @@
               "type": "integer",
               "default": 0
             }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "description": "Only transactions whose name contains this substring.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "release",
+            "in": "query",
+            "description": "Only transactions with exactly this release.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {

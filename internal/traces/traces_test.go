@@ -426,7 +426,7 @@ func TestListCountsStopAtCap(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, count, err := s.ListTransactions(1, 10, 0, time.Time{})
+	got, count, err := s.ListTransactions(1, 10, 0, time.Time{}, TransactionFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +436,7 @@ func TestListCountsStopAtCap(t *testing.T) {
 	if len(got) != 10 || got[0].Name != fmt.Sprintf("txn-%d", ListCountCap+1) {
 		t.Fatalf("first transaction page = %d rows, first=%q", len(got), got[0].Name)
 	}
-	page2, _, err := s.ListTransactions(1, 10, 10, time.Time{})
+	page2, _, err := s.ListTransactions(1, 10, 10, time.Time{}, TransactionFilter{})
 	if err != nil || len(page2) != 10 || page2[0].Name != fmt.Sprintf("txn-%d", ListCountCap-9) {
 		t.Fatalf("second transaction page = %v, %v", page2, err)
 	}
@@ -457,9 +457,74 @@ func TestListCountsStopAtCap(t *testing.T) {
 	}
 
 	// Below the cap the total is exact.
-	_, exact, err := s.ListTransactions(2, 10, 0, time.Time{})
+	_, exact, err := s.ListTransactions(2, 10, 0, time.Time{}, TransactionFilter{})
 	if err != nil || exact.Total != 1 || exact.Capped {
 		t.Fatalf("small project count = %+v, %v", exact, err)
+	}
+}
+
+func TestListTransactionsFilters(t *testing.T) {
+	db, err := database.Open(filepath.Join(t.TempDir(), "traces-filter.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO projects (name, slug, public_key) VALUES ('t', 't', 'k')`); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(db)
+	base := time.Unix(1719398400, 0)
+	rows := []struct {
+		eventID, name, release string
+	}{
+		{"e-checkout", "GET /checkout", "app@1.0.0"},
+		{"e-login", "POST /login", "app@2.0.0"},
+		{"e-search", "GET /search", "app@1.0.0"},
+	}
+	for i, row := range rows {
+		stamp := base.Add(time.Duration(i) * time.Second).UTC().Format(time.RFC3339Nano)
+		if _, err := db.Exec(`INSERT INTO transactions
+			(event_id, project_id, name, trace_id, release, start_timestamp, timestamp)
+			VALUES (?, 1, ?, ?, ?, ?, ?)`,
+			row.eventID, row.name, "trace-"+row.eventID, row.release, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	names := func(filter TransactionFilter) []string {
+		t.Helper()
+		got, count, err := s.ListTransactions(1, 10, 0, time.Time{}, filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if count.Capped || count.Total != int64(len(got)) {
+			t.Fatalf("filter %+v: count = %+v with %d rows", filter, count, len(got))
+		}
+		out := []string{}
+		for _, txn := range got {
+			out = append(out, txn.Name)
+		}
+		return out
+	}
+	cases := []struct {
+		filter TransactionFilter
+		want   []string // newest first
+	}{
+		{TransactionFilter{}, []string{"GET /search", "POST /login", "GET /checkout"}},
+		{TransactionFilter{Name: "checkout"}, []string{"GET /checkout"}},
+		{TransactionFilter{Name: "/"}, []string{"GET /search", "POST /login", "GET /checkout"}},
+		{TransactionFilter{Name: "GET"}, []string{"GET /search", "GET /checkout"}},
+		{TransactionFilter{Release: "app@1.0.0"}, []string{"GET /search", "GET /checkout"}},
+		// Release is exact, not a substring.
+		{TransactionFilter{Release: "1.0"}, nil},
+		{TransactionFilter{Name: "GET", Release: "app@2.0.0"}, nil},
+		{TransactionFilter{Name: "login", Release: "app@2.0.0"}, []string{"POST /login"}},
+	}
+	for _, tc := range cases {
+		got := names(tc.filter)
+		if fmt.Sprint(got) != fmt.Sprint(tc.want) && !(len(got) == 0 && len(tc.want) == 0) {
+			t.Errorf("filter %+v = %v, want %v", tc.filter, got, tc.want)
+		}
 	}
 }
 

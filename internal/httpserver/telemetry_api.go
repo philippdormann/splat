@@ -185,7 +185,11 @@ func (s *Server) apiProjectTraces(w http.ResponseWriter, r *http.Request) {
 	}
 	_, since := performancePeriod(r)
 	limit, offset := listPage(r)
-	txns, count, err := s.Traces.ListTransactions(id, limit, offset, since)
+	q := r.URL.Query()
+	txns, count, err := s.Traces.ListTransactions(id, limit, offset, since, traces.TransactionFilter{
+		Name:    strings.TrimSpace(q.Get("name")),
+		Release: strings.TrimSpace(q.Get("release")),
+	})
 	if err != nil {
 		s.Logger.Error("project traces", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal error")
