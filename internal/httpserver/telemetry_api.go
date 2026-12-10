@@ -610,5 +610,9 @@ func (s *Server) apiProjectTraceDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"traceId": traceID, "transactions": txnJSON, "spans": spanJSON, "logs": logList,
+		// summary duplicates the span walk server-side (db counts by
+		// op+description, the >=3 repeated subset, per-procedure splits)
+		// so MCP callers need not count ~120 raw spans themselves.
+		"summary": traceSpanSummary(txns, spans),
 	})
 }

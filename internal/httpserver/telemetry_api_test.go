@@ -314,3 +314,222 @@ func TestProjectLogsFilterParams(t *testing.T) {
 	// A malformed expression is a client error, not a server failure.
 	check(url.Values{"attributes": {"service>"}}, http.StatusBadRequest, 0)
 }
+
+func TestProjectTraceDetailSummary(t *testing.T) {
+	s, a, _, ps := fullTestServer(t)
+	s.Traces = traces.NewStore(s.DB)
+	admin, err := a.CreateUser("admin", "password123", auth.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := sessionCookie(t, a, admin.ID)
+	p, err := ps.Create("Traces", "trace-summary", "production", "go", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const traceID = "trace-summary"
+	now := time.Now()
+	stamp := func(min int) string {
+		return now.Add(time.Duration(min) * time.Minute).UTC().Format(time.RFC3339Nano)
+	}
+	res, err := s.DB.Exec(`INSERT INTO transactions
+		(event_id, project_id, name, trace_id, span_id, start_timestamp, timestamp)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		"summary-event", p.ID, "POST /batch", traceID, "root-span", stamp(0), stamp(30))
+	if err != nil {
+		t.Fatal(err)
+	}
+	txnID, err := res.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type spanRow struct{ spanID, parentID, op, description string }
+	rows := []spanRow{
+		{"proc-a", "root-span", "orpc.listUsers", "listUsers"},
+		{"proc-b", "root-span", "orpc.listOrders", "listOrders"},
+		{"mw-a", "proc-a", "middleware", "loadUsers"},
+		{"http-b", "proc-b", "http.client", "GET https://example.invalid/x"},
+	}
+	addDB := func(parent, description string, n int) {
+		for i := 0; i < n; i++ {
+			rows = append(rows, spanRow{
+				fmt.Sprintf("db-%d", len(rows)),
+				parent, "db.query", description,
+			})
+		}
+	}
+	const (
+		usersQ  = "SELECT * FROM users WHERE id = ?"
+		ordersQ = "SELECT * FROM orders WHERE id = ?"
+		itemsQ  = "SELECT * FROM items WHERE id = ?"
+	)
+	addDB("mw-a", usersQ, 4)          // orpc.listUsers, via a middleware hop
+	addDB("proc-b", usersQ, 3)        // orpc.listOrders
+	addDB("mw-a", itemsQ, 2)          // split 2+2 across procedures
+	addDB("proc-b", itemsQ, 2)        //
+	addDB("proc-b", ordersQ, 2)       // below the >= 3 threshold everywhere
+	addDB("root-span", "SELECT 1", 1) // no orpc ancestor: transaction fallback
+
+	for i, row := range rows {
+		if _, err := s.DB.Exec(`INSERT INTO spans
+			(transaction_id, project_id, trace_id, span_id, parent_span_id, op, description, start_timestamp, timestamp, duration_ms)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+			txnID, p.ID, traceID, row.spanID, row.parentID, row.op, row.description, stamp(i+1), stamp(i+1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rec := get(t, s, fmt.Sprintf("/api/v1/projects/%d/traces/%s", p.ID, traceID), cookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("trace detail = %d %s", rec.Code, rec.Body.String())
+	}
+	type descCount struct {
+		Op          string `json:"op"`
+		Description string `json:"description"`
+		Count       int    `json:"count"`
+		ByProcedure []struct {
+			Procedure string `json:"procedure"`
+			Count     int    `json:"count"`
+		} `json:"byProcedure"`
+	}
+	type body struct {
+		Spans []struct {
+			SpanID       string `json:"spanId"`
+			ParentSpanID string `json:"parentSpanId"`
+		} `json:"spans"`
+		Summary struct {
+			SpanCount int `json:"spanCount"`
+			ByOp      []struct {
+				Op    string `json:"op"`
+				Count int    `json:"count"`
+			} `json:"byOp"`
+			DBByDescription []descCount `json:"dbByDescription"`
+			Repeated        []descCount `json:"repeated"`
+			ByProcedure     []struct {
+				Procedure       string      `json:"procedure"`
+				SpanCount       int         `json:"spanCount"`
+				DBCount         int         `json:"dbCount"`
+				DBByDescription []descCount `json:"dbByDescription"`
+				Repeated        []descCount `json:"repeated"`
+			} `json:"byProcedure"`
+		} `json:"summary"`
+	}
+	var got body
+	jsonUnmarshal(t, rec.Body.Bytes(), &got)
+
+	// The raw spans array is unchanged and still carries the camelCase ids.
+	if len(got.Spans) != len(rows) || got.Summary.SpanCount != len(rows) {
+		t.Fatalf("spans = %d, summary.spanCount = %d, want %d", len(got.Spans), got.Summary.SpanCount, len(rows))
+	}
+	foundParent := false
+	for _, sp := range got.Spans {
+		if sp.SpanID == "mw-a" && sp.ParentSpanID == "proc-a" {
+			foundParent = true
+		}
+	}
+	if !foundParent {
+		t.Fatalf("spans missing spanId/parentSpanId link for mw-a: %+v", got.Spans)
+	}
+
+	// Overall op counts across all spans.
+	byOp := map[string]int{}
+	for _, o := range got.Summary.ByOp {
+		byOp[o.Op] = o.Count
+	}
+	wantByOp := map[string]int{"db.query": 14, "orpc.listUsers": 1, "orpc.listOrders": 1, "middleware": 1, "http.client": 1}
+	if len(byOp) != len(wantByOp) {
+		t.Fatalf("byOp = %v, want %v", byOp, wantByOp)
+	}
+	for op, count := range wantByOp {
+		if byOp[op] != count {
+			t.Errorf("byOp[%q] = %d, want %d (all: %v)", op, byOp[op], count, byOp)
+		}
+	}
+
+	// DB counts by exact (op, description), split by procedure.
+	descByText := map[string]descCount{}
+	for _, d := range got.Summary.DBByDescription {
+		if d.Op != "db.query" {
+			t.Errorf("dbByDescription op = %q, want db.query", d.Op)
+		}
+		descByText[d.Description] = d
+	}
+	wantDesc := map[string]int{usersQ: 7, itemsQ: 4, ordersQ: 2, "SELECT 1": 1}
+	if len(descByText) != len(wantDesc) {
+		t.Fatalf("dbByDescription = %v, want counts %v", got.Summary.DBByDescription, wantDesc)
+	}
+	for desc, count := range wantDesc {
+		if descByText[desc].Count != count {
+			t.Errorf("dbByDescription[%q] = %d, want %d", desc, descByText[desc].Count, count)
+		}
+	}
+	usersSplit := map[string]int{}
+	for _, p := range descByText[usersQ].ByProcedure {
+		usersSplit[p.Procedure] = p.Count
+	}
+	if usersSplit["orpc.listUsers"] != 4 || usersSplit["orpc.listOrders"] != 3 {
+		t.Errorf("users byProcedure = %v, want listUsers:4 listOrders:3", usersSplit)
+	}
+
+	// Trace-wide repeated subset: count >= 3 (users 7, items 4; not orders).
+	if len(got.Summary.Repeated) != 2 {
+		t.Fatalf("repeated = %+v, want users and items only", got.Summary.Repeated)
+	}
+	repeatedTotals := map[string]int{}
+	for _, r := range got.Summary.Repeated {
+		if r.Count < 3 {
+			t.Errorf("repeated entry %+v below threshold 3", r)
+		}
+		repeatedTotals[r.Description] = r.Count
+	}
+	if repeatedTotals[usersQ] != 7 || repeatedTotals[itemsQ] != 4 {
+		t.Errorf("repeated totals = %v, want users:7 items:4", repeatedTotals)
+	}
+
+	// Per-procedure grouping: repeated is judged within each procedure, so
+	// items (2+2) repeats trace-wide but under neither procedure, while
+	// users repeats under both (4 and 3). The orphan DB span falls back to
+	// the transaction name.
+	procByName := map[string]struct {
+		spanCount, dbCount int
+		desc, repeated     map[string]int
+	}{}
+	for _, pr := range got.Summary.ByProcedure {
+		entry := struct {
+			spanCount, dbCount int
+			desc, repeated     map[string]int
+		}{spanCount: pr.SpanCount, dbCount: pr.DBCount, desc: map[string]int{}, repeated: map[string]int{}}
+		for _, d := range pr.DBByDescription {
+			entry.desc[d.Description] = d.Count
+		}
+		for _, r := range pr.Repeated {
+			entry.repeated[r.Description] = r.Count
+		}
+		procByName[pr.Procedure] = entry
+	}
+	procA, ok := procByName["orpc.listUsers"]
+	if !ok {
+		t.Fatalf("byProcedure missing orpc.listUsers: %v", procByName)
+	}
+	if procA.dbCount != 6 || procA.desc[usersQ] != 4 || procA.desc[itemsQ] != 2 {
+		t.Errorf("orpc.listUsers = %+v, want dbCount 6, users 4, items 2", procA)
+	}
+	if len(procA.repeated) != 1 || procA.repeated[usersQ] != 4 {
+		t.Errorf("orpc.listUsers repeated = %v, want users:4 only", procA.repeated)
+	}
+	procB, ok := procByName["orpc.listOrders"]
+	if !ok {
+		t.Fatalf("byProcedure missing orpc.listOrders: %v", procByName)
+	}
+	if procB.dbCount != 7 || procB.desc[usersQ] != 3 || procB.desc[ordersQ] != 2 || procB.desc[itemsQ] != 2 {
+		t.Errorf("orpc.listOrders = %+v, want dbCount 7, users 3, orders 2, items 2", procB)
+	}
+	if len(procB.repeated) != 1 || procB.repeated[usersQ] != 3 {
+		t.Errorf("orpc.listOrders repeated = %v, want users:3 only (items 2+2 must not qualify per-procedure)", procB.repeated)
+	}
+	if fallback, ok := procByName["POST /batch"]; !ok || fallback.dbCount != 1 || fallback.desc["SELECT 1"] != 1 {
+		t.Errorf("transaction fallback procedure = %+v (present %v), want POST /batch with SELECT 1:1", procByName["POST /batch"], ok)
+	}
+}
