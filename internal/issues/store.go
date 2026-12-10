@@ -48,6 +48,12 @@ type Issue struct {
 	// ResolvedInRelease pins a resolve to the issue's release at resolve
 	// time (see ResolveInNextRelease). Empty means a plain manual resolve.
 	ResolvedInRelease string
+	// ResolvedInNextRelease reports whether the pin came from a
+	// resolve-in-next-release (pinned to the issue's then-current
+	// release) as opposed to a named-release pin. It is the persisted
+	// half of StatusDetails.InNextRelease; the pin string alone cannot
+	// distinguish the two (and is empty when the issue had no release).
+	ResolvedInNextRelease bool
 	// ReopenedCount tracks how many times a new occurrence flipped the
 	// issue back to unresolved (regressions, lapsed mutes) - the
 	// chronic-regressor signal shown during triage.
@@ -133,8 +139,8 @@ func muteExpired(mutedUntil string, now time.Time) bool {
 // existing issue, shared by both upsert paths. laterRelease says whether the
 // incoming event's release was registered after the release the issue was
 // resolved in (and is false for an event with no release).
-func nextStatus(status, mutedUntil string, mutedCount int64, resolvedInRelease string, seenAt time.Time, laterRelease bool) (newStatus string, mutedOut string, mutedCountOut int64, resolvedOut string, reopened bool) {
-	newStatus, mutedOut, mutedCountOut, resolvedOut = status, mutedUntil, mutedCount, resolvedInRelease
+func nextStatus(status, mutedUntil string, mutedCount int64, resolvedInRelease string, resolvedInNextRelease bool, seenAt time.Time, laterRelease bool) (newStatus string, mutedOut string, mutedCountOut int64, resolvedOut string, resolvedNextOut bool, reopened bool) {
+	newStatus, mutedOut, mutedCountOut, resolvedOut, resolvedNextOut = status, mutedUntil, mutedCount, resolvedInRelease, resolvedInNextRelease
 	switch Status(status) {
 	case StatusResolved:
 		// Pinned resolve: only a later release reopens the issue. Events
@@ -145,6 +151,7 @@ func nextStatus(status, mutedUntil string, mutedCount int64, resolvedInRelease s
 		if resolvedInRelease == "" || laterRelease {
 			newStatus = string(StatusUnresolved)
 			resolvedOut = ""
+			resolvedNextOut = false
 			reopened = true
 		}
 	case StatusMuted:
@@ -164,7 +171,20 @@ func nextStatus(status, mutedUntil string, mutedCount int64, resolvedInRelease s
 			}
 		}
 	}
-	return newStatus, mutedOut, mutedCountOut, resolvedOut, reopened
+	// The next-release flag only describes a resolved issue; any
+	// transition away from resolved clears it (the pin string itself
+	// keeps its existing lifecycle).
+	if newStatus != string(StatusResolved) {
+		resolvedNextOut = false
+	}
+	return newStatus, mutedOut, mutedCountOut, resolvedOut, resolvedNextOut, reopened
+}
+
+func boolInt(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // registerRelease records when a release was first seen so later resolves
@@ -209,7 +229,8 @@ func (s *Store) upsertPostgres(ctx context.Context, projectID int64, fingerprint
 	var mutedUntil string
 	var mutedCount int64
 	var resolvedInRelease string
-	err = tx.QueryRowContext(ctx, `SELECT id, status, muted_until, muted_until_count, resolved_in_release FROM issues WHERE project_id = ? AND fingerprint = ? FOR UPDATE`, projectID, fingerprint).Scan(&id, &status, &mutedUntil, &mutedCount, &resolvedInRelease)
+	var resolvedInNext int64
+	err = tx.QueryRowContext(ctx, `SELECT id, status, muted_until, muted_until_count, resolved_in_release, resolved_in_next_release FROM issues WHERE project_id = ? AND fingerprint = ? FOR UPDATE`, projectID, fingerprint).Scan(&id, &status, &mutedUntil, &mutedCount, &resolvedInRelease, &resolvedInNext)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		var newID int64
@@ -234,7 +255,7 @@ func (s *Store) upsertPostgres(ctx context.Context, projectID int64, fingerprint
 		tx.Rollback()
 		return nil, fmt.Errorf("lookup issue: %w", err)
 	}
-	newStatus, mutedOut, mutedCountOut, resolvedOut, reopened := nextStatus(status, mutedUntil, mutedCount, resolvedInRelease, seenAt, s.laterRelease(projectID, resolvedInRelease, release, seenAt))
+	newStatus, mutedOut, mutedCountOut, resolvedOut, resolvedNextOut, reopened := nextStatus(status, mutedUntil, mutedCount, resolvedInRelease, resolvedInNext != 0, seenAt, s.laterRelease(projectID, resolvedInRelease, release, seenAt))
 	reopenedN := 0
 	if reopened {
 		reopenedN = 1
@@ -248,6 +269,7 @@ func (s *Store) upsertPostgres(ctx context.Context, projectID int64, fingerprint
 			muted_until = ?,
 			muted_until_count = ?,
 			resolved_in_release = ?,
+			resolved_in_next_release = ?,
 			reopened_count = reopened_count + ?,
 			title = ?,
 			exception_value = ?,
@@ -255,7 +277,7 @@ func (s *Store) upsertPostgres(ctx context.Context, projectID int64, fingerprint
 			environment = ?,
 			release = ?
 		WHERE id = ?`,
-		seenStr, newStatus, mutedOut, mutedCountOut, resolvedOut, reopenedN, title, excValue, culprit, environment, release, id); err != nil {
+		seenStr, newStatus, mutedOut, mutedCountOut, resolvedOut, boolInt(resolvedNextOut), reopenedN, title, excValue, culprit, environment, release, id); err != nil {
 		tx.Rollback()
 		return nil, fmt.Errorf("update issue: %w", err)
 	}
@@ -279,7 +301,8 @@ func (s *Store) upsertTx(ctx context.Context, conn *database.Conn, projectID int
 	var resolvedInRelease string
 	seenStr := seenAt.UTC().Format(time.RFC3339Nano)
 
-	err := conn.QueryRowContext(ctx, `SELECT id, status, muted_until, muted_until_count, resolved_in_release FROM issues WHERE project_id = ? AND fingerprint = ?`, projectID, fingerprint).Scan(&id, &status, &mutedUntil, &mutedCount, &resolvedInRelease)
+	var resolvedInNext int64
+	err := conn.QueryRowContext(ctx, `SELECT id, status, muted_until, muted_until_count, resolved_in_release, resolved_in_next_release FROM issues WHERE project_id = ? AND fingerprint = ?`, projectID, fingerprint).Scan(&id, &status, &mutedUntil, &mutedCount, &resolvedInRelease, &resolvedInNext)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		res, err := conn.ExecContext(ctx, `
@@ -303,7 +326,7 @@ func (s *Store) upsertTx(ctx context.Context, conn *database.Conn, projectID int
 		return nil, fmt.Errorf("lookup issue: %w", err)
 	}
 
-	newStatus, mutedOut, mutedCountOut, resolvedOut, reopened := nextStatus(status, mutedUntil, mutedCount, resolvedInRelease, seenAt, s.laterRelease(projectID, resolvedInRelease, release, seenAt))
+	newStatus, mutedOut, mutedCountOut, resolvedOut, resolvedNextOut, reopened := nextStatus(status, mutedUntil, mutedCount, resolvedInRelease, resolvedInNext != 0, seenAt, s.laterRelease(projectID, resolvedInRelease, release, seenAt))
 
 	reopenedN := 0
 	if reopened {
@@ -318,6 +341,7 @@ func (s *Store) upsertTx(ctx context.Context, conn *database.Conn, projectID int
 			muted_until = ?,
 			muted_until_count = ?,
 			resolved_in_release = ?,
+			resolved_in_next_release = ?,
 			reopened_count = reopened_count + ?,
 			title = ?,
 			exception_value = ?,
@@ -325,7 +349,7 @@ func (s *Store) upsertTx(ctx context.Context, conn *database.Conn, projectID int
 			environment = ?,
 			release = ?
 		WHERE id = ?`,
-		seenStr, newStatus, mutedOut, mutedCountOut, resolvedOut, reopenedN, title, excValue, culprit, environment, release, id)
+		seenStr, newStatus, mutedOut, mutedCountOut, resolvedOut, boolInt(resolvedNextOut), reopenedN, title, excValue, culprit, environment, release, id)
 	if err != nil {
 		return nil, fmt.Errorf("update issue: %w", err)
 	}
@@ -337,15 +361,17 @@ func (s *Store) upsertTx(ctx context.Context, conn *database.Conn, projectID int
 	return &UpsertResult{Issue: issue, IsNew: false, Reopened: reopened}, nil
 }
 
-const selectCols = `id, project_id, fingerprint, title, exception_type, exception_value, culprit, level, status, event_count, user_count, first_seen, last_seen, environment, release, muted_until, muted_until_count, resolved_in_release, reopened_count`
+const selectCols = `id, project_id, fingerprint, title, exception_type, exception_value, culprit, level, status, event_count, user_count, first_seen, last_seen, environment, release, muted_until, muted_until_count, resolved_in_release, reopened_count, resolved_in_next_release`
 
 func scan(row interface{ Scan(...any) error }) (*Issue, error) {
 	var iss Issue
 	var firstSeen, lastSeen, status, mutedUntil string
+	var resolvedInNext int64
 	if err := row.Scan(&iss.ID, &iss.ProjectID, &iss.Fingerprint, &iss.Title, &iss.ExceptionType, &iss.ExceptionValue,
-		&iss.Culprit, &iss.Level, &status, &iss.EventCount, &iss.UserCount, &firstSeen, &lastSeen, &iss.Environment, &iss.Release, &mutedUntil, &iss.MutedCount, &iss.ResolvedInRelease, &iss.ReopenedCount); err != nil {
+		&iss.Culprit, &iss.Level, &status, &iss.EventCount, &iss.UserCount, &firstSeen, &lastSeen, &iss.Environment, &iss.Release, &mutedUntil, &iss.MutedCount, &iss.ResolvedInRelease, &iss.ReopenedCount, &resolvedInNext); err != nil {
 		return nil, err
 	}
+	iss.ResolvedInNextRelease = resolvedInNext != 0
 	iss.Status = Status(status)
 	iss.FirstSeen, _ = time.Parse(time.RFC3339Nano, firstSeen)
 	iss.LastSeen, _ = time.Parse(time.RFC3339Nano, lastSeen)
@@ -544,7 +570,7 @@ func (s *Store) SetStatus(id int64, status Status) error {
 	// transition leaves the rest alone. A manual reopen is timestamped so
 	// the auto-resolver can leave a freshly triaged issue alone for one
 	// inactivity window; ingested events clear the marker instead.
-	q := `UPDATE issues SET status = ?, muted_until = '', muted_until_count = 0, resolved_in_release = ''`
+	q := `UPDATE issues SET status = ?, muted_until = '', muted_until_count = 0, resolved_in_release = '', resolved_in_next_release = 0`
 	if status == StatusUnresolved {
 		_, err := s.db.Exec(q+`, manually_reopened_at = ? WHERE id = ?`, status, time.Now().UTC().Format(time.RFC3339Nano), id)
 		return err
@@ -562,11 +588,16 @@ func (s *Store) ResolveInRelease(id int64, release string) error {
 	if err != nil {
 		return err
 	}
-	if release == "" {
+	// An empty release is the resolve-in-next-release form: pin to the
+	// issue's current release and remember that it came from
+	// inNextRelease, so the pin kind survives even when the issue has
+	// no release recorded (pin string empty, indistinguishable otherwise).
+	inNextRelease := release == ""
+	if inNextRelease {
 		release = issue.Release
 	}
-	_, err = s.db.Exec(`UPDATE issues SET status = 'resolved', muted_until = '', muted_until_count = 0, resolved_in_release = ? WHERE id = ?`,
-		release, id)
+	_, err = s.db.Exec(`UPDATE issues SET status = 'resolved', muted_until = '', muted_until_count = 0, resolved_in_release = ?, resolved_in_next_release = ? WHERE id = ?`,
+		release, boolInt(inNextRelease), id)
 	return err
 }
 
@@ -583,7 +614,7 @@ func (s *Store) SetMuted(id int64, until time.Time, count int64) error {
 	if count < 0 {
 		count = 0
 	}
-	_, err := s.db.Exec(`UPDATE issues SET status = 'muted', muted_until = ?, muted_until_count = ? WHERE id = ?`, mutedUntil, count, id)
+	_, err := s.db.Exec(`UPDATE issues SET status = 'muted', muted_until = ?, muted_until_count = ?, resolved_in_next_release = 0 WHERE id = ?`, mutedUntil, count, id)
 	return err
 }
 
@@ -611,7 +642,7 @@ func (s *Store) BulkResolveInRelease(ids []int64, release string) error {
 	if err != nil {
 		return err
 	}
-	stmt, err := tx.Prepare(`UPDATE issues SET status = 'resolved', muted_until = '', muted_until_count = 0, resolved_in_release = ? WHERE id = ?`)
+	stmt, err := tx.Prepare(`UPDATE issues SET status = 'resolved', muted_until = '', muted_until_count = 0, resolved_in_release = ?, resolved_in_next_release = ? WHERE id = ?`)
 	if err != nil {
 		tx.Rollback()
 		return err
@@ -625,7 +656,7 @@ func (s *Store) BulkResolveInRelease(ids []int64, release string) error {
 				return err
 			}
 		}
-		if _, err := stmt.Exec(pin, id); err != nil {
+		if _, err := stmt.Exec(pin, boolInt(release == ""), id); err != nil {
 			tx.Rollback()
 			return err
 		}
@@ -640,7 +671,7 @@ func (s *Store) bulkSet(ids []int64, status Status, mutedUntil string, mutedCoun
 	}
 	// Any bulk transition clears a possibly lingering mute timestamp,
 	// countdown, or release pin, then applies the new mute parameters.
-	q := `UPDATE issues SET status = ?, muted_until = ?, muted_until_count = ?, resolved_in_release = ''`
+	q := `UPDATE issues SET status = ?, muted_until = ?, muted_until_count = ?, resolved_in_release = '', resolved_in_next_release = 0`
 	args := []any{status, mutedUntil, mutedCount}
 	if status == StatusUnresolved {
 		q += `, manually_reopened_at = ?`

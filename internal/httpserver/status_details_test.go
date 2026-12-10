@@ -51,7 +51,7 @@ func TestStatusDetailsJSONRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode detail: %v", err)
 	}
-	if got.Issue.Status != "resolved" || got.Issue.StatusDetails.InRelease != "app@1.0.0" {
+	if got.Issue.Status != "resolved" || !got.Issue.StatusDetails.InNextRelease || got.Issue.StatusDetails.InRelease != "app@1.0.0" {
 		t.Fatalf("statusDetails = %+v", got.Issue)
 	}
 
@@ -69,8 +69,19 @@ func TestStatusDetailsJSONRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatalf("get %d: %v", id, err)
 		}
-		if stored.ResolvedInRelease != "app@3.0.0" {
-			t.Fatalf("issue %d pin = %q", id, stored.ResolvedInRelease)
+		if stored.ResolvedInRelease != "app@3.0.0" || stored.ResolvedInNextRelease {
+			t.Fatalf("issue %d pin = %q (next=%v)", id, stored.ResolvedInRelease, stored.ResolvedInNextRelease)
+		}
+		rec = get(t, s, fmt.Sprintf("/api/v1/issues/%d", id), cookie)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("detail %d = %d, body %s", id, rec.Code, rec.Body.String())
+		}
+		var got2 statusDetailsResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &got2); err != nil {
+			t.Fatalf("decode detail %d: %v", id, err)
+		}
+		if got2.Issue.StatusDetails.InNextRelease || got2.Issue.StatusDetails.InRelease != "app@3.0.0" {
+			t.Fatalf("issue %d statusDetails = %+v", id, got2.Issue.StatusDetails)
 		}
 	}
 }

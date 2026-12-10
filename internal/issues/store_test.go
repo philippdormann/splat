@@ -393,7 +393,7 @@ func TestResolveInNextReleaseKeepsSameReleaseResolved(t *testing.T) {
 		t.Fatalf("resolve in next release: %v", err)
 	}
 	got, _ := store.Get(r1.Issue.ID)
-	if got.Status != StatusResolved || got.ResolvedInRelease != "1.2.3" {
+	if got.Status != StatusResolved || got.ResolvedInRelease != "1.2.3" || !got.ResolvedInNextRelease {
 		t.Fatalf("pin mismatch: %+v", got)
 	}
 
@@ -402,7 +402,7 @@ func TestResolveInNextReleaseKeepsSameReleaseResolved(t *testing.T) {
 	if err != nil {
 		t.Fatalf("same-release upsert: %v", err)
 	}
-	if r2.Issue.Status != StatusResolved || r2.Reopened {
+	if r2.Issue.Status != StatusResolved || r2.Reopened || !r2.Issue.ResolvedInNextRelease {
 		t.Fatalf("same release must stay resolved, got %+v", r2)
 	}
 }
@@ -424,8 +424,8 @@ func TestResolveInNextReleaseReopensOnNewRelease(t *testing.T) {
 	if r2.Issue.Status != StatusUnresolved || !r2.Reopened {
 		t.Fatalf("new release must reopen, got %+v", r2)
 	}
-	if r2.Issue.ResolvedInRelease != "" {
-		t.Fatalf("pin should be cleared on reopen, got %q", r2.Issue.ResolvedInRelease)
+	if r2.Issue.ResolvedInRelease != "" || r2.Issue.ResolvedInNextRelease {
+		t.Fatalf("pin should be cleared on reopen, got %q (next=%v)", r2.Issue.ResolvedInRelease, r2.Issue.ResolvedInNextRelease)
 	}
 }
 
@@ -435,8 +435,14 @@ func TestPlainResolveStillReopensOnAnyRelease(t *testing.T) {
 	ctx := context.Background()
 
 	r1, _ := store.Upsert(ctx, projectID, "fp-plain", "t", "T", "v", "c", "error", "production", "1.2.3", time.Now())
+	if err := store.ResolveInNextRelease(r1.Issue.ID); err != nil {
+		t.Fatalf("resolve in next release: %v", err)
+	}
 	if err := store.SetStatus(r1.Issue.ID, StatusResolved); err != nil {
 		t.Fatalf("resolve: %v", err)
+	}
+	if got, _ := store.Get(r1.Issue.ID); got.ResolvedInRelease != "" || got.ResolvedInNextRelease {
+		t.Fatalf("plain resolve must clear pin and flag, got %q/%v", got.ResolvedInRelease, got.ResolvedInNextRelease)
 	}
 	r2, err := store.Upsert(ctx, projectID, "fp-plain", "t", "T", "v", "c", "error", "production", "1.2.3", time.Now())
 	if err != nil {
@@ -621,21 +627,21 @@ func TestResolveInReleaseAndBulkResolveInRelease(t *testing.T) {
 	if err := store.ResolveInRelease(first.Issue.ID, "app@3.0.0"); err != nil {
 		t.Fatalf("resolve in release: %v", err)
 	}
-	if got, _ := store.Get(first.Issue.ID); got.ResolvedInRelease != "app@3.0.0" {
-		t.Fatalf("explicit pin = %q", got.ResolvedInRelease)
+	if got, _ := store.Get(first.Issue.ID); got.ResolvedInRelease != "app@3.0.0" || got.ResolvedInNextRelease {
+		t.Fatalf("explicit pin = %q (next=%v), want app@3.0.0 without next-release flag", got.ResolvedInRelease, got.ResolvedInNextRelease)
 	}
 	if err := store.BulkResolveInRelease([]int64{first.Issue.ID, second.Issue.ID}, ""); err != nil {
 		t.Fatalf("bulk resolve: %v", err)
 	}
 	gotPin, _ := store.Get(first.Issue.ID)
 	gotCurrent, _ := store.Get(second.Issue.ID)
-	if gotPin.ResolvedInRelease != "app@1.0.0" || gotCurrent.ResolvedInRelease != "" {
-		t.Fatalf("bulk resolve in next release should pin to each issue's release: %q, %q", gotPin.ResolvedInRelease, gotCurrent.ResolvedInRelease)
+	if gotPin.ResolvedInRelease != "app@1.0.0" || gotCurrent.ResolvedInRelease != "" || !gotPin.ResolvedInNextRelease || !gotCurrent.ResolvedInNextRelease {
+		t.Fatalf("bulk resolve in next release should pin to each issue's release with flag: %q/%v, %q/%v", gotPin.ResolvedInRelease, gotPin.ResolvedInNextRelease, gotCurrent.ResolvedInRelease, gotCurrent.ResolvedInNextRelease)
 	}
 	if err := store.BulkResolveInRelease([]int64{second.Issue.ID}, "app@4.0.0"); err != nil {
 		t.Fatalf("bulk resolve in release: %v", err)
 	}
-	if got, _ := store.Get(second.Issue.ID); got.ResolvedInRelease != "app@4.0.0" {
-		t.Fatalf("bulk explicit pin = %q", got.ResolvedInRelease)
+	if got, _ := store.Get(second.Issue.ID); got.ResolvedInRelease != "app@4.0.0" || got.ResolvedInNextRelease {
+		t.Fatalf("bulk explicit pin = %q (next=%v)", got.ResolvedInRelease, got.ResolvedInNextRelease)
 	}
 }

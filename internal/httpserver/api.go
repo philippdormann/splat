@@ -936,7 +936,8 @@ func issueJSON(iss *issues.Issue) map[string]any {
 		"mutedUntil":      mutedUntil,
 		"mutedUntilCount": iss.MutedCount,
 		"statusDetails": issues.StatusDetails{
-			InRelease: iss.ResolvedInRelease,
+			InNextRelease: iss.Status == issues.StatusResolved && iss.ResolvedInNextRelease,
+			InRelease:     iss.ResolvedInRelease,
 		},
 	}
 }

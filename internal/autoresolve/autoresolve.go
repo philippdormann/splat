@@ -184,7 +184,7 @@ func (s *Sweeper) resolveIssue(ctx context.Context, issueID, projectID int64, se
 		return false, err
 	}
 	res, err := tx.ExecContext(ctx, `
-		UPDATE issues SET status = 'resolved', resolved_in_release = '',
+		UPDATE issues SET status = 'resolved', resolved_in_release = '', resolved_in_next_release = 0,
 			muted_until = '', muted_until_count = 0
 		WHERE id = ? AND status = 'unresolved'`, issueID)
 	if err != nil {
