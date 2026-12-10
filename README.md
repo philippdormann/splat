@@ -60,6 +60,11 @@ crash-free rates.
 
 ![Splat releases](docs/screenshot-releases.png)
 
+**Cron monitors** — SDK check-ins per scheduled job: schedule and timezone,
+next run, and per-environment status (a missed run links its issue).
+
+![Splat cron monitors](docs/screenshot-crons.png)
+
 **New project** — pick a platform from the catalog, get a DSN with setup snippets.
 
 ![Splat new project](docs/screenshot-new-project.png)
