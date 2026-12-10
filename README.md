@@ -13,23 +13,54 @@ comfortably on a small VPS instead of needing a cluster.
 
 ## Screenshots
 
-**Dashboard** — events over time, breakdown, top exceptions across all projects.
+**Dashboard** — events over time, breakdown by project/environment/status, and top
+exceptions across all projects (1H/24H/7D/30D ranges).
 
 ![Splat dashboard](docs/screenshot-dashboard.png)
 
-**Issues** — search, filter, bulk triage with per-issue trends.
+**Issues** — search, filter (project, status, environment, last-seen release),
+saved views, bulk triage and merge, with per-issue trend sparklines.
 
 ![Splat issues](docs/screenshot-issues.png)
 
-**Issue detail** — stack trace with source context, tags, contexts, breadcrumbs, and event history.
+**Issue detail** — stack trace with source context and captured locals, the
+correlated trace, tags, contexts, breadcrumbs, event history and operator notes;
+resolve (optionally pinned to the next release), ignore, mute or reopen from here.
 
 ![Splat issue detail](docs/screenshot-issue.png)
 
-**Project overview** — DSN, error volume by severity, crash-free sessions and release health.
+**Triage queue** — work unresolved issues one at a time: resolve & next, ignore,
+mute or skip, with a running handled-this-session count.
+
+![Splat triage queue](docs/screenshot-triage.png)
+
+**Project overview** — DSN, error volume by severity, crash-free sessions/users,
+latency percentiles and release health.
 
 ![Splat project overview](docs/screenshot-project.png)
 
-**New project** — pick a platform, get a DSN with setup snippets.
+**Performance** — throughput and failure rate vs the previous window, latency
+percentiles overall and per endpoint, and where endpoint time goes (DB /
+outgoing HTTP / app code). The Queries tab groups DB spans by normalized shape.
+
+![Splat performance](docs/screenshot-performance.png)
+
+**Trace detail** — the span waterfall for a transaction, with the logs captured
+under the same trace_id listed below it.
+
+![Splat trace detail](docs/screenshot-trace.png)
+
+**Logs** — structured SDK logs with level, environment, text, trace and
+attribute filters (e.g. `service:api status>=400`), plus saved views.
+
+![Splat logs](docs/screenshot-logs.png)
+
+**Releases** — per-release events, issues, sessions, transactions and
+crash-free rates.
+
+![Splat releases](docs/screenshot-releases.png)
+
+**New project** — pick a platform from the catalog, get a DSN with setup snippets.
 
 ![Splat new project](docs/screenshot-new-project.png)
 
@@ -68,17 +99,31 @@ command.
   and captured local variables, tags, breadcrumbs (with their structured
   data), user/request context, and Sentry's `contexts` object (browser, OS,
   device, custom frameworks) all rendered, not just the exception message.
-  Step through individual event occurrences, inspect the reconstructed raw
-  event JSON, and leave operator notes on the issue.
+  Step through individual event occurrences (arrow keys work, and occurrences
+  are addressable via `?event=`), inspect the reconstructed raw event JSON,
+  and leave operator notes on the issue. The page also shows the issue's age
+  and reopen count, a copy-link button, and a freshness pill when new events
+  land while you are looking at it.
+- **Triage queue** - work unresolved issues one at a time from Triage:
+  resolve-and-next, ignore, mute or skip, with a handled-this-session count
+  and a jump to the full detail when an issue needs more than a quick call.
+  Issue rows also carry hover quick-actions for the same decisions.
 - **Source map resolution** - upload `.map` files per release + bundle URL
   and minified JS frames resolve to the original file/line/function with
   source context.
 - **Release health** - SDK session envelopes are stored and aggregated into
   crash-free sessions/users per release, with a releases view and session
   health trends. No APM/tracing backend required.
+- **Cron monitoring** - SDK check-ins (`check_in` items) become monitors under
+  Project → Crons: crontab and interval schedules with per-monitor timezones,
+  grace periods and max runtime, per-environment state, and failure/recovery
+  tolerances. Missed, failed and overlong jobs open ordinary issues (and
+  alerts); a successful check-in resolves them. Raw check-ins are kept for
+  90 days.
 - **Logs and traces from the same SDKs** - structured log records (`log`
   items) are stored per project with level/search/trace/attribute filters,
-  and transaction items become browsable traces with span waterfalls, so the
+  and transaction items become browsable traces with span waterfalls (the
+  trace list filters by transaction name and release), so the
   `trace_id` on an issue opens the real local trace (plus logs in that
   trace) instead of only linking out. Releases roll up events, sessions,
   and transactions alike.
@@ -89,7 +134,10 @@ command.
   statement shape in the Queries tab. Literal values are replaced with
   placeholders at ingestion, so every execution of one statement becomes a
   single row that can be ranked by total time, runs, average or slowest
-  call and opened to see its trend, endpoints and slowest calls.
+  call and opened to see its trend, endpoints and slowest calls. The project
+  overview likewise surfaces latency percentiles (p50/p75/p95/p99, overall and
+  per transaction name) and, when browser transactions carry them, p75 Web
+  Vitals (LCP, INP, CLS, FCP, TTFB).
 - **Repository integration** - link a project to GitHub, GitLab, Gitea, or
   Forgejo and file Splat issues there with one click (title/body
   prefilled, backlink included), then track them as linked external issues.
@@ -97,15 +145,19 @@ command.
   and description footer; each project can append labels and override the
   prefix/footer. Descriptions carry the latest event's exceptions in a code
   block, capped at GitHub's body limit, and a configured Splat→GitHub login
-  mapping assigns the issue when the filer names a known assignee. Resolving
-  a Splat issue closes its linked external issues automatically - see
+  mapping assigns the issue when the filer names a known assignee. The linked
+  repo also carries a default branch (default `main`) used to deep-link stack
+  frames in the issue detail straight to the matching file/line on the forge.
+  Resolving a Splat issue closes its linked external issues automatically - see
   [Linked issue closure](#linked-issue-closure).
 - **Notifications on Telegram, Slack, Discord, Microsoft Teams, Google
-  Sheets, email, and generic webhooks** - configure any combination; each delivers independently through a durable
+  Sheets, Mattermost, email, and generic webhooks** - configure any
+  combination; each delivers independently through a durable
   retry queue, so one channel's outage never blocks or duplicates another's
   alert, and none of them can block event ingestion itself. Generic
   webhooks post signed JSON (`X-Splat-Signature`) with custom headers
-  to any HTTPS endpoint.
+  to any HTTPS endpoint, with an optional Go-template body (`body_template`,
+  e.g. `{"project":"{{.project}}","message":"{{.message}}"}`).
 - **Trace correlation** - if an event carries a `trace_id` (from an SDK
   wired for distributed tracing), link straight out to whatever tracing
   backend you already run (Jaeger, Tempo, Honeycomb, ...), and opens the matching local trace when the SDK's spans were ingested. Splat
@@ -118,7 +170,12 @@ command.
   on its overview.
 - **Search, filters, bulk actions** - full-text search over messages and
   exception types (SQLite FTS5), filter by project/environment/status
-  (including muted), bulk resolve/ignore/mute.
+  (including muted) or by the release an issue was last seen in, bulk
+  resolve/ignore/mute (mutes can carry a duration or a number of appearances
+  to sit out, and bulk changes can be undone from the toast), and merging
+  duplicate issues into one. Filter sets can be saved as personal or shared
+  views - for issues and for logs - and one view per scope can be marked as
+  your default landing view (per project too, for log views).
 - **Project list filters and a personal sidebar** - narrow the project list by
   name/slug, platform, or by whether an issue was seen in a time window (up to
   90 days). Sort the sidebar by manual order, name or activity, hide projects,
@@ -135,13 +192,16 @@ command.
 - **Multi-user with teams and project grants** - instance admins manage
   users, teams, and per-project access; members only ever see granted
   projects across the dashboard, issues, and API (ungranted projects read
-  as 404, never 403).
+  as 404, never 403), and a read-only viewer role gets the same scoping
+  with no write access.
 - **Configurable retention** - old events age out in the background without
   ever touching issue history (counts, first/last seen stay intact).
 - **Automatic dark/light theme, keyboard-friendly, no CDN** - the dashboard is a
   Svelte 5 + shadcn-svelte SPA (built with bun, embedded in the binary),
   with every runtime asset served locally. The theme follows the OS color
-  scheme live, with no manual toggle.
+  scheme live, with no manual toggle. It is also an installable PWA: the
+  manifest, service worker and offline shell come from the same binary, and
+  the sidebar offers "Install app" where the browser supports it.
 - **Deploys in one command** - a small Docker image published to
   `ghcr.io/philippdormann/splat` (`:latest`, `:1`, `:1.2`, `:1.2.3`
   on tags), non-root, with its own health check (no shell needed), or a
@@ -150,8 +210,11 @@ command.
 ## Supported platforms
 
 Any official Sentry SDK speaks the same protocol, so this list is really
-"what has a ready-made setup snippet in the UI today," not a hard
-compatibility wall:
+"what has been verified end to end," not a hard compatibility wall. The
+project picker's catalog itself mirrors Sentry's platform list - 120
+platforms from browser and server frameworks to mobile, desktop, serverless
+and gaming SDKs, each with its own install command and init snippet in
+Project → Setup.
 
 | Platform | Status |
 |---|---|
@@ -163,6 +226,8 @@ compatibility wall:
 | Java (plain JVM, Spring Boot, Quarkus) | ✅ core SDK verified directly; Spring Boot/Quarkus wrap the same core |
 | Next.js | ⚠️ protocol/payload shape verified, not a full Next.js build |
 | JavaScript (browser) | ⚠️ same core protocol as Node, not separately run |
+| Go (incl. Gin/Echo/Fiber/FastHTTP wrappers) | ⚠️ setup snippet in picker; same envelope protocol, not separately run |
+| PHP / Laravel, Ruby / Rails, Rust, .NET, Apple, Android, Flutter, React Native, Unity, native/C | snippet in picker; should work - same wire protocol everywhere |
 | Other / any Sentry SDK | Should work - it's the same wire protocol everywhere |
 
 ## Quickstart
@@ -179,11 +244,11 @@ docker run -d --name splat -p 8080:8080 \
   ghcr.io/philippdormann/splat:latest
 ```
 
-Images are published by CI to `ghcr.io/philippdormann/splat` on every
-push to `main` (`:latest`, `:sha-<commit>`) and on every version tag
-(`:1.2.3`, `:1.2`, `:1`, `:latest`, `:sha-<commit>` - so tag `1.2.3`
-publishes all four version tags at once, never with a `v` prefix), for both `linux/amd64` and
-`linux/arm64` - see [`.github/workflows/docker.yml`](.github/workflows/docker.yml).
+Images are published by CI to `ghcr.io/philippdormann/splat` on version
+tags only (nothing is built on pushes to `main`): tag `1.2.3` publishes
+`:1.2.3`, `:1.2`, `:1`, `:latest` and `:sha-<commit>` at once, never with a
+`v` prefix, for both `linux/amd64` and `linux/arm64` - see
+[`.github/workflows/docker.yml`](.github/workflows/docker.yml).
 To pin a version: `ghcr.io/philippdormann/splat:1.2.3` (or `:1` / `:1.2`
 to float on patch/minor releases).
 
@@ -353,6 +418,9 @@ installs (Python, Node, Java), not just hand-crafted payloads - see
   and overlong jobs open ordinary issues (and alerts); a successful
   check-in resolves them. Configure monitors under Project → Crons; raw
   check-ins are kept for 90 days.
+- User feedback items from the SDK feedback widget: name, email, message and
+  page URL are stored per project and shown in the project overview's User
+  feedback section.
 
 `log` and v2 `span` items are containers: if one entry in the batch is
 malformed, only that entry is dropped and the remaining entries are still
@@ -365,7 +433,7 @@ structurally invalid whole item is still rejected.
 **Explicitly not implemented** (accepted and silently dropped where the
 protocol allows it, so a real SDK never errors, but nothing is stored or
 shown for these):
-- Profiling, session replay, client reports, metrics, feedback, minidumps.
+- Profiling, session replay, client reports, metrics, minidumps.
   Transaction items *are* stored for the local
   per-trace view and log items *are* stored per project (see Logs and
   traces above) - the project overview aggregates stored transactions
@@ -470,12 +538,12 @@ place, so sorting and hiding can only rearrange what was already visible.
 
 ## Notifications
 
-Seven provider types, unlimited named integrations:
+Eight provider types, unlimited named integrations:
 
 - **Telegram** - bot token + default chat id per integration; rule links can override `chat_id`.
-- **Slack**, **Discord**, **Microsoft Teams**, **Google Sheets** - webhook URL per integration; rule links can override `url`.
+- **Slack**, **Discord**, **Microsoft Teams**, **Google Sheets**, **Mattermost** - webhook URL per integration; rule links can override `url`.
 - **Email (SMTP)** - server credentials per integration; rule links define `to` recipients.
-- **Generic webhook** - URL + secret + headers per integration; HMAC `X-Splat-Signature`.
+- **Generic webhook** - URL + secret + headers per integration; HMAC `X-Splat-Signature`; optional Go-template body (`body_template`) replaces the default JSON payload.
 
 Configure integrations under Settings → Notifications (or per-project under Project → Alerts) and use "Send test" to confirm delivery. Alert
 **rules** decide which events notify and where: each rule matches a project
@@ -495,9 +563,15 @@ enabled channels either.
 
 Not full APM - see "Explicitly not implemented" above - but when an event
 carries a `trace_id` (from any SDK configured with distributed tracing),
-the issue page shows it with a copy button, and - if you've configured a
-URL template under Settings (e.g. `https://tempo.example.com/explore?traceID={trace_id}`) -
-a direct link into whatever tracing backend you already run.
+the issue page shows it in a trace card with a copy button; when the
+matching transaction was also ingested here, the card offers a "View trace"
+button straight into the local span waterfall (with that trace's logs),
+and - if you've configured a URL template under Settings
+(e.g. `https://tempo.example.com/explore?traceID={trace_id}`) -
+a direct link into whatever tracing backend you already run. The trace
+detail response (and the MCP `get_trace` tool) also carries a server-side
+span summary: counts by op and by DB description, the repeated-shape subset
+(≥ 3, the N+1 detector's cutoff), and the same counts grouped per procedure.
 
 ## N+1 query detection
 
@@ -528,6 +602,16 @@ forever). A background sweeper
 ingestion. **Issue summaries (title, counts, first/last seen) are a
 separate table and are never deleted by retention** - only the individual
 event rows backing them age out.
+
+On top of that, Settings → Storage carries instance-wide cleanup windows
+per data kind (events, transactions, logs - in days, with per-project
+overrides): the Storage page shows row counts per age bucket and per
+project, previews exactly what a window would delete
+(`POST /api/v1/storage/retention/preview`), and can run a cleanup
+immediately in the background (`POST /api/v1/storage/retention/run`, status
+at `GET /api/v1/storage/cleanup/status`) instead of waiting for the
+scheduled sweep. (The `source-maps/gc` endpoint is a no-op safety net:
+foreign keys already prevent orphaned source maps.)
 
 ## Automatic resolution
 
@@ -585,9 +669,11 @@ tsvector index) instead of FTS5, and time bucketing uses `to_char` instead
 of `strftime`. The `?`-placeholder queries in every store work on both
 backends untouched thanks to the `database.DB` wrapper.
 
-Settings shows live disk usage (database size + per-table row counts) with
-one-click **retention sweep now** and **vacuum** (`GET /api/v1/storage`,
-`POST /api/v1/storage/sweep`, `POST /api/v1/storage/vacuum`).
+Settings shows live disk usage (database size + per-table row counts, per
+project breakdowns and age buckets) with one-click **retention sweep now**
+and **vacuum** (`GET /api/v1/storage`, `POST /api/v1/storage/sweep`,
+`POST /api/v1/storage/vacuum`), the retention windows described under
+Retention above.
 
 SQLite databases created by this release use `PRAGMA auto_vacuum =
 INCREMENTAL`, so each cleanup returns freed pages to the filesystem via
@@ -643,8 +729,19 @@ Everything the SPA does goes through `GET/POST /api/v1/...` (session
 cookie auth, `401` JSON when missing), documented by the embedded OpenAPI
 3.1 spec at `GET /api/v1/openapi.json` - the TypeScript client in
 `frontend/src/lib/api.ts` mirrors it. Press `⌘K`/`Ctrl+K` anywhere for the
-command palette (navigation, actions, project search); `Shift+I/P/S` jump
-to Issues/Projects/Settings.
+command palette (navigation, page actions, project and issue search);
+`g` then `d`/`i`/`t`/`p`/`s` jump to Dashboard/Issues/Triage/Projects/
+Settings, and `?` opens the keyboard-shortcut help. The issue list accepts
+a `release` parameter filtering on each issue's last-seen release, and
+`POST /api/v1/issues/merge` (`{winnerId, loserIds}`) merges duplicate issues
+from the same project into the winner.
+
+**Saved views.** `GET/POST /api/v1/saved-views` (plus `PUT`/`DELETE`
+`/api/v1/saved-views/{id}`) stores named filter sets per user session, owned
+by their creator unless marked `shared`. Scope is `issues` or `logs`
+(`projectId` applies to log views only), and `PUT
+/api/v1/saved-views/{id}/default` marks a view as the default landing view
+for its scope (`DELETE /api/v1/saved-views/default` clears it).
 
 **Log filters.** `GET /api/v1/projects/{id}/logs` accepts `level`,
 `environment`, `trace` and `q` (message substring), plus `attributes` for
@@ -689,8 +786,8 @@ All filters run **after** access scoping, so admins, project-bound API keys and
 team/member grants keep exactly the same visibility as the unfiltered list.
 
 **Capped list totals.** The transaction and span list endpoints
-(`GET /api/v1/projects/{id}/traces` and
-`GET /api/v1/projects/{id}/spans`, the latter filterable by
+(`GET /api/v1/projects/{id}/traces` - filterable by `?name=` and
+`?release=` - and `GET /api/v1/projects/{id}/spans`, the latter also by
 `?trace_id=`) take `limit`/`offset` and return `items`, `total_count`,
 and `total_capped`. Counting every match on a large span or transaction
 table is too slow, so `total_count` stops at **1000**: past that it is
@@ -793,22 +890,31 @@ them.
 `update_project`, `send_test_event` (write). Each tool replays the
 corresponding `/api/v1/...` request with the caller's token, so scopes,
 project scoping, validation and audit behaviour stay identical to the
-documented API as it evolves.
+documented API as it evolves. `get_trace` results include the server-side
+span summary described under Trace correlation, so an assistant can spot
+repeated query shapes without fetching every span.
 
 There is no npm package to publish and no MCP tool for changing retention —
 that stays a browser-admin task.
 
 ## Users, teams and access control
 
-Two instance roles: **admins** bypass every check; **members** only see
+Three instance roles: **admins** bypass every check; **members** only see
 projects granted to them, directly (project page → Access card) or through
-a **team** (Settings → Users & Teams → grant the team to projects). Grants
+a **team** (Settings → Users & Teams → grant the team to projects) and can
+triage them; **viewers** get the same grant scoping but are read-only -
+write attempts are refused server-side. Grants
 are binary - there are no per-project roles. Everything else follows:
 
-- Dashboard, issue lists, and project lists scope to a member's grants; an
-  ungranted project reads as `404`, never `403`, so membership can't be
-  probed. Members never reach Settings, user/team/key management, or
-  project create/delete.
+- Dashboard, issue lists, and project lists scope to a member's or viewer's
+  grants; an ungranted project reads as `404`, never `403`, so membership
+  can't be probed. Members and viewers never reach Settings,
+  user/team/key management, or project create/delete.
+- Admins can also invite users by link (Settings → Users & Teams): the
+  invite carries the email, username and role (admin, member or viewer),
+  expires after 48 hours, and accepting it creates the account and signs
+  the new user straight in. With an SMTP integration configured, the link
+  is emailed to them as well.
 - `SPLAT_ADMIN_USERNAME`/`SPLAT_ADMIN_PASSWORD` bootstrap the
   first admin only when no users exist. A `SPLAT_BOOTSTRAP_FILE` can seed
   that first admin (including its email) and initial projects instead - see
@@ -816,6 +922,9 @@ are binary - there are no per-project roles. Everything else follows:
 - Safety guards: the last user can't be deleted, admins can't be demoted
   (or change their own role), and admins can't delete their own account
   out from under their session.
+- **Preferences**: each user picks a clock format under Preferences -
+  follow the browser language, force 24-hour, or force 12-hour - and it
+  applies to every timestamp in the UI.
 
 **Two-factor authentication** (TOTP): each user enables it for
 themselves on the Security page — scan the QR code with any
@@ -843,7 +952,8 @@ setup means the change still succeeds.
 **Passkeys** (WebAuthn): each user can add as many passkeys as they like
 under Security — "Add passkey" asks the browser to create a discoverable
 credential with user verification and excludes credentials already
-registered. "Sign in with a passkey" at login then works without a username
+registered. Existing passkeys can be renamed there too. "Sign in with a
+passkey" at login then works without a username
 or password, and a native autofill prompt appears in the username field on
 browsers with conditional mediation support. A passkey is a possession plus
 user-verification factor, so it satisfies the instance's "require 2FA"
@@ -923,13 +1033,13 @@ is audit-logged.
 
 ```
 $ go test -bench=. -benchmem -run '^$' ./internal/ingestion/...
-BenchmarkIngestEventNewIssue-8     2340    469734 ns/op   15602 B/op   268 allocs/op
-BenchmarkIngestEventSameIssue-8    2824    418826 ns/op   15453 B/op   264 allocs/op
+BenchmarkIngestEventNewIssue-10     2905    412125 ns/op   33019 B/op   340 allocs/op
+BenchmarkIngestEventSameIssue-10    3306    369861 ns/op   33399 B/op   335 allocs/op
 ```
 
-(Apple M2, realistic payload: 4-frame stacktrace, 2 breadcrumbs, user/tags/
+(Apple M2 Pro, realistic payload: 4-frame stacktrace, 2 breadcrumbs, user/tags/
 request context - see `internal/ingestion/bench_test.go`.) That's roughly
-2,000-2,400 single-threaded events/sec against on-disk SQLite, which is far
+2,400-2,700 single-threaded events/sec against on-disk SQLite, which is far
 beyond what a small app's worker processes will produce.
 
 ## Testing
@@ -957,7 +1067,9 @@ SSO (PKCE/state/nonce, auto-provisioning, email linking, amr/acr MFA
 assertions), audit logging,
 ingestion quotas (hourly/daily windows, 429 + breach alerts),
 log/transaction ingestion and
-per-trace assembly, forge issue creation and closure against stub APIs for
+per-trace assembly, performance query grouping and N+1 detection, cron
+monitor check-ins and watchdog state, saved views (including per-scope
+defaults), event forwarding, the read-only viewer role, forge issue creation and closure against stub APIs for
 all four providers, the durable close queue (deduplication, bounded batches,
 throttling, retry/failure and relink safety), and
 JSON-escaping of untrusted event data (a regression test serializes an issue
@@ -1040,7 +1152,7 @@ your provider's snapshots as usual.
 - No APM (custom product metrics, profiling, session replay, span search)
   - transactions and logs are ingested and viewable per project (recent
   transactions, per-trace-ID span waterfall, logs by level/text/trace/
-  attribute),
+  attribute, cron monitors),
   transaction counts roll up per release, and the project overview shows
   latency percentiles (p50/p75/p95/p99, overall + per transaction name)
   computed from the stored SDK-sampled transactions - but there is no
@@ -1078,7 +1190,13 @@ internal/audit/        append-only audit log (auth, users, settings, keys, …)
 internal/sso/          generic OIDC login, PKCE/state/nonce, auto-provisioning
 internal/secretbox/    AES-256-GCM encryption for stored credentials
 internal/logs/         structured SDK log records, level/search/trace/attribute queries
-internal/traces/       transactions and spans, per-trace assembly
+internal/traces/       transactions and spans, per-trace assembly, performance rollups
+internal/nplusone/     repeated-query detection that opens performance issues
+internal/crons/        monitor check-ins, schedules, watchdog state
+internal/feedback/     SDK feedback-widget submissions per project
+internal/savedviews/   per-user saved issue/log filter views and landing defaults
+internal/forwarding/   bounded async relay of accepted events to a second DSN
+internal/selfreport/   dogfooding: Splat reports its own panics/5xx to a DSN
 internal/forge/        GitHub/GitLab/Gitea/Forgejo issue APIs
 internal/repolink/     linked repos and external issue links (storage)
 internal/forgeclose/   durable, throttled closure of linked external issues
