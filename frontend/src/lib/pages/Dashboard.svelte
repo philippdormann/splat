@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { AreaChart, BarChart } from "layerchart";
-  import { scaleBand } from "d3-scale";
+  import { AreaChart } from "layerchart";
   import { cn } from "$lib/utils";
   import {
     Activity,
@@ -35,6 +34,7 @@
   import LevelBadge from "$lib/components/LevelBadge.svelte";
   import StatusBadge from "$lib/components/StatusBadge.svelte";
   import MeterBar from "$lib/components/MeterBar.svelte";
+  import RankedBars from "$lib/components/RankedBars.svelte";
   import DateTime from "$lib/components/DateTime.svelte";
   import { stashQueue } from "$lib/queue";
   import { formatChartLabel, formatChartTooltip, clock24h } from "$lib/time";
@@ -85,8 +85,6 @@
   }
 
   const eventsConfig = { events: { label: "Events", color: "#7c3aed" } } satisfies Chart.ChartConfig;
-  const projectConfig = { value: { label: "Events", color: "var(--chart-1)" } } satisfies Chart.ChartConfig;
-  const excConfig = { value: { label: "Events", color: "var(--chart-2)" } } satisfies Chart.ChartConfig;
 
   $: rangeLabel =
     range === "1h"
@@ -329,20 +327,7 @@
           </Card.Header>
           <Card.Content>
             <p class="sr-only">Events by project: {data.charts.byProject.map((p) => `${p.label}: ${p.value}`).join(", ")}</p>
-            <Chart.Container config={projectConfig} class="min-h-[220px]">
-              <BarChart
-                data={data.charts.byProject}
-                xScale={scaleBand().padding(0.25)}
-                x="label"
-                y="value"
-                axis="x"
-                series={[{ key: "value", label: "Events", color: "var(--chart-1)" }]}
-              >
-                {#snippet tooltip()}
-                  <Chart.Tooltip labelKey="label" />
-                {/snippet}
-              </BarChart>
-            </Chart.Container>
+            <RankedBars items={data.charts.byProject} fill="var(--chart-1)" emptyText="No events in this range." />
           </Card.Content>
         </Card.Root>
 
@@ -352,20 +337,8 @@
             <Card.Description>Most frequent error types</Card.Description>
           </Card.Header>
           <Card.Content>
-            <Chart.Container config={excConfig} class="min-h-[220px]">
-              <BarChart
-                data={data.charts.topExceptions}
-                xScale={scaleBand().padding(0.25)}
-                x="label"
-                y="value"
-                axis="x"
-                series={[{ key: "value", label: "Events", color: "var(--chart-2)" }]}
-              >
-                {#snippet tooltip()}
-                  <Chart.Tooltip labelKey="label" />
-                {/snippet}
-              </BarChart>
-            </Chart.Container>
+            <p class="sr-only">Top exceptions: {data.charts.topExceptions.map((p) => `${p.label}: ${p.value}`).join(", ")}</p>
+            <RankedBars items={data.charts.topExceptions} fill="var(--chart-2)" emptyText="No events in this range." />
           </Card.Content>
         </Card.Root>
 
