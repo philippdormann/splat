@@ -18,9 +18,15 @@ import (
 	"github.com/philippdormann/splat/internal/strutil"
 )
 
-// checkinRetentionDays is deliberately fixed: check-ins are operational
-// telemetry, not per-project history, and 90 days is enough to debug a schedule.
+// checkinRetentionDays is the fallback age window when neither the
+// instance default nor a per-project override is configured on the
+// Storage page (retention_default_check_ins / check_ins_days).
 const checkinRetentionDays = 90
+
+// maxCheckinsPerMonitorEnv caps retained check-ins per monitor and
+// environment: a chatty minutely job keeps its newest 720 runs even
+// inside the age window, so history stays bounded per monitor.
+const maxCheckinsPerMonitorEnv = 720
 
 var ErrNotFound = errors.New("cron monitor not found")
 
@@ -78,7 +84,8 @@ type MonitorView struct {
 	Environments []EnvView `json:"environments"`
 }
 
-// CheckInRecord is one stored check-in (kept for 90 days).
+// CheckInRecord is one stored check-in (retained per the Storage
+// check-in window, newest 720 per monitor/environment at most).
 type CheckInRecord struct {
 	ID          int64     `json:"id"`
 	Environment string    `json:"environment"`
@@ -135,7 +142,7 @@ func (s *Store) Run(ctx context.Context, interval time.Duration) {
 				s.alerts.Logger.Error("cron watcher", "error", err)
 			}
 			if ticks%120 == 0 {
-				if _, err := s.Purge(ctx, time.Now().UTC().AddDate(0, 0, -checkinRetentionDays)); err != nil && s.alerts.Logger != nil {
+				if _, err := s.PurgeByRetention(ctx); err != nil && s.alerts.Logger != nil {
 					s.alerts.Logger.Error("cron check-in purge", "error", err)
 				}
 			}
@@ -290,6 +297,92 @@ func (s *Store) Purge(ctx context.Context, cutoff time.Time) (int64, error) {
 		return 0, err
 	}
 	return res.RowsAffected()
+}
+
+// effectiveCheckinDays resolves a project's check-in age window: the
+// per-project override wins, then the instance default, then the 90-day
+// fallback. A stored -1 (or a default the operator set to forever)
+// disables age-based deletion; the per-monitor cap still applies.
+func (s *Store) effectiveCheckinDays(ctx context.Context, projectID int64) (int, bool) {
+	var override sql.NullInt64
+	_ = s.db.QueryRowContext(ctx, `SELECT check_ins_days FROM project_retention_overrides WHERE project_id = ?`, projectID).Scan(&override)
+	if override.Valid {
+		if override.Int64 < 0 {
+			return 0, false
+		}
+		return int(override.Int64), true
+	}
+	var def sql.NullString
+	if err := s.db.QueryRowContext(ctx, `SELECT value FROM instance_settings WHERE key = 'retention_default_check_ins'`).Scan(&def); err == nil && def.Valid {
+		if n, err := strconv.Atoi(def.String); err == nil {
+			if n < 0 {
+				return 0, false
+			}
+			return n, true
+		}
+	}
+	return checkinRetentionDays, true
+}
+
+// PurgeByRetention deletes check-ins past each project's configured age
+// window, then trims every monitor/environment to its newest
+// maxCheckinsPerMonitorEnv rows.
+func (s *Store) PurgeByRetention(ctx context.Context) (int64, error) {
+	var total int64
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT project_id FROM monitors`)
+	if err != nil {
+		return 0, err
+	}
+	var projectIDs []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err == nil {
+			projectIDs = append(projectIDs, id)
+		}
+	}
+	rows.Close()
+	now := time.Now().UTC()
+	for _, pid := range projectIDs {
+		days, aged := s.effectiveCheckinDays(ctx, pid)
+		if !aged {
+			continue
+		}
+		res, err := s.db.ExecContext(ctx, `DELETE FROM monitor_checkins WHERE monitor_id IN (SELECT id FROM monitors WHERE project_id = ?) AND received_at < ?`,
+			pid, stamp(now.AddDate(0, 0, -days)))
+		if err != nil {
+			return total, err
+		}
+		n, _ := res.RowsAffected()
+		total += n
+	}
+	// Per-monitor cap, independent of the age window.
+	groups, err := s.db.QueryContext(ctx, `SELECT monitor_id, environment FROM monitor_checkins GROUP BY monitor_id, environment HAVING COUNT(*) > ?`, maxCheckinsPerMonitorEnv)
+	if err != nil {
+		return total, err
+	}
+	type group struct {
+		monitorID   int64
+		environment string
+	}
+	var over []group
+	for groups.Next() {
+		var g group
+		if err := groups.Scan(&g.monitorID, &g.environment); err == nil {
+			over = append(over, g)
+		}
+	}
+	groups.Close()
+	for _, g := range over {
+		res, err := s.db.ExecContext(ctx, `DELETE FROM monitor_checkins WHERE monitor_id = ? AND environment = ? AND id NOT IN (
+			SELECT id FROM monitor_checkins WHERE monitor_id = ? AND environment = ? ORDER BY received_at DESC, id DESC LIMIT ?)`,
+			g.monitorID, g.environment, g.monitorID, g.environment, maxCheckinsPerMonitorEnv)
+		if err != nil {
+			return total, err
+		}
+		n, _ := res.RowsAffected()
+		total += n
+	}
+	return total, nil
 }
 
 // List returns all monitors of a project with their next-run preview.

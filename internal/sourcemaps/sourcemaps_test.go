@@ -150,3 +150,48 @@ func TestUploadListDelete(t *testing.T) {
 		t.Fatal("unreachable")
 	}
 }
+
+func TestUploadStoresCompressedAndTouchesLastUsed(t *testing.T) {
+	s, pid := setup(t)
+	meta, err := s.Upload(pid, "1.0", "https://cdn.example.com/app.min.js", []byte(testMap))
+	if err != nil {
+		t.Fatalf("upload: %v", err)
+	}
+	var stored, enc string
+	var compSize int64
+	if err := s.db.QueryRow(`SELECT content, content_encoding, compressed_size FROM source_maps WHERE id = ?`, meta.ID).Scan(&stored, &enc, &compSize); err != nil {
+		t.Fatalf("read stored row: %v", err)
+	}
+	if enc != "gzip" {
+		t.Fatalf("content_encoding = %q, want gzip", enc)
+	}
+	if stored == testMap {
+		t.Fatal("content stored uncompressed")
+	}
+	if compSize <= 0 || meta.StoredSizeBytes != compSize {
+		t.Fatalf("compressed_size = %d, meta stored = %d", compSize, meta.StoredSizeBytes)
+	}
+	// A legacy plain row still resolves.
+	plain := strings.Replace(testMap, "app.ts", "legacy.ts", 1)
+	if _, err := s.db.Exec(`INSERT INTO source_maps (project_id, release, bundle_url, content, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		pid, "legacy", "legacy.js", plain, len(plain), "2020-01-01T00:00:00Z"); err != nil {
+		t.Fatalf("insert legacy row: %v", err)
+	}
+	if loc, ok := s.Resolve(pid, "legacy", "legacy.js", 1, 0); !ok || loc.Source != "legacy.ts" {
+		t.Fatalf("legacy resolve = %+v, %v", loc, ok)
+	}
+	// Successful resolves update last_used_at (retention ages by it).
+	if _, err := s.db.Exec(`UPDATE source_maps SET last_used_at = '2000-01-01T00:00:00Z' WHERE id = ?`, meta.ID); err != nil {
+		t.Fatalf("backdate: %v", err)
+	}
+	if _, ok := s.Resolve(pid, "1.0", "https://cdn.example.com/app.min.js", 1, 0); !ok {
+		t.Fatal("want resolve to succeed")
+	}
+	var used string
+	if err := s.db.QueryRow(`SELECT last_used_at FROM source_maps WHERE id = ?`, meta.ID).Scan(&used); err != nil {
+		t.Fatalf("read last_used_at: %v", err)
+	}
+	if used <= "2000-01-01T00:00:00Z" {
+		t.Fatalf("last_used_at not touched on resolve: %q", used)
+	}
+}

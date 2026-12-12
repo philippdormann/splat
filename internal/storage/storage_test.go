@@ -163,6 +163,77 @@ func TestOneTimeCompactForLegacyDatabase(t *testing.T) {
 	}
 }
 
+func TestRetentionSourceMapsAndCheckIns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	db, err := database.Open(path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	p, err := projects.NewStore(db).Create("P", "p", "production", "", 90)
+	if err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	s := NewStore(db, path)
+	days := func(d int) *int { return &d }
+	rs := RetentionSettings{Defaults: RetentionWindows{
+		SourceMapsDays: days(30),
+		CheckInsDays:   days(30),
+	}}
+	if err := s.SaveRetention(rs); err != nil {
+		t.Fatalf("save retention: %v", err)
+	}
+	// Source maps age by last use: one unused for 60d (deleted), one
+	// uploaded 60d ago but used yesterday (kept).
+	old := time.Now().UTC().AddDate(0, 0, -60).Format(time.RFC3339Nano)
+	recent := time.Now().UTC().AddDate(0, 0, -1).Format(time.RFC3339Nano)
+	for _, row := range [][3]string{{"old.js", old, old}, {"live.js", old, recent}} {
+		if _, err := db.Exec(`INSERT INTO source_maps (project_id, release, bundle_url, content, size_bytes, created_at, last_used_at) VALUES (?, '1', ?, 'x', 1, ?, ?)`,
+			p.ID, row[0], row[1], row[2]); err != nil {
+			t.Fatalf("insert source map: %v", err)
+		}
+	}
+	// Check-ins age by received_at via their monitor's project.
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	res, err := db.Exec(`INSERT INTO monitors (project_id, slug, schedule_type, schedule_value, timezone, created_at, updated_at) VALUES (?, 'job', 'crontab', '0 * * * *', 'UTC', ?, ?)`, p.ID, now, now)
+	if err != nil {
+		t.Fatalf("insert monitor: %v", err)
+	}
+	monitorID, _ := res.LastInsertId()
+	for _, row := range [][2]string{{"old-checkin", old}, {"new-checkin", recent}} {
+		if _, err := db.Exec(`INSERT INTO monitor_checkins (monitor_id, environment, check_in_id, status, received_at) VALUES (?, 'production', ?, 'ok', ?)`,
+			monitorID, row[0], row[1]); err != nil {
+			t.Fatalf("insert check-in: %v", err)
+		}
+	}
+	preview := s.Preview(ctx, s.GetRetention(), nil)
+	if preview["source_maps"] != 1 || preview["check_ins"] != 1 {
+		t.Fatalf("preview = %v, want source_maps=1 check_ins=1", preview)
+	}
+	removed := map[string]int64{"events": 0, "transactions": 0, "logs": 0, "source_maps": 0, "check_ins": 0}
+	if err := s.enforceRetention(ctx, s.GetRetention(), nil, removed, NewCleanupJob()); err != nil {
+		t.Fatalf("enforce: %v", err)
+	}
+	if removed["source_maps"] != 1 || removed["check_ins"] != 1 {
+		t.Fatalf("removed = %v, want one of each", removed)
+	}
+	var mapsLeft, checkinsLeft int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM source_maps WHERE bundle_url = 'live.js'`).Scan(&mapsLeft); err != nil || mapsLeft != 1 {
+		t.Fatalf("live map must survive: left=%d err=%v", mapsLeft, err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM monitor_checkins WHERE check_in_id = 'new-checkin'`).Scan(&checkinsLeft); err != nil || checkinsLeft != 1 {
+		t.Fatalf("recent check-in must survive: left=%d err=%v", checkinsLeft, err)
+	}
+	// Defaults round-trip: source maps forever when unset on a fresh DB
+	// is covered by GetRetention returning nil for a negative fallback;
+	// here the saved 30 must come back.
+	got := s.GetRetention().Defaults
+	if got.SourceMapsDays == nil || *got.SourceMapsDays != 30 || got.CheckInsDays == nil || *got.CheckInsDays != 30 {
+		t.Fatalf("saved defaults = %+v", got)
+	}
+}
+
 func TestFreeDiskBytes(t *testing.T) {
 	free, err := FreeDiskBytes(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {

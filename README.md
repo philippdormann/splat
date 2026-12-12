@@ -123,8 +123,9 @@ command.
   Project → Crons: crontab and interval schedules with per-monitor timezones,
   grace periods and max runtime, per-environment state, and failure/recovery
   tolerances. Missed, failed and overlong jobs open ordinary issues (and
-  alerts); a successful check-in resolves them. Raw check-ins are kept for
-  90 days.
+  alerts); a successful check-in resolves them. Raw check-ins follow the
+  Storage check-in retention window (90 days by default) and each
+  monitor/environment keeps at most its newest 720.
 - **Logs and traces from the same SDKs** - structured log records (`log`
   items) are stored per project with level/search/trace/attribute filters,
   and transaction items become browsable traces with span waterfalls (the
@@ -422,7 +423,8 @@ installs (Python, Node, Java), not just hand-crafted payloads - see
   state, failure/recovery tolerances, and maintenance mutes. Missed, failed
   and overlong jobs open ordinary issues (and alerts); a successful
   check-in resolves them. Configure monitors under Project → Crons; raw
-  check-ins are kept for 90 days.
+  check-ins follow the Storage check-in retention window (90 days by
+  default), capped at the newest 720 per monitor/environment.
 - User feedback items from the SDK feedback widget: name, email, message and
   page URL are stored per project and shown in the project overview's User
   feedback section.
@@ -613,8 +615,9 @@ separate table and are never deleted by retention** - only the individual
 event rows backing them age out.
 
 On top of that, Settings → Storage carries instance-wide cleanup windows
-per data kind (events, transactions, logs - in days, with per-project
-overrides): the Storage page shows row counts per age bucket and per
+per data kind (events, transactions, logs, source maps by last use,
+cron check-ins - in days, with per-project overrides; source maps default
+to kept forever, check-ins to 90 days): the Storage page shows row counts per age bucket and per
 project, previews exactly what a window would delete
 (`POST /api/v1/storage/retention/preview`), and can run a cleanup
 immediately in the background (`POST /api/v1/storage/retention/run`, status
@@ -704,7 +707,10 @@ and surrounding source (from `sourcesContent`). Matching is exact-then-
 suffix on the bundle URL, so `/static/app.min.js` matches a frame from
 `https://cdn.example.com/static/app.min.js?v=2`; maps uploaded without a
 release act as fallback. Re-uploading replaces; deleting returns frames to
-minified. The mappings consumer is hand-rolled (base64-VLQ, no dependency).
+minified. Maps are stored gzip-compressed and decoded on resolve; each
+successful resolve stamps its last-used time, which the Storage source-map
+retention window ages by (upload time when never resolved). The mappings
+consumer is hand-rolled (base64-VLQ, no dependency).
 
 ## Release automation
 

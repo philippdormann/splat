@@ -10,10 +10,14 @@
 package sourcemaps
 
 import (
+	"bytes"
+	"compress/gzip"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -28,11 +32,18 @@ var ErrTooLarge = errors.New("source map exceeds 10 MiB")
 var ErrUnsupported = errors.New("unsupported source map (want version 3 with mappings)")
 
 type Meta struct {
-	ID        int64     `json:"id"`
-	Release   string    `json:"release"`
-	BundleURL string    `json:"bundleUrl"`
-	SizeBytes int64     `json:"sizeBytes"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID        int64  `json:"id"`
+	Release   string `json:"release"`
+	BundleURL string `json:"bundleUrl"`
+	// SizeBytes is the uncompressed size.
+	SizeBytes int64 `json:"sizeBytes"`
+	// StoredSizeBytes is what the map occupies at rest (compressed
+	// when content_encoding is set, the plain size for legacy rows).
+	StoredSizeBytes int64     `json:"storedSizeBytes"`
+	CreatedAt       time.Time `json:"createdAt"`
+	// LastUsedAt is the last successful resolve (retention ages maps
+	// by it); falls back to CreatedAt for maps never resolved.
+	LastUsedAt time.Time `json:"lastUsedAt"`
 }
 
 // MappedLoc is the original location a minified frame maps to.
@@ -66,27 +77,34 @@ func (s *Store) Upload(projectID int64, release, bundleURL string, content []byt
 		return nil, err
 	}
 	_ = m // validated; decoded on demand at resolve time
+	// Maps are JSON with long repeated keys, so gzip shrinks them to a
+	// fraction at rest. Compressed bytes are base64-encoded so both
+	// backends can keep them in the TEXT content column.
+	stored, compSize, err := encodeContent(content)
+	if err != nil {
+		return nil, err
+	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if s.db.IsPostgres() {
 		var id int64
 		err := s.db.QueryRow(`
-			INSERT INTO source_maps (project_id, release, bundle_url, content, size_bytes, created_at)
-			VALUES (?, ?, ?, ?, ?, ?)
+			INSERT INTO source_maps (project_id, release, bundle_url, content, size_bytes, content_encoding, compressed_size, last_used_at, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (project_id, release, bundle_url)
-			DO UPDATE SET content = EXCLUDED.content, size_bytes = EXCLUDED.size_bytes, created_at = EXCLUDED.created_at
+			DO UPDATE SET content = EXCLUDED.content, size_bytes = EXCLUDED.size_bytes, content_encoding = EXCLUDED.content_encoding, compressed_size = EXCLUDED.compressed_size, last_used_at = EXCLUDED.last_used_at, created_at = EXCLUDED.created_at
 			RETURNING id`,
-			projectID, release, bundleURL, string(content), len(content), now).Scan(&id)
+			projectID, release, bundleURL, stored, len(content), "gzip", compSize, now, now).Scan(&id)
 		if err != nil {
 			return nil, fmt.Errorf("upsert source map: %w", err)
 		}
 		return s.getMeta(projectID, id)
 	}
 	res, err := s.db.Exec(`
-		INSERT INTO source_maps (project_id, release, bundle_url, content, size_bytes, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)
+		INSERT INTO source_maps (project_id, release, bundle_url, content, size_bytes, content_encoding, compressed_size, last_used_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (project_id, release, bundle_url)
-		DO UPDATE SET content = excluded.content, size_bytes = excluded.size_bytes, created_at = excluded.created_at`,
-		projectID, release, bundleURL, string(content), len(content), now)
+		DO UPDATE SET content = excluded.content, size_bytes = excluded.size_bytes, content_encoding = excluded.content_encoding, compressed_size = excluded.compressed_size, last_used_at = excluded.last_used_at, created_at = excluded.created_at`,
+		projectID, release, bundleURL, stored, len(content), "gzip", compSize, now, now)
 	if err != nil {
 		return nil, fmt.Errorf("upsert source map: %w", err)
 	}
@@ -105,9 +123,9 @@ func (s *Store) Upload(projectID int64, release, bundleURL string, content []byt
 
 func (s *Store) getMeta(projectID, id int64) (*Meta, error) {
 	var m Meta
-	var created string
-	err := s.db.QueryRow(`SELECT id, release, bundle_url, size_bytes, created_at FROM source_maps WHERE id = ? AND project_id = ?`,
-		id, projectID).Scan(&m.ID, &m.Release, &m.BundleURL, &m.SizeBytes, &created)
+	var created, lastUsed string
+	err := s.db.QueryRow(`SELECT id, release, bundle_url, size_bytes, compressed_size, created_at, last_used_at FROM source_maps WHERE id = ? AND project_id = ?`,
+		id, projectID).Scan(&m.ID, &m.Release, &m.BundleURL, &m.SizeBytes, &m.StoredSizeBytes, &created, &lastUsed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errors.New("source map not found")
 	}
@@ -115,11 +133,53 @@ func (s *Store) getMeta(projectID, id int64) (*Meta, error) {
 		return nil, err
 	}
 	m.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
+	m.LastUsedAt, _ = time.Parse(time.RFC3339Nano, lastUsed)
+	if m.LastUsedAt.IsZero() {
+		m.LastUsedAt = m.CreatedAt
+	}
+	if m.StoredSizeBytes == 0 {
+		m.StoredSizeBytes = m.SizeBytes
+	}
 	return &m, nil
 }
 
+// encodeContent gzips a map and base64-encodes it for the TEXT column.
+// It returns the stored string and the compressed byte count.
+func encodeContent(content []byte) (string, int64, error) {
+	var buf bytes.Buffer
+	gz, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	if err != nil {
+		return "", 0, err
+	}
+	if _, err := gz.Write(content); err != nil {
+		return "", 0, err
+	}
+	if err := gz.Close(); err != nil {
+		return "", 0, err
+	}
+	return base64.StdEncoding.EncodeToString(buf.Bytes()), int64(buf.Len()), nil
+}
+
+// decodeContent reverses encodeContent. Rows uploaded before compression
+// carry an empty encoding and hold the plain JSON.
+func decodeContent(content, encoding string) ([]byte, error) {
+	if encoding == "" {
+		return []byte(content), nil
+	}
+	raw, err := base64.StdEncoding.DecodeString(content)
+	if err != nil {
+		return nil, err
+	}
+	gz, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	defer gz.Close()
+	return io.ReadAll(gz)
+}
+
 func (s *Store) List(projectID int64) ([]Meta, error) {
-	rows, err := s.db.Query(`SELECT id, release, bundle_url, size_bytes, created_at FROM source_maps WHERE project_id = ? ORDER BY bundle_url, release`, projectID)
+	rows, err := s.db.Query(`SELECT id, release, bundle_url, size_bytes, compressed_size, created_at, last_used_at FROM source_maps WHERE project_id = ? ORDER BY bundle_url, release`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -127,11 +187,18 @@ func (s *Store) List(projectID int64) ([]Meta, error) {
 	out := []Meta{}
 	for rows.Next() {
 		var m Meta
-		var created string
-		if err := rows.Scan(&m.ID, &m.Release, &m.BundleURL, &m.SizeBytes, &created); err != nil {
+		var created, lastUsed string
+		if err := rows.Scan(&m.ID, &m.Release, &m.BundleURL, &m.SizeBytes, &m.StoredSizeBytes, &created, &lastUsed); err != nil {
 			return nil, err
 		}
 		m.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
+		m.LastUsedAt, _ = time.Parse(time.RFC3339Nano, lastUsed)
+		if m.LastUsedAt.IsZero() {
+			m.LastUsedAt = m.CreatedAt
+		}
+		if m.StoredSizeBytes == 0 {
+			m.StoredSizeBytes = m.SizeBytes
+		}
 		out = append(out, m)
 	}
 	return out, rows.Err()
@@ -156,46 +223,59 @@ func (s *Store) Resolve(projectID int64, release, bundleFile string, line, col i
 		releases = append(releases, "")
 	}
 	for _, rel := range releases {
-		content, bundle, found := s.findMap(projectID, rel, bundleFile)
+		id, content, found := s.findMap(projectID, rel, bundleFile)
 		if !found {
 			continue
 		}
-		m, err := parseMap([]byte(content))
+		m, err := parseMap(content)
 		if err != nil {
 			continue
 		}
 		if loc, ok := m.lookup(line, col); ok {
-			_ = bundle
+			// Retention ages maps by last use, so a map that keeps
+			// resolving frames for live issues survives old age.
+			_, _ = s.db.Exec(`UPDATE source_maps SET last_used_at = ? WHERE id = ?`,
+				time.Now().UTC().Format(time.RFC3339Nano), id)
 			return loc, true
 		}
 	}
 	return MappedLoc{}, false
 }
 
-// findMap returns the content of the best-matching map for a bundle file:
-// exact URL match wins, otherwise the longest suffix match (so an upload
-// recorded as "/static/app.min.js" matches a frame from
-// "https://cdn.example.com/static/app.min.js?v=2" and vice versa).
-func (s *Store) findMap(projectID int64, release, bundleFile string) (content, bundle string, found bool) {
+// findMap returns the decoded content (and id) of the best-matching map
+// for a bundle file: exact URL match wins, otherwise the longest suffix
+// match (so an upload recorded as "/static/app.min.js" matches a frame
+// from "https://cdn.example.com/static/app.min.js?v=2" and vice versa).
+func (s *Store) findMap(projectID int64, release, bundleFile string) (id int64, content []byte, found bool) {
 	file := stripQuery(bundleFile)
-	rows, err := s.db.Query(`SELECT bundle_url, content FROM source_maps WHERE project_id = ? AND release = ?`, projectID, release)
+	rows, err := s.db.Query(`SELECT id, bundle_url, content, content_encoding FROM source_maps WHERE project_id = ? AND release = ?`, projectID, release)
 	if err != nil {
-		return "", "", false
+		return 0, nil, false
 	}
 	defer rows.Close()
 	bestLen := -1
+	var bestID int64
+	var bestContent, bestEnc string
 	for rows.Next() {
-		var url, c string
-		if err := rows.Scan(&url, &c); err != nil {
+		var rowID int64
+		var url, c, enc string
+		if err := rows.Scan(&rowID, &url, &c, &enc); err != nil {
 			continue
 		}
 		u := stripQuery(url)
 		ml := matchLen(file, u)
 		if ml > bestLen {
-			bestLen, content, bundle, found = ml, c, url, true
+			bestLen, bestID, bestContent, bestEnc, found = ml, rowID, c, enc, true
 		}
 	}
-	return content, bundle, found
+	if !found {
+		return 0, nil, false
+	}
+	decoded, err := decodeContent(bestContent, bestEnc)
+	if err != nil {
+		return 0, nil, false
+	}
+	return bestID, decoded, true
 }
 
 func stripQuery(u string) string {

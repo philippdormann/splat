@@ -969,7 +969,9 @@ export interface SourceMapMeta {
   release: string;
   bundleUrl: string;
   sizeBytes: number;
+  storedSizeBytes?: number;
   createdAt: string;
+  lastUsedAt?: string;
 }
 
 export interface ForgeTemplate {
@@ -1137,11 +1139,13 @@ interface RetentionWindows {
   events_days: number | null;
   transactions_days: number | null;
   logs_days: number | null;
+  source_maps_days: number | null;
+  check_ins_days: number | null;
 }
 
 export interface RetentionSettings {
   defaults: RetentionWindows;
-  overrides: { project_id: number; events_days: number | null; transactions_days: number | null; logs_days: number | null }[];
+  overrides: { project_id: number; events_days: number | null; transactions_days: number | null; logs_days: number | null; source_maps_days: number | null; check_ins_days: number | null }[];
 }
 
 interface RetentionRun {

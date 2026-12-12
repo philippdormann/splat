@@ -2,6 +2,7 @@ package crons
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -236,6 +237,48 @@ func TestCheckinsPurgeAfter90Days(t *testing.T) {
 	checkins, err := store.Checkins(p.ID, views[0].ID, 10)
 	if err != nil || len(checkins) != 0 {
 		t.Fatalf("check-ins after purge = %d, %v", len(checkins), err)
+	}
+}
+
+func TestPurgeByRetentionWindowAndCap(t *testing.T) {
+	store, db, p, _ := newTestStore(t)
+	ctx := context.Background()
+	if err := store.Ingest(ctx, p, checkIn("capped", "ok", "production", nil)); err != nil {
+		t.Fatal(err)
+	}
+	views, _ := store.List(p.ID)
+	monitorID := views[0].ID
+	now := time.Now().UTC()
+	// One check-in older than the configured 7-day window, plus 725
+	// recent ones (cap is 720 per monitor/environment).
+	if _, err := db.Exec(`INSERT INTO monitor_checkins (monitor_id, environment, check_in_id, status, received_at) VALUES (?, 'production', 'ancient', 'ok', ?)`,
+		monitorID, stamp(now.AddDate(0, 0, -30))); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < maxCheckinsPerMonitorEnv+5; i++ {
+		ts := stamp(now.Add(-time.Duration(maxCheckinsPerMonitorEnv+5-i) * time.Minute))
+		if _, err := db.Exec(`INSERT INTO monitor_checkins (monitor_id, environment, check_in_id, status, received_at) VALUES (?, 'production', ?, 'ok', ?)`,
+			monitorID, fmt.Sprintf("c%d", i), ts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO instance_settings (key, value) VALUES ('retention_default_check_ins', '7') ON CONFLICT(key) DO UPDATE SET value = excluded.value`); err != nil {
+		t.Fatalf("set retention default: %v", err)
+	}
+	if _, err := store.PurgeByRetention(ctx); err != nil {
+		t.Fatalf("purge by retention: %v", err)
+	}
+	var total int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM monitor_checkins`).Scan(&total); err != nil {
+		t.Fatal(err)
+	}
+	if total != maxCheckinsPerMonitorEnv {
+		t.Fatalf("check-ins after purge = %d, want cap %d (age window + cap applied)", total, maxCheckinsPerMonitorEnv)
+	}
+	var ancient int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM monitor_checkins WHERE check_in_id = 'ancient'`).Scan(&ancient)
+	if ancient != 0 {
+		t.Fatal("check-in past the configured window survived")
 	}
 }
 

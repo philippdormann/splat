@@ -18,6 +18,11 @@ type RetentionWindows struct {
 	EventsDays       *int `json:"events_days"`
 	TransactionsDays *int `json:"transactions_days"`
 	LogsDays         *int `json:"logs_days"`
+	// SourceMapsDays ages maps by last use (upload time when never
+	// resolved). Nil (the default) keeps maps forever.
+	SourceMapsDays *int `json:"source_maps_days"`
+	// CheckInsDays ages raw cron check-ins; defaults to 90 days.
+	CheckInsDays *int `json:"check_ins_days"`
 }
 
 type ProjectOverride struct {
@@ -26,52 +31,54 @@ type ProjectOverride struct {
 }
 
 type RetentionSettings struct {
-	Defaults  RetentionWindows   `json:"defaults"`
+	Defaults  RetentionWindows  `json:"defaults"`
 	Overrides []ProjectOverride `json:"overrides"`
 }
 
 type RetentionRun struct {
-	StartedAt  string         `json:"started_at"`
-	FinishedAt *string        `json:"finished_at,omitempty"`
-	Status     string         `json:"status"`
+	StartedAt  string           `json:"started_at"`
+	FinishedAt *string          `json:"finished_at,omitempty"`
+	Status     string           `json:"status"`
 	Removed    map[string]int64 `json:"removed,omitempty"`
-	Error      *string        `json:"error,omitempty"`
+	Error      *string          `json:"error,omitempty"`
 }
 
 type RetentionResponse struct {
-	Settings RetentionSettings `json:"settings"`
-	NextRunAt *string         `json:"next_run_at,omitempty"`
-	LastRun   *RetentionRun   `json:"last_run,omitempty"`
+	Settings  RetentionSettings `json:"settings"`
+	NextRunAt *string           `json:"next_run_at,omitempty"`
+	LastRun   *RetentionRun     `json:"last_run,omitempty"`
 }
 
 type ProjectStorage struct {
-	ID         int64  `json:"id"`
-	Name       string `json:"name"`
-	Bytes      int64  `json:"bytes"`
-	EventsBytes int64 `json:"events_bytes"`
-	TransactionsBytes int64 `json:"transactions_bytes"`
-	LogsBytes  int64  `json:"logs_bytes"`
-	EventsCount int64 `json:"events_count"`
-	TransactionsCount int64 `json:"transactions_count"`
-	LogsCount  int64  `json:"logs_count"`
-	Share      float64 `json:"share"`
-	Custom     bool   `json:"custom"`
+	ID                int64   `json:"id"`
+	Name              string  `json:"name"`
+	Bytes             int64   `json:"bytes"`
+	EventsBytes       int64   `json:"events_bytes"`
+	TransactionsBytes int64   `json:"transactions_bytes"`
+	LogsBytes         int64   `json:"logs_bytes"`
+	EventsCount       int64   `json:"events_count"`
+	TransactionsCount int64   `json:"transactions_count"`
+	LogsCount         int64   `json:"logs_count"`
+	Share             float64 `json:"share"`
+	Custom            bool    `json:"custom"`
 }
 
 type StorageSummary struct {
-	Bytes          int64 `json:"bytes"`
-	EventsRows     int64 `json:"events_rows"`
+	Bytes            int64 `json:"bytes"`
+	EventsRows       int64 `json:"events_rows"`
 	TransactionsRows int64 `json:"transactions_rows"`
-	LogsRows       int64 `json:"logs_rows"`
-	SourceMapFiles int64 `json:"source_maps_files"`
-	SourceMapBytes int64 `json:"source_maps_bytes"`
-	FreesEstimate  int64 `json:"frees_estimate"`
+	LogsRows         int64 `json:"logs_rows"`
+	SourceMapFiles   int64 `json:"source_maps_files"`
+	SourceMapBytes   int64 `json:"source_maps_bytes"`
+	FreesEstimate    int64 `json:"frees_estimate"`
 }
 
 type AgeBucket struct {
 	Events       int64 `json:"events"`
 	Transactions int64 `json:"transactions"`
 	Logs         int64 `json:"logs"`
+	SourceMaps   int64 `json:"source_maps"`
+	CheckIns     int64 `json:"check_ins"`
 }
 
 type StorageAge struct {
@@ -80,16 +87,19 @@ type StorageAge struct {
 }
 
 type CleanupStatus struct {
-	State     string         `json:"state"`
-	Kind      string         `json:"kind"`
-	StartedAt *string        `json:"started_at,omitempty"`
+	State     string           `json:"state"`
+	Kind      string           `json:"kind"`
+	StartedAt *string          `json:"started_at,omitempty"`
 	Removed   map[string]int64 `json:"removed,omitempty"`
-	Error     *string        `json:"error,omitempty"`
+	Error     *string          `json:"error,omitempty"`
 }
 
 func (s *Store) settingRetentionDefault(key string, fallback int) *int {
 	var v sql.NullString
 	if err := s.db.QueryRow(`SELECT value FROM instance_settings WHERE key = ?`, key).Scan(&v); err != nil || !v.Valid {
+		if fallback < 0 {
+			return nil // negative fallback means "forever by default"
+		}
 		n := fallback
 		return &n
 	}
@@ -109,8 +119,10 @@ func (s *Store) GetRetention() RetentionSettings {
 		EventsDays:       s.settingRetentionDefault("retention_default_events", 90),
 		TransactionsDays: s.settingRetentionDefault("retention_default_transactions", 90),
 		LogsDays:         s.settingRetentionDefault("retention_default_logs", 90),
+		SourceMapsDays:   s.settingRetentionDefault("retention_default_source_maps", -1),
+		CheckInsDays:     s.settingRetentionDefault("retention_default_check_ins", 90),
 	}
-	rows, err := s.db.Query(`SELECT project_id, events_days, transactions_days, logs_days FROM project_retention_overrides`)
+	rows, err := s.db.Query(`SELECT project_id, events_days, transactions_days, logs_days, source_maps_days, check_ins_days FROM project_retention_overrides`)
 	if err != nil {
 		return RetentionSettings{Defaults: def, Overrides: []ProjectOverride{}}
 	}
@@ -118,8 +130,8 @@ func (s *Store) GetRetention() RetentionSettings {
 	overrides := []ProjectOverride{}
 	for rows.Next() {
 		var o ProjectOverride
-		var e, t, l sql.NullInt64
-		if err := rows.Scan(&o.ProjectID, &e, &t, &l); err != nil {
+		var e, t, l, sm, ci sql.NullInt64
+		if err := rows.Scan(&o.ProjectID, &e, &t, &l, &sm, &ci); err != nil {
 			continue
 		}
 		if e.Valid {
@@ -133,6 +145,14 @@ func (s *Store) GetRetention() RetentionSettings {
 		if l.Valid {
 			v := int(l.Int64)
 			o.LogsDays = &v
+		}
+		if sm.Valid {
+			v := int(sm.Int64)
+			o.SourceMapsDays = &v
+		}
+		if ci.Valid {
+			v := int(ci.Int64)
+			o.CheckInsDays = &v
 		}
 		overrides = append(overrides, o)
 	}
@@ -164,11 +184,17 @@ func (s *Store) SaveRetention(rs RetentionSettings) error {
 	if err := save("retention_default_logs", rs.Defaults.LogsDays); err != nil {
 		return err
 	}
+	if err := save("retention_default_source_maps", rs.Defaults.SourceMapsDays); err != nil {
+		return err
+	}
+	if err := save("retention_default_check_ins", rs.Defaults.CheckInsDays); err != nil {
+		return err
+	}
 	if _, err := s.db.Exec(`DELETE FROM project_retention_overrides`); err != nil {
 		return err
 	}
 	for _, o := range rs.Overrides {
-		var e, t, l any
+		var e, t, l, sm, ci any
 		if o.EventsDays != nil {
 			e = *o.EventsDays
 		}
@@ -178,7 +204,13 @@ func (s *Store) SaveRetention(rs RetentionSettings) error {
 		if o.LogsDays != nil {
 			l = *o.LogsDays
 		}
-		if _, err := s.db.Exec(`INSERT INTO project_retention_overrides (project_id, events_days, transactions_days, logs_days) VALUES (?, ?, ?, ?)`, o.ProjectID, e, t, l); err != nil {
+		if o.SourceMapsDays != nil {
+			sm = *o.SourceMapsDays
+		}
+		if o.CheckInsDays != nil {
+			ci = *o.CheckInsDays
+		}
+		if _, err := s.db.Exec(`INSERT INTO project_retention_overrides (project_id, events_days, transactions_days, logs_days, source_maps_days, check_ins_days) VALUES (?, ?, ?, ?, ?, ?)`, o.ProjectID, e, t, l, sm, ci); err != nil {
 			return err
 		}
 	}
@@ -202,6 +234,8 @@ func windowsFor(rs RetentionSettings, projectID int64) RetentionWindows {
 				EventsDays:       coalesceOverride(rs.Defaults.EventsDays, o.EventsDays),
 				TransactionsDays: coalesceOverride(rs.Defaults.TransactionsDays, o.TransactionsDays),
 				LogsDays:         coalesceOverride(rs.Defaults.LogsDays, o.LogsDays),
+				SourceMapsDays:   coalesceOverride(rs.Defaults.SourceMapsDays, o.SourceMapsDays),
+				CheckInsDays:     coalesceOverride(rs.Defaults.CheckInsDays, o.CheckInsDays),
 			}
 		}
 	}
@@ -243,14 +277,14 @@ func effectiveWindow(def, over *int, _ bool) *int { return pickWindow(def, over,
 
 // DeletesAnything reports whether any project ever loses data.
 func DeletesAnything(rs RetentionSettings) bool {
-	kinds := []*int{rs.Defaults.EventsDays, rs.Defaults.TransactionsDays, rs.Defaults.LogsDays}
+	kinds := []*int{rs.Defaults.EventsDays, rs.Defaults.TransactionsDays, rs.Defaults.LogsDays, rs.Defaults.SourceMapsDays, rs.Defaults.CheckInsDays}
 	for _, k := range kinds {
 		if k != nil {
 			return true
 		}
 	}
 	for _, o := range rs.Overrides {
-		for _, k := range []*int{o.EventsDays, o.TransactionsDays, o.LogsDays} {
+		for _, k := range []*int{o.EventsDays, o.TransactionsDays, o.LogsDays, o.SourceMapsDays, o.CheckInsDays} {
 			if k != nil {
 				return true
 			}
@@ -290,7 +324,7 @@ func (s *Store) Summary(ctx context.Context) (StorageSummary, error) {
 	}
 	var files sql.NullInt64
 	var bytes sql.NullInt64
-	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(size_bytes),0) FROM source_maps`).Scan(&files, &bytes)
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(CASE WHEN compressed_size > 0 THEN compressed_size ELSE size_bytes END),0) FROM source_maps`).Scan(&files, &bytes)
 	if files.Valid {
 		out.SourceMapFiles = files.Int64
 	}
@@ -363,10 +397,10 @@ func (s *Store) Projects(ctx context.Context) ([]ProjectStorage, error) {
 		_ = w
 		out = append(out, ProjectStorage{
 			ID: p.id, Name: p.name, Bytes: b,
-			EventsBytes: int64(float64(b) * frac(c.e, rows)),
+			EventsBytes:       int64(float64(b) * frac(c.e, rows)),
 			TransactionsBytes: int64(float64(b) * frac(c.t, rows)),
-			LogsBytes: int64(float64(b) * frac(c.l, rows)),
-			EventsCount: c.e, TransactionsCount: c.t, LogsCount: c.l,
+			LogsBytes:         int64(float64(b) * frac(c.l, rows)),
+			EventsCount:       c.e, TransactionsCount: c.t, LogsCount: c.l,
 			Share: share, Custom: custom,
 		})
 	}
@@ -408,26 +442,46 @@ func (s *Store) Age(ctx context.Context) (StorageAge, error) {
 		b.Events = s.countRange(ctx, "events", lower, upper)
 		b.Transactions = s.countRange(ctx, "transactions", lower, upper)
 		b.Logs = s.countRange(ctx, "logs", lower, upper)
+		b.SourceMaps = s.countRangeExpr(ctx, "source_maps", "COALESCE(NULLIF(last_used_at,''), created_at)", lower, upper)
+		b.CheckIns = s.countRangeExpr(ctx, "monitor_checkins", "received_at", lower, upper)
 		age.Buckets = append(age.Buckets, b)
 	}
 	return age, nil
 }
 
 func (s *Store) countRange(ctx context.Context, table string, lower, upper *time.Time) int64 {
+	return s.countRangeExpr(ctx, table, "timestamp", lower, upper)
+}
+
+func (s *Store) countRangeExpr(ctx context.Context, table, expr string, lower, upper *time.Time) int64 {
 	q := `SELECT COUNT(*) FROM ` + table + ` WHERE 1=1`
 	var args []any
 	if lower != nil {
-		q += ` AND timestamp >= ?`
+		q += ` AND ` + expr + ` >= ?`
 		args = append(args, lower.UTC().Format(time.RFC3339Nano))
 	}
 	if upper != nil {
-		q += ` AND timestamp < ?`
+		q += ` AND ` + expr + ` < ?`
 		args = append(args, upper.UTC().Format(time.RFC3339Nano))
 	}
 	var n int64
 	if err := s.db.QueryRowContext(ctx, q, args...).Scan(&n); err != nil {
 		return 0
 	}
+	return n
+}
+
+// countSourceMapsBefore counts a project's maps last used (or uploaded)
+// before cutoff.
+func (s *Store) countSourceMapsBefore(ctx context.Context, projectID int64, cutoff string) int64 {
+	return countWhere(ctx, s.db, "source_maps", "project_id = ? AND COALESCE(NULLIF(last_used_at,''), created_at) < ?", projectID, cutoff)
+}
+
+// countCheckInsBefore counts a project's raw check-ins received before
+// cutoff (the table hangs off monitors, not projects directly).
+func (s *Store) countCheckInsBefore(ctx context.Context, projectID int64, cutoff string) int64 {
+	var n int64
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM monitor_checkins c JOIN monitors m ON m.id = c.monitor_id WHERE m.project_id = ? AND c.received_at < ?`, projectID, cutoff).Scan(&n)
 	return n
 }
 
@@ -466,13 +520,21 @@ func (s *Store) previewCount(ctx context.Context, rs RetentionSettings, projectI
 			cutoff := now.AddDate(0, 0, -*w.LogsDays).Format(time.RFC3339Nano)
 			total += countWhere(ctx, s.db, "logs", "project_id = ? AND timestamp < ?", pid, cutoff)
 		}
+		if w.SourceMapsDays != nil {
+			cutoff := now.AddDate(0, 0, -*w.SourceMapsDays).Format(time.RFC3339Nano)
+			total += s.countSourceMapsBefore(ctx, pid, cutoff)
+		}
+		if w.CheckInsDays != nil {
+			cutoff := now.AddDate(0, 0, -*w.CheckInsDays).Format(time.RFC3339Nano)
+			total += s.countCheckInsBefore(ctx, pid, cutoff)
+		}
 	}
 	return total
 }
 
 // Preview returns per-kind row counts a retention enforcement would remove.
 func (s *Store) Preview(ctx context.Context, rs RetentionSettings, projectID *int64) map[string]int64 {
-	out := map[string]int64{"events": 0, "transactions": 0, "logs": 0}
+	out := map[string]int64{"events": 0, "transactions": 0, "logs": 0, "source_maps": 0, "check_ins": 0}
 	projs := []int64{}
 	if projectID != nil {
 		projs = []int64{*projectID}
@@ -503,6 +565,14 @@ func (s *Store) Preview(ctx context.Context, rs RetentionSettings, projectID *in
 		if w.LogsDays != nil {
 			cutoff := now.AddDate(0, 0, -*w.LogsDays).Format(time.RFC3339Nano)
 			out["logs"] += countWhere(ctx, s.db, "logs", "project_id = ? AND timestamp < ?", pid, cutoff)
+		}
+		if w.SourceMapsDays != nil {
+			cutoff := now.AddDate(0, 0, -*w.SourceMapsDays).Format(time.RFC3339Nano)
+			out["source_maps"] += s.countSourceMapsBefore(ctx, pid, cutoff)
+		}
+		if w.CheckInsDays != nil {
+			cutoff := now.AddDate(0, 0, -*w.CheckInsDays).Format(time.RFC3339Nano)
+			out["check_ins"] += s.countCheckInsBefore(ctx, pid, cutoff)
 		}
 	}
 	return out
@@ -555,7 +625,7 @@ func (s *Store) StartRetention(db *database.DB, job *CleanupJob, rs RetentionSet
 		ON CONFLICT(key) DO UPDATE SET last_started_at = excluded.last_started_at, last_status = 'running', last_finished_at = NULL, last_error = NULL`, now)
 	go func() {
 		ctx := context.Background()
-		removed := map[string]int64{"events": 0, "transactions": 0, "logs": 0}
+		removed := map[string]int64{"events": 0, "transactions": 0, "logs": 0, "source_maps": 0, "check_ins": 0}
 		err := s.enforceRetention(ctx, rs, projectID, removed, job)
 		// Give pages deleted by this cleanup back to disk even if the
 		// sweep stopped early; a failed release must not hide a delete error.
@@ -622,6 +692,22 @@ func (s *Store) enforceRetention(ctx context.Context, rs RetentionSettings, proj
 			if res, err := s.db.ExecContext(ctx, `DELETE FROM logs WHERE project_id = ? AND timestamp < ?`, pid, cutoff); err == nil {
 				if n, _ := res.RowsAffected(); n > 0 {
 					removed["logs"] += n
+				}
+			}
+		}
+		if w.SourceMapsDays != nil {
+			cutoff := now.AddDate(0, 0, -*w.SourceMapsDays).Format(time.RFC3339Nano)
+			if res, err := s.db.ExecContext(ctx, `DELETE FROM source_maps WHERE project_id = ? AND COALESCE(NULLIF(last_used_at,''), created_at) < ?`, pid, cutoff); err == nil {
+				if n, _ := res.RowsAffected(); n > 0 {
+					removed["source_maps"] += n
+				}
+			}
+		}
+		if w.CheckInsDays != nil {
+			cutoff := now.AddDate(0, 0, -*w.CheckInsDays).Format(time.RFC3339Nano)
+			if res, err := s.db.ExecContext(ctx, `DELETE FROM monitor_checkins WHERE monitor_id IN (SELECT id FROM monitors WHERE project_id = ?) AND received_at < ?`, pid, cutoff); err == nil {
+				if n, _ := res.RowsAffected(); n > 0 {
+					removed["check_ins"] += n
 				}
 			}
 		}
