@@ -9,8 +9,8 @@
   }: { class?: string; children?: Snippet } & Record<string, unknown> = $props();
 </script>
 
-<div data-slot="table-container" class={cn("relative w-full overflow-x-auto", className)} {...rest}>
-  <table data-slot="table" class="w-full caption-bottom text-sm">
+<div data-slot="table-container" class="relative w-full overflow-x-auto" {...rest}>
+  <table data-slot="table" class={cn("w-full caption-bottom text-sm", className)}>
     {@render children?.()}
   </table>
 </div>

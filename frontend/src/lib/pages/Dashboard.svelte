@@ -403,24 +403,24 @@
           </Button>
         </Card.Header>
         <Card.Content class="px-2 sm:px-4">
-          <Table.Root>
+          <Table.Root class="table-fixed">
             <Table.Header>
               <Table.Row class="hover:bg-transparent">
                 <Table.Head scope="col">Issue</Table.Head>
-                <Table.Head scope="col" class="hidden md:table-cell">Project</Table.Head>
-                <Table.Head scope="col">Status</Table.Head>
-                <Table.Head scope="col" class="text-right">Events</Table.Head>
-                <Table.Head scope="col" class="text-right">Last seen</Table.Head>
+                <Table.Head scope="col" class="hidden w-44 md:table-cell">Project</Table.Head>
+                <Table.Head scope="col" class="w-28">Status</Table.Head>
+                <Table.Head scope="col" class="w-20 text-right">Events</Table.Head>
+                <Table.Head scope="col" class="w-28 text-right">Last seen</Table.Head>
                 <Table.Head scope="col" class="w-8"><span class="sr-only">Actions</span></Table.Head>
               </Table.Row>
             </Table.Header>
             <Table.Body>
               {#each data.recentIssues as i}
                 <Table.Row class="group cursor-pointer" onclick={() => openIssue(i.id)}>
-                  <Table.Cell>
+                  <Table.Cell class="overflow-hidden">
                     <span class="flex min-w-0 items-center gap-2">
                       <LevelBadge level={i.level} />
-                      <a class="truncate font-medium hover:underline" href={`/issues/${i.id}`} onclick={(e) => { e.preventDefault(); openIssue(i.id); }}>{i.title}</a>
+                      <a class="truncate font-medium hover:underline" title={i.title} href={`/issues/${i.id}`} onclick={(e) => { e.preventDefault(); openIssue(i.id); }}>{i.title}</a>
                       {#if i.status !== "resolved"}
                       <span class="hidden shrink-0 items-center gap-1 group-hover:flex focus-within:flex">
                         <button
@@ -439,7 +439,7 @@
                       {/if}
                     </span>
                   </Table.Cell>
-                  <Table.Cell class="hidden md:table-cell">
+                  <Table.Cell class="hidden overflow-hidden md:table-cell">
                     <Badge>{i.projectName}</Badge>
                   </Table.Cell>
                   <Table.Cell>

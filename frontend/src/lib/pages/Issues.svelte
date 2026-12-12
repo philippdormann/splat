@@ -474,7 +474,7 @@
         </Empty.Root>
       </Card.Content>
     {:else}
-      <Table.Root>
+      <Table.Root class="table-fixed">
         <Table.Header>
           <Table.Row class="hover:bg-transparent">
             <Table.Head scope="col" class="w-10">
@@ -487,9 +487,9 @@
               />
             </Table.Head>
             <Table.Head scope="col">Issue</Table.Head>
-            <Table.Head scope="col" class="hidden text-right lg:table-cell">Trend</Table.Head>
-            <Table.Head scope="col" class="text-right">Events</Table.Head>
-            <Table.Head scope="col" class="text-right">Last seen</Table.Head>
+            <Table.Head scope="col" class="hidden w-24 text-right lg:table-cell">Trend</Table.Head>
+            <Table.Head scope="col" class="w-20 text-right">Events</Table.Head>
+            <Table.Head scope="col" class="w-28 text-right">Last seen</Table.Head>
             <Table.Head scope="col" class="w-8"><span class="sr-only">Actions</span></Table.Head>
           </Table.Row>
         </Table.Header>
@@ -505,12 +505,12 @@
                   on:change={(e) => toggle(i.id, e.currentTarget.checked)}
                 />
               </Table.Cell>
-              <Table.Cell>
+              <Table.Cell class="overflow-hidden">
                 <span class="flex min-w-0 items-center gap-2">
                   <button class="flex min-w-0 flex-1 items-center gap-2 text-left" on:click={() => openIssue(i.id)}>
                     <LevelBadge level={i.level} />
                     <span class="min-w-0">
-                      <span class="block truncate font-medium hover:underline">{i.title}</span>
+                      <span class="block truncate font-medium hover:underline" title={i.title}>{i.title}</span>
                       <span class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
                         <StatusBadge status={i.status} />
                         <span>{i.projectName}</span>

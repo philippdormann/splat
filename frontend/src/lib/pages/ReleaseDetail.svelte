@@ -150,23 +150,23 @@
         {#if data.newIssues.length === 0}
           <p class="text-muted-foreground py-4 text-center text-sm">Nothing new broke in this release. Enjoy the quiet.</p>
         {:else}
-          <Table.Root>
+          <Table.Root class="table-fixed">
             <Table.Header>
               <Table.Row class="hover:bg-transparent">
                 <Table.Head scope="col">Issue</Table.Head>
-                <Table.Head scope="col">Status</Table.Head>
-                <Table.Head scope="col" class="text-right">Events</Table.Head>
-                <Table.Head scope="col" class="text-right">First seen</Table.Head>
+                <Table.Head scope="col" class="w-28">Status</Table.Head>
+                <Table.Head scope="col" class="w-20 text-right">Events</Table.Head>
+                <Table.Head scope="col" class="w-44 text-right">First seen</Table.Head>
                 <Table.Head scope="col" class="w-8"><span class="sr-only">Actions</span></Table.Head>
               </Table.Row>
             </Table.Header>
             <Table.Body>
               {#each data.newIssues as i}
                 <Table.Row class="cursor-pointer" onclick={() => navigate(`/issues/${i.id}`)}>
-                  <Table.Cell>
+                  <Table.Cell class="overflow-hidden">
                     <span class="flex min-w-0 items-center gap-2">
                       <LevelBadge level={i.level} />
-                      <a class="truncate font-medium hover:underline" href={`/issues/${i.id}`} on:click|preventDefault={() => navigate(`/issues/${i.id}`)}>{i.title}</a>
+                      <a class="truncate font-medium hover:underline" title={i.title} href={`/issues/${i.id}`} on:click|preventDefault={() => navigate(`/issues/${i.id}`)}>{i.title}</a>
                     </span>
                   </Table.Cell>
                   <Table.Cell>
