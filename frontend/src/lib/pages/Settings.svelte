@@ -149,7 +149,6 @@
     return v === null || v === undefined || (Number.isInteger(v) && v >= 1);
   }
 
-  $: mcpDirty = mcp.enabled !== savedMCPEnabled;
   $: ssoDirty = ssoSettings.passwordLoginDisabled !== savedSSOPasswordLoginDisabled;
   $: quotaDefaultsValid = isQuotaValue(quotaDefaults.defaultHourly) && isQuotaValue(quotaDefaults.defaultDaily);
   $: quotaDefaultsDirty = quotaDefaultsValid && (quotaDefaults.defaultHourly !== savedQuotaDefaults.defaultHourly || quotaDefaults.defaultDaily !== savedQuotaDefaults.defaultDaily);
@@ -887,15 +886,21 @@
     };
   }
 
-  async function saveMCP(e: Event) {
-    e.preventDefault();
-    if (mcpBusy || !mcpDirty) return;
+  // No Save button: toggling the checkbox saves immediately, and a failed
+  // save rolls the checkbox back to the last saved value.
+  async function toggleMCP(e: Event) {
+    const next = (e.currentTarget as HTMLInputElement).checked;
+    if (mcpBusy) {
+      mcp.enabled = savedMCPEnabled;
+      return;
+    }
     mcpBusy = true;
     try {
-      mcp = await api.saveMCPSettings(mcp.enabled);
+      mcp = await api.saveMCPSettings(next);
       savedMCPEnabled = mcp.enabled;
-      toast.success(mcp.enabled ? "MCP endpoint enabled at /mcp." : "MCP endpoint disabled — /mcp returns 404.");
+      toast.success(next ? "MCP endpoint enabled at /mcp." : "MCP endpoint disabled — /mcp returns 404.");
     } catch (err) {
+      mcp.enabled = savedMCPEnabled;
       toast.error(err instanceof Error ? err.message : "Could not save MCP settings.");
     } finally {
       mcpBusy = false;
@@ -1173,10 +1178,9 @@
         </CardUI.Description>
       </CardUI.Header>
       <CardUI.Content>
-        <form on:submit={saveMCP} class="flex flex-wrap items-center gap-3">
-          <label class="flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={mcp.enabled} /> Enable the MCP endpoint</label>
-          <Button type="submit" size="sm" disabled={mcpBusy || !mcpDirty}>{mcpBusy ? "Saving…" : "Save"}</Button>
-        </form>
+        <div class="flex flex-wrap items-center gap-3">
+          <label class="flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={mcp.enabled} disabled={mcpBusy} on:change={toggleMCP} /> Enable the MCP endpoint</label>
+        </div>
         <p class="mt-2 text-xs text-muted-foreground">Each signed-in user approves and disconnects their own assistants on the Assistants page. Secrets are shown once and stored only as hashes.</p>
         <Button size="sm" variant="outline" class="mt-3" on:click={() => navigate("/assistants")}>Open Assistants</Button>
       </CardUI.Content>
