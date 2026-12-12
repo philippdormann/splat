@@ -83,6 +83,27 @@
   let mcp: MCPSettings = { enabled: false, endpoint: "" };
   let quotaDefaults: QuotaDefaults = { defaultHourly: 5000, defaultDaily: 50000 };
   let ssoSettings: SSOSettings = { enabled: false, name: "", issuer: "", passwordLoginDisabled: false };
+  // Save buttons stay disabled until the form differs from the last loaded
+  // or saved state; every save*() refreshes its baseline on success so the
+  // button disables again right after saving.
+  let savedRequire2fa = false;
+  let savedMCPEnabled = false;
+  let savedSSOPasswordLoginDisabled = false;
+  let savedQuotaDefaults: QuotaDefaults = { defaultHourly: 5000, defaultDaily: 50000 };
+  let savedTraceURL = "";
+  let savedForge: ForgeTemplate = { labels: [], titlePrefix: "", footer: "", assigneeMap: {} };
+  let securityBusy = false;
+  let mcpBusy = false;
+  let ssoBusy = false;
+  let quotaBusy = false;
+  let traceBusy = false;
+  let integrationBusy = false;
+  let integrationSnapshot = "";
+  let ruleBusy = false;
+  let ruleSnapshot = "";
+  let resetPwBusy = false;
+  let retentionDefaultsSnapshot = "";
+  let retentionProjectSnapshot = "";
   let auditEntries: AuditLogEntry[] = [];
   let auditTotal = 0;
   let auditOffset = 0;
@@ -111,6 +132,35 @@
   let teamAddUser: Record<number, number | null> = {};
   let teamAddProject: Record<number, number | null> = {};
 
+  function isQuotaValue(v: unknown): boolean {
+    return typeof v === "number" && Number.isInteger(v) && v >= 0;
+  }
+
+  function sameStrings(a: string[], b: string[]): boolean {
+    return a.length === b.length && a.every((s, i) => s === b[i]);
+  }
+
+  function sameStringMap(a: Record<string, string>, b: Record<string, string>): boolean {
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
+  }
+
+  function retentionWindowValid(v: number | null | undefined): boolean {
+    return v === null || v === undefined || (Number.isInteger(v) && v >= 1);
+  }
+
+  $: securityDirty = security.require2fa !== savedRequire2fa;
+  $: mcpDirty = mcp.enabled !== savedMCPEnabled;
+  $: ssoDirty = ssoSettings.passwordLoginDisabled !== savedSSOPasswordLoginDisabled;
+  $: quotaDefaultsValid = isQuotaValue(quotaDefaults.defaultHourly) && isQuotaValue(quotaDefaults.defaultDaily);
+  $: quotaDefaultsDirty = quotaDefaultsValid && (quotaDefaults.defaultHourly !== savedQuotaDefaults.defaultHourly || quotaDefaults.defaultDaily !== savedQuotaDefaults.defaultDaily);
+  $: traceDirty = traceURL !== savedTraceURL;
+  $: forgeDirty = !sameStrings(parseLines(forgeLabels), savedForge.labels) || forgeForm.titlePrefix !== savedForge.titlePrefix || forgeForm.footer !== savedForge.footer || !sameStringMap(parseAssigneeMap(forgeAssignees), savedForge.assigneeMap);
+  $: integrationDirty = !!editingIntegration && JSON.stringify(editingIntegration) !== integrationSnapshot;
+  $: ruleDirty = !!editingRule && JSON.stringify(editingRule) !== ruleSnapshot;
+  $: retentionDirty = retention ? (editingProject ? JSON.stringify(projectRetention) !== retentionProjectSnapshot : JSON.stringify(retention.settings.defaults) !== retentionDefaultsSnapshot) : false;
+  $: retentionValid = retention ? (editingProject ? Object.values(projectRetention).every(retentionWindowValid) : Object.values(retention.settings.defaults).every(retentionWindowValid)) : false;
+
   function usernameOf(id: number): string {
     return users.find((u) => u.id === id)?.username ?? `User ${id}`;
   }
@@ -130,15 +180,18 @@
 
   function newIntegration() {
     editingIntegration = { name: "", provider: "telegram", enabled: true, creds: {} };
+    integrationSnapshot = JSON.stringify(editingIntegration);
   }
 
   function editIntegration(i: Integration) {
     editingIntegration = { id: i.id, name: i.name, provider: i.provider, enabled: i.enabled, creds: { ...((i.credentials ?? {}) as Record<string, any>) } };
+    integrationSnapshot = JSON.stringify(editingIntegration);
   }
 
   async function saveIntegration(e: Event) {
     e.preventDefault();
-    if (!editingIntegration) return;
+    if (!editingIntegration || integrationBusy || !integrationDirty) return;
+    integrationBusy = true;
     const input: IntegrationInput = { name: editingIntegration.name, provider: editingIntegration.provider, enabled: editingIntegration.enabled, credentials: editingIntegration.creds };
     try {
       if (editingIntegration.id) {
@@ -152,6 +205,8 @@
       integrations = await api.integrations();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not save integration.");
+    } finally {
+      integrationBusy = false;
     }
   }
 
@@ -245,6 +300,8 @@
       };
       forgeLabels = forgeForm.labels.join(", ");
       forgeAssignees = Object.entries(forgeForm.assigneeMap).map(([u, gh]) => `${u}=${gh}`).join("\n");
+      savedForge = { labels: [...forgeForm.labels], titlePrefix: forgeForm.titlePrefix, footer: forgeForm.footer, assigneeMap: { ...forgeForm.assigneeMap } };
+      savedTraceURL = traceURL;
       await loadStorage();
       integrations = await api.integrations();
       rules = await api.rules();
@@ -254,9 +311,13 @@
         users = await api.users();
         teams = await api.teams();
         security = await api.security();
+        savedRequire2fa = security.require2fa;
         mcp = await api.mcpSettings();
+        savedMCPEnabled = mcp.enabled;
         quotaDefaults = await api.quotaDefaults();
+        savedQuotaDefaults = { ...quotaDefaults };
         ssoSettings = await api.ssoSettings();
+        savedSSOPasswordLoginDisabled = ssoSettings.passwordLoginDisabled;
         const me = await api.me();
         meUsername = me.username ?? "";
         meId = (users.find((u) => u.username === meUsername)?.id ?? 0);
@@ -273,33 +334,52 @@
 
   async function saveTracing(e: Event) {
     e.preventDefault();
-    data = await api.saveTracing(traceURL);
-    toast.success("Tracing settings saved.");
+    if (traceBusy || !traceDirty) return;
+    traceBusy = true;
+    try {
+      data = await api.saveTracing(traceURL);
+      savedTraceURL = data.traceURLTemplate;
+      toast.success("Tracing settings saved.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not save tracing settings.");
+    } finally {
+      traceBusy = false;
+    }
   }
 
   function parseLines(input: string): string[] {
     return input.split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
   }
 
+  function parseAssigneeMap(input: string): Record<string, string> {
+    const assigneeMap: Record<string, string> = {};
+    for (const line of input.split("\n")) {
+      const idx = line.indexOf("=");
+      if (idx < 1) continue;
+      const splat = line.slice(0, idx).trim();
+      const login = line.slice(idx + 1).trim();
+      if (splat && login) assigneeMap[splat] = login;
+    }
+    return assigneeMap;
+  }
+
   async function saveForge(e: Event) {
     e.preventDefault();
+    if (forgeBusy || !forgeDirty) return;
     forgeBusy = true;
     try {
-      const assigneeMap: Record<string, string> = {};
-      for (const line of forgeAssignees.split("\n")) {
-        const idx = line.indexOf("=");
-        if (idx < 1) continue;
-        const splat = line.slice(0, idx).trim();
-        const login = line.slice(idx + 1).trim();
-        if (splat && login) assigneeMap[splat] = login;
-      }
       data = await api.saveForgeTemplate({
         labels: parseLines(forgeLabels),
         titlePrefix: forgeForm.titlePrefix,
         footer: forgeForm.footer,
-        assigneeMap,
+        assigneeMap: parseAssigneeMap(forgeAssignees),
       });
       forgeForm = data.forgeTemplate;
+      // Rewrite the inputs from the saved template so cosmetic-only edits
+      // (spacing, ordering) read as clean again.
+      forgeLabels = forgeForm.labels.join(", ");
+      forgeAssignees = Object.entries(forgeForm.assigneeMap).map(([u, gh]) => `${u}=${gh}`).join("\n");
+      savedForge = { labels: [...forgeForm.labels], titlePrefix: forgeForm.titlePrefix, footer: forgeForm.footer, assigneeMap: { ...forgeForm.assigneeMap } };
       toast.success("Forge issue template saved.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not save forge template.");
@@ -330,15 +410,18 @@
 
   function newRule() {
     editingRule = { name: "", projectId: null, environment: "", notifyNewIssue: true, notifyThreshold: 0, notifyReopened: true, notifyNewEvent: false, cooldownSeconds: 300, integrations: [] };
+    ruleSnapshot = JSON.stringify(editingRule);
   }
 
   function editRule(r: AlertRule) {
     editingRule = { id: r.id, name: r.name, projectId: r.projectId, environment: r.environment, notifyNewIssue: r.notifyNewIssue, notifyThreshold: r.notifyThreshold, notifyReopened: r.notifyReopened, notifyNewEvent: r.notifyNewEvent, cooldownSeconds: r.cooldownSeconds, integrations: (r.integrations ?? []).map((l) => ({ integrationId: l.integrationId, routingOverride: { ...(l.routingOverride ?? {}) } })) };
+    ruleSnapshot = JSON.stringify(editingRule);
   }
 
   async function saveRule(e: Event) {
     e.preventDefault();
-    if (!editingRule) return;
+    if (!editingRule || ruleBusy || !ruleDirty) return;
+    ruleBusy = true;
     normalizeIntegrations();
     try {
       const { id, ...input } = editingRule;
@@ -353,6 +436,8 @@
       rules = await api.rules();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not save rule.");
+    } finally {
+      ruleBusy = false;
     }
   }
 
@@ -543,13 +628,16 @@
 
   async function saveResetPassword(e: Event) {
     e.preventDefault();
-    if (!resetPw) return;
+    if (!resetPw || resetPwBusy || resetPw.password.length < 8) return;
+    resetPwBusy = true;
     try {
       await api.setUserPassword(resetPw.id, resetPw.password);
       resetPw = null;
       toast.success("Password reset.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not reset password.");
+    } finally {
+      resetPwBusy = false;
     }
   }
 
@@ -700,7 +788,7 @@
   }
 
   async function saveRetentionSettings() {
-    if (!retention) return;
+    if (!retention || retentionBusy || !retentionDirty || !retentionValid) return;
     retentionBusy = true;
     try {
       if (editingProject) {
@@ -756,6 +844,8 @@
         check_ins_days: o ? o.check_ins_days : retention.settings.defaults.check_ins_days,
       };
     }
+    retentionDefaultsSnapshot = retention ? JSON.stringify(retention.settings.defaults) : "";
+    retentionProjectSnapshot = JSON.stringify(projectRetention);
     retentionPreview = null;
     showRetention = true;
     previewRetention();
@@ -768,42 +858,62 @@
 
   async function saveSecurity(e: Event) {
     e.preventDefault();
+    if (securityBusy || !securityDirty) return;
+    securityBusy = true;
     try {
       security = await api.saveSecurity(security.require2fa);
+      savedRequire2fa = security.require2fa;
       toast.success(security.require2fa ? "Two-factor authentication is now required for every login." : "Two-factor enforcement disabled.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not save security settings.");
+    } finally {
+      securityBusy = false;
     }
   }
 
   async function saveMCP(e: Event) {
     e.preventDefault();
+    if (mcpBusy || !mcpDirty) return;
+    mcpBusy = true;
     try {
       mcp = await api.saveMCPSettings(mcp.enabled);
+      savedMCPEnabled = mcp.enabled;
       toast.success(mcp.enabled ? "MCP endpoint enabled at /mcp." : "MCP endpoint disabled — /mcp returns 404.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not save MCP settings.");
+    } finally {
+      mcpBusy = false;
     }
   }
 
   async function saveQuotaDefaults(e: Event) {
     e.preventDefault();
+    if (quotaBusy || !quotaDefaultsDirty) return;
+    quotaBusy = true;
     try {
       quotaDefaults = await api.saveQuotaDefaults(quotaDefaults);
+      savedQuotaDefaults = { ...quotaDefaults };
       toast.success("Default quotas saved. Projects without overrides inherit them.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not save quotas.");
+    } finally {
+      quotaBusy = false;
     }
   }
 
   async function saveSSO(e: Event) {
     e.preventDefault();
     if (ssoSettings.passwordLoginDisabled && !ssoSettings.enabled) return;
+    if (ssoBusy || !ssoDirty) return;
+    ssoBusy = true;
     try {
       ssoSettings = await api.saveSSOSettings(ssoSettings.passwordLoginDisabled);
+      savedSSOPasswordLoginDisabled = ssoSettings.passwordLoginDisabled;
       toast.success(ssoSettings.passwordLoginDisabled ? "Password login disabled — sign-in is SSO-only." : "Password login enabled.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not save SSO settings.");
+    } finally {
+      ssoBusy = false;
     }
   }
 
@@ -955,7 +1065,7 @@
       <CardUI.Content>
       <form on:submit={saveSecurity} class="flex flex-wrap items-center gap-3">
         <label class="flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={security.require2fa} /> Require two-factor authentication for all logins</label>
-        <Button type="submit" size="sm">Save</Button>
+        <Button type="submit" size="sm" disabled={securityBusy || !securityDirty}>{securityBusy ? "Saving…" : "Save"}</Button>
       </form>
       </CardUI.Content>
     </CardUI.Root>
@@ -968,7 +1078,7 @@
       <form on:submit={saveQuotaDefaults} class="flex flex-wrap items-end gap-3">
         <div class="space-y-1"><label class="text-xs" for="events-per-hour-0-unlimited-1">Events per hour (0 = unlimited)</label><Input id="events-per-hour-0-unlimited-1" type="number" min="0" bind:value={quotaDefaults.defaultHourly} /></div>
         <div class="space-y-1"><label class="text-xs" for="events-per-day-0-unlimited-2">Events per day (0 = unlimited)</label><Input id="events-per-day-0-unlimited-2" type="number" min="0" bind:value={quotaDefaults.defaultDaily} /></div>
-        <Button type="submit">Save</Button>
+        <Button type="submit" disabled={quotaBusy || !quotaDefaultsDirty}>{quotaBusy ? "Saving…" : "Save"}</Button>
       </form>
       </CardUI.Content>
     </CardUI.Root>
@@ -988,7 +1098,7 @@
       {#if ssoSettings.enabled}
         <form on:submit={saveSSO} class="flex flex-wrap items-center gap-3">
           <label class="flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={ssoSettings.passwordLoginDisabled} /> Disable password login (SSO-only sign-in)</label>
-          <Button type="submit" size="sm">Save</Button>
+          <Button type="submit" size="sm" disabled={ssoBusy || !ssoDirty}>{ssoBusy ? "Saving…" : "Save"}</Button>
         </form>
       {:else}
         <p class="text-xs text-muted-foreground">Password login cannot be disabled until a provider is configured — that combination would lock everyone out.</p>
@@ -1003,7 +1113,7 @@
       <CardUI.Content>
       <form on:submit={saveTracing} class="flex items-center gap-2">
         <div class="min-w-0 flex-1"><Input bind:value={traceURL} aria-label="Trace URL template" placeholder="https://…/&#123;trace_id&#125;" /></div>
-        <Button type="submit" size="sm">Save</Button>
+        <Button type="submit" size="sm" disabled={traceBusy || !traceDirty}>{traceBusy ? "Saving…" : "Save"}</Button>
       </form>
       </CardUI.Content>
     </CardUI.Root>
@@ -1020,7 +1130,7 @@
           <div class="space-y-1"><label class="text-xs" for="description-footer-4">Description footer</label><Input id="description-footer-4" bind:value={forgeForm.footer} placeholder="Filed from Splat" /></div>
         </div>
         <div class="space-y-1"><label class="text-xs" for="forge-assignees">Assignee mapping (one Splat username = GitHub login per line)</label><textarea id="forge-assignees" rows="3" bind:value={forgeAssignees} placeholder={"jane=jane-gh"} class="flex w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"></textarea></div>
-        <Button type="submit" size="sm" disabled={forgeBusy}>{forgeBusy ? "Saving…" : "Save"}</Button>
+        <Button type="submit" size="sm" disabled={forgeBusy || !forgeDirty}>{forgeBusy ? "Saving…" : "Save"}</Button>
       </form>
       </CardUI.Content>
     </CardUI.Root>
@@ -1038,7 +1148,7 @@
       <CardUI.Content>
         <form on:submit={saveMCP} class="flex flex-wrap items-center gap-3">
           <label class="flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={mcp.enabled} /> Enable the MCP endpoint</label>
-          <Button type="submit" size="sm">Save</Button>
+          <Button type="submit" size="sm" disabled={mcpBusy || !mcpDirty}>{mcpBusy ? "Saving…" : "Save"}</Button>
         </form>
         <p class="mt-2 text-xs text-muted-foreground">Each signed-in user approves and disconnects their own assistants on the Assistants page. Secrets are shown once and stored only as hashes.</p>
         <Button size="sm" variant="outline" class="mt-3" on:click={() => navigate("/assistants")}>Open Assistants</Button>
@@ -1109,7 +1219,7 @@
               {/if}
               <label class="flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={editingIntegration.enabled} /> Enabled</label>
               <div class="flex gap-2">
-                <Button type="submit" size="sm">Save integration</Button>
+                <Button type="submit" size="sm" disabled={integrationBusy || !integrationDirty}>{integrationBusy ? "Saving…" : "Save integration"}</Button>
                 <Button size="sm" variant="outline" on:click={() => (editingIntegration = null)}>Cancel</Button>
               </div>
             </form>
@@ -1202,7 +1312,7 @@
                 {/if}
               </div>
               <div class="flex gap-2">
-                <Button type="submit" size="sm">Save rule</Button>
+                <Button type="submit" size="sm" disabled={ruleBusy || !ruleDirty}>{ruleBusy ? "Saving…" : "Save rule"}</Button>
                 <Button size="sm" variant="outline" on:click={() => (editingRule = null)}>Cancel</Button>
               </div>
             </form>
@@ -1515,7 +1625,7 @@
         <form on:submit={saveResetPassword} class="space-y-3">
           <div class="space-y-1"><label class="text-xs" for="new-password-min-8-chars-26">New password (min 8 chars)</label><Input id="new-password-min-8-chars-26" type="password" bind:value={resetPw.password} autocomplete="new-password" /></div>
           <div class="flex gap-2">
-            <Button type="submit" size="sm">Save password</Button>
+            <Button type="submit" size="sm" disabled={resetPwBusy || resetPw.password.length < 8}>{resetPwBusy ? "Saving…" : "Save password"}</Button>
             <Button size="sm" variant="outline" on:click={() => (resetPw = null)}>Cancel</Button>
           </div>
         </form>
@@ -1691,7 +1801,7 @@
               {#if retentionPreview}<p class="text-xs text-muted-foreground">Saving would delete now: events {retentionPreview.events ?? 0}, transactions {retentionPreview.transactions ?? 0}, logs {retentionPreview.logs ?? 0}, source maps {retentionPreview.source_maps ?? 0}, check-ins {retentionPreview.check_ins ?? 0} rows.</p>{/if}
             {/if}
             <div class="flex gap-2">
-              <Button size="sm" disabled={retentionBusy} on:click={saveRetentionSettings}>{retentionBusy ? "Saving…" : "Save"}</Button>
+              <Button size="sm" disabled={retentionBusy || !retentionDirty || !retentionValid} on:click={saveRetentionSettings}>{retentionBusy ? "Saving…" : "Save"}</Button>
               <Button size="sm" variant="outline" on:click={() => { showRetention = false; editingProject = null; }}>Cancel</Button>
             </div>
           </div>
