@@ -66,10 +66,14 @@ type Transaction struct {
 	Platform    string
 	Release     string
 	Environment string
-	Start       time.Time
-	End         time.Time
-	DurationMS  float64
-	SpanCount   int64
+	// Op is the root span operation (http.server for web requests,
+	// queue.* for background jobs); empty on rows stored before it
+	// was persisted.
+	Op         string
+	Start      time.Time
+	End        time.Time
+	DurationMS float64
+	SpanCount  int64
 }
 
 type Span struct {
@@ -170,6 +174,7 @@ func (s *Store) Insert(projectID int64, defaultEnv string, txn *sentryprotocol.T
 	eventID = s1(eventID, sentryprotocol.MaxEventID)
 	tc.TraceID, tc.SpanID = s1(tc.TraceID, sentryprotocol.MaxTraceID), s1(tc.SpanID, sentryprotocol.MaxSpanID)
 	tc.Status = s1(tc.Status, sentryprotocol.MaxStatus)
+	tc.Op = s1(tc.Op, sentryprotocol.MaxSpanOp)
 	release := s1(txn.Release, sentryprotocol.MaxRelease)
 
 	spans := make([]sentryprotocol.Span, 0, len(txn.Spans))
@@ -186,13 +191,13 @@ func (s *Store) Insert(projectID int64, defaultEnv string, txn *sentryprotocol.T
 	if s.db.IsPostgres() {
 		var id int64
 		err := s.db.QueryRow(`INSERT INTO transactions
-			(event_id, project_id, name, trace_id, span_id, status, platform, release, environment,
+			(event_id, project_id, name, trace_id, span_id, status, platform, release, environment, op,
 			 start_timestamp, timestamp, duration_ms, span_count, lcp_ms, inp_ms, cls, fcp_ms, ttfb_ms)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (event_id) DO NOTHING
 			RETURNING id`,
 			eventID, projectID, name, tc.TraceID, tc.SpanID, tc.Status, txn.Platform,
-			release, env,
+			release, env, tc.Op,
 			start.UTC().Format(time.RFC3339Nano), end.UTC().Format(time.RFC3339Nano),
 			durationMS, len(spans), nullFloat(lcp), nullFloat(inp), nullFloat(cls), nullFloat(fcp), nullFloat(ttfb)).Scan(&id)
 		if err != nil {
@@ -209,12 +214,12 @@ func (s *Store) Insert(projectID int64, defaultEnv string, txn *sentryprotocol.T
 		return nil
 	}
 	res, err := s.db.Exec(`INSERT INTO transactions
-		(event_id, project_id, name, trace_id, span_id, status, platform, release, environment,
+		(event_id, project_id, name, trace_id, span_id, status, platform, release, environment, op,
 		 start_timestamp, timestamp, duration_ms, span_count, lcp_ms, inp_ms, cls, fcp_ms, ttfb_ms)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (event_id) DO NOTHING`,
 		eventID, projectID, name, tc.TraceID, tc.SpanID, tc.Status, txn.Platform,
-		release, env,
+		release, env, tc.Op,
 		start.UTC().Format(time.RFC3339Nano), end.UTC().Format(time.RFC3339Nano),
 		durationMS, len(spans), nullFloat(lcp), nullFloat(inp), nullFloat(cls), nullFloat(fcp), nullFloat(ttfb))
 	if err != nil {
@@ -359,7 +364,7 @@ func scanTransaction(row rowScanner) (Transaction, error) {
 	var start, end string
 	if err := row.Scan(&t.ID, &t.ProjectID, &t.EventID, &t.Name, &t.TraceID,
 		&t.SpanID, &t.Status, &t.Platform, &t.Release, &t.Environment,
-		&start, &end, &t.DurationMS, &t.SpanCount); err != nil {
+		&start, &end, &t.DurationMS, &t.SpanCount, &t.Op); err != nil {
 		return Transaction{}, err
 	}
 	t.Start, _ = time.Parse(time.RFC3339Nano, start)
@@ -368,7 +373,7 @@ func scanTransaction(row rowScanner) (Transaction, error) {
 }
 
 const transactionColumns = `id, project_id, event_id, name, trace_id, span_id,
-	status, platform, release, environment, start_timestamp, timestamp, duration_ms, span_count`
+	status, platform, release, environment, start_timestamp, timestamp, duration_ms, span_count, op`
 
 // Append adds spans that finished after their segment root was stored (a
 // late LCP web vital, for example). The transaction's end and duration grow
@@ -652,11 +657,13 @@ func percentileNearestRank(sorted []float64, q float64) float64 {
 // Latency computes overall + per-name duration percentiles for one
 // project's transactions at or after since. It runs the same SQL on
 // SQLite and Postgres and does the ranking in Go.
-func (s *Store) Latency(projectID int64, since time.Time) (LatencySummary, error) {
+func (s *Store) Latency(projectID int64, since time.Time, filter TxnFilter) (LatencySummary, error) {
 	var out LatencySummary
 	sinceStr := since.UTC().Format(time.RFC3339Nano)
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM transactions WHERE project_id = ? AND timestamp >= ?`,
-		projectID, sinceStr).Scan(&out.Count); err != nil {
+	clause, clauseArgs := filter.where()
+	baseArgs := append([]any{projectID, sinceStr}, clauseArgs...)
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM transactions WHERE project_id = ? AND timestamp >= ?`+clause,
+		baseArgs...).Scan(&out.Count); err != nil {
 		return out, err
 	}
 	if out.Count == 0 {
@@ -665,7 +672,7 @@ func (s *Store) Latency(projectID int64, since time.Time) (LatencySummary, error
 	out.Sampled = out.Count > LatencyMaxOverall
 
 	overall, err := s.sortedDurations(LatencyMaxOverall, `SELECT duration_ms FROM transactions
-		WHERE project_id = ? AND timestamp >= ? ORDER BY duration_ms`, projectID, sinceStr)
+		WHERE project_id = ? AND timestamp >= ?`+clause+` ORDER BY duration_ms`, baseArgs...)
 	if err != nil {
 		return out, err
 	}
@@ -674,7 +681,7 @@ func (s *Store) Latency(projectID int64, since time.Time) (LatencySummary, error
 	out.P95 = percentileNearestRank(overall, 0.95)
 	out.P99 = percentileNearestRank(overall, 0.99)
 
-	names, err := s.topNames(projectID, sinceStr, LatencyMaxNames+1)
+	names, err := s.topNames(projectID, sinceStr, LatencyMaxNames+1, filter)
 	if err != nil {
 		return out, err
 	}
@@ -684,7 +691,7 @@ func (s *Store) Latency(projectID int64, since time.Time) (LatencySummary, error
 	}
 	for _, n := range names {
 		durations, err := s.sortedDurations(LatencyMaxPerName, `SELECT duration_ms FROM transactions
-			WHERE project_id = ? AND timestamp >= ? AND name = ? ORDER BY duration_ms`, projectID, sinceStr, n.Name)
+			WHERE project_id = ? AND timestamp >= ?`+clause+` AND name = ? ORDER BY duration_ms`, append(baseArgs, n.Name)...)
 		if err != nil {
 			return out, err
 		}
@@ -706,10 +713,11 @@ type nameCount struct {
 	Count int64
 }
 
-func (s *Store) topNames(projectID int64, sinceStr string, limit int) ([]nameCount, error) {
+func (s *Store) topNames(projectID int64, sinceStr string, limit int, filter TxnFilter) ([]nameCount, error) {
+	clause, clauseArgs := filter.where()
 	rows, err := s.db.Query(`SELECT name, COUNT(*) FROM transactions
-		WHERE project_id = ? AND timestamp >= ? GROUP BY name ORDER BY COUNT(*) DESC LIMIT ?`,
-		projectID, sinceStr, limit)
+		WHERE project_id = ? AND timestamp >= ?`+clause+` GROUP BY name ORDER BY COUNT(*) DESC LIMIT ?`,
+		append([]any{projectID, sinceStr}, append(clauseArgs, limit)...)...)
 	if err != nil {
 		return nil, err
 	}

@@ -86,7 +86,7 @@ func TestQueriesGroupByShapeAndRank(t *testing.T) {
 	}
 
 	since := now.Add(-7 * 24 * time.Hour)
-	rows, count, err := store.Queries(1, since, "runs", 10, 0)
+	rows, count, err := store.Queries(1, since, "runs", "desc", 10, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestQueriesGroupByShapeAndRank(t *testing.T) {
 		t.Fatal("lastSeen missing")
 	}
 
-	totalRows, _, err := store.Queries(1, since, "total", 10, 0)
+	totalRows, _, err := store.Queries(1, since, "total", "desc", 10, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestQueriesGroupByShapeAndRank(t *testing.T) {
 	}
 
 	// Rollup buckets are daily, and a future window has no buckets at all.
-	empty, _, err := store.Queries(1, now.Add(24*time.Hour), "total", 10, 0)
+	empty, _, err := store.Queries(1, now.Add(24*time.Hour), "total", "desc", 10, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestBackfillQueryHashesIsIdempotent(t *testing.T) {
 	if err != nil || n != 0 {
 		t.Fatalf("second backfill = %d, %v; want 0", n, err)
 	}
-	rows, _, err := store.Queries(1, now.Add(-7*24*time.Hour), "total", 10, 0)
+	rows, _, err := store.Queries(1, now.Add(-7*24*time.Hour), "total", "desc", 10, 0)
 	if err != nil || len(rows) != 1 || rows[0].Runs != 1 {
 		t.Fatalf("backfilled queries = %+v, %v", rows, err)
 	}
@@ -194,7 +194,7 @@ func TestBackfillQueryHashesIsIdempotent(t *testing.T) {
 	if _, err := store.SweepBefore(1, now.Add(48*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	rows, _, err = store.Queries(1, now.Add(-7*24*time.Hour), "total", 10, 0)
+	rows, _, err = store.Queries(1, now.Add(-7*24*time.Hour), "total", "desc", 10, 0)
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("queries after sweep = %+v, %v", rows, err)
 	}
@@ -220,7 +220,7 @@ func TestEndpointTimesCountOverlapsOnce(t *testing.T) {
 	if err := store.Insert(1, "production", queryTestTxn("overlap", "GET /overlap", start, 1000, spans)); err != nil {
 		t.Fatal(err)
 	}
-	rows, sampled, err := store.EndpointTimes(1, now.Add(-7*24*time.Hour), 10)
+	rows, sampled, err := store.EndpointTimes(1, now.Add(-7*24*time.Hour), 10, TxnFilter{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +248,7 @@ func TestEndpointTimesSampledOnLargeHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, sampled, err := store.EndpointTimes(1, now.Add(-7*24*time.Hour), 10)
+	_, sampled, err := store.EndpointTimes(1, now.Add(-7*24*time.Hour), 10, TxnFilter{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

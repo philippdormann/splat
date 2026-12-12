@@ -154,6 +154,35 @@ func performancePeriod(r *http.Request) (string, time.Time) {
 	return period, time.Now().Add(-time.Duration(days) * 24 * time.Hour)
 }
 
+// perfFilter reads the shared Performance narrowing parameters:
+// ?environment= accepts a comma-separated list (repeatable) and
+// ?kind=web|jobs narrows to server-handled requests or background
+// jobs by root operation. Unknown kinds are ignored (no narrowing).
+func perfFilter(r *http.Request) traces.TxnFilter {
+	var envs []string
+	seen := map[string]bool{}
+	for _, raw := range r.URL.Query()["environment"] {
+		for _, env := range strings.Split(raw, ",") {
+			env = strings.TrimSpace(env)
+			if env == "" || seen[env] {
+				continue
+			}
+			seen[env] = true
+			envs = append(envs, env)
+		}
+	}
+	kind := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("kind")))
+	if kind != "web" && kind != "jobs" {
+		kind = ""
+	}
+	return traces.TxnFilter{Environments: envs, Kind: kind}
+}
+
+// perfOrder reads the shared ?order=asc|desc sort direction.
+func perfOrder(r *http.Request) string {
+	return traces.OrderParam(r.URL.Query().Get("order"))
+}
+
 // listPage reads the shared pagination query parameters. Non-numeric or
 // negative values fall back to the store's defaults.
 func listPage(r *http.Request) (limit, offset int) {
@@ -301,7 +330,8 @@ func (s *Server) apiProjectLatency(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	period, since := overviewPeriod(r)
-	sum, err := s.Traces.Latency(id, since)
+	filter := perfFilter(r)
+	sum, err := s.Traces.Latency(id, since, filter)
 	if err != nil {
 		s.Logger.Error("project latency", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal error")
@@ -317,6 +347,7 @@ func (s *Server) apiProjectLatency(w http.ResponseWriter, r *http.Request) {
 		"period": period, "count": sum.Count,
 		"p50": sum.P50, "p75": sum.P75, "p95": sum.P95, "p99": sum.P99,
 		"sampled": sum.Sampled, "byName": byName, "nameTruncated": sum.NameTrunc,
+		"environments": filter.Environments, "kind": filter.Kind,
 	})
 }
 
@@ -341,8 +372,9 @@ func (s *Server) apiProjectPerformance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	period, since := overviewPeriod(r)
+	filter := perfFilter(r)
 	now := time.Now()
-	sum, err := s.Traces.PerformanceBetween(id, since, now)
+	sum, err := s.Traces.PerformanceBetween(id, since, now, filter)
 	if err != nil {
 		s.Logger.Error("project performance", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal error")
@@ -351,7 +383,7 @@ func (s *Server) apiProjectPerformance(w http.ResponseWriter, r *http.Request) {
 	// The preceding window has the same length, so a rise in volume or
 	// failures is never an artifact of comparing different period lengths.
 	prevWindow := now.Sub(since)
-	prev, err := s.Traces.PerformanceBetween(id, since.Add(-prevWindow), since)
+	prev, err := s.Traces.PerformanceBetween(id, since.Add(-prevWindow), since, filter)
 	if err != nil {
 		s.Logger.Error("project performance previous window", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal error")
@@ -367,9 +399,26 @@ func (s *Server) apiProjectPerformance(w http.ResponseWriter, r *http.Request) {
 	for _, b := range sum.Timeseries {
 		ts = append(ts, map[string]any{"bucket": b.Bucket, "count": b.Count, "failures": b.Failures})
 	}
+	// Slowest queries by total time lead the overview. Rollups carry no
+	// environment/kind dimension, so this strip is project-wide even
+	// when the transaction figures above are narrowed.
+	slowest := []map[string]any{}
+	if qrows, _, qerr := s.Traces.Queries(id, since, "total", "desc", 5, 0); qerr != nil {
+		s.Logger.Error("project performance slowest queries", "error", qerr)
+	} else {
+		for _, q := range qrows {
+			slowest = append(slowest, map[string]any{
+				"hash": q.Hash, "shape": q.Shape, "runs": q.Runs,
+				"totalMs": q.TotalMS, "avgMs": q.AvgMS, "slowestMs": q.SlowestMS,
+				"lastSeen": q.LastSeen,
+			})
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"period": period, "count": sum.Count, "failures": sum.Failures,
 		"failureRate": sum.FailureRate, "byName": byName, "timeseries": ts,
+		"slowestQueries": slowest,
+		"environments":   filter.Environments, "kind": filter.Kind,
 		"previous": map[string]any{
 			"count": prev.Count, "failures": prev.Failures, "failureRate": prev.FailureRate,
 		},
@@ -399,8 +448,9 @@ func (s *Server) apiProjectQueries(w http.ResponseWriter, r *http.Request) {
 	}
 	period, since := performancePeriod(r)
 	sortBy := traces.QuerySortParam(r.URL.Query().Get("sort"))
+	order := perfOrder(r)
 	limit, offset := listPage(r)
-	rows, count, err := s.Traces.Queries(id, since, sortBy, limit, offset)
+	rows, count, err := s.Traces.Queries(id, since, sortBy, order, limit, offset)
 	if err != nil {
 		s.Logger.Error("project queries", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal error")
@@ -415,7 +465,7 @@ func (s *Server) apiProjectQueries(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"period": period, "sort": sortBy, "items": out,
+		"period": period, "sort": sortBy, "order": order, "items": out,
 		"total_count": count.Total, "total_capped": count.Capped,
 	})
 }
@@ -476,14 +526,15 @@ func (s *Server) apiProjectEndpointTimes(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	period, since := overviewPeriod(r)
-	rows, sampled, err := s.Traces.EndpointTimes(id, since, 10)
+	order := perfOrder(r)
+	rows, sampled, err := s.Traces.EndpointTimes(id, since, 10, perfFilter(r), order == "asc")
 	if err != nil {
 		s.Logger.Error("project endpoint times", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"period": period, "items": rows, "sampled": sampled,
+		"period": period, "items": rows, "sampled": sampled, "order": order,
 	})
 }
 

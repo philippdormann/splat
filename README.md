@@ -521,6 +521,11 @@ everything else. Overlapping spans are merged per category, so a DB call
 nested inside an HTTP call is counted once and the three parts add up to the
 endpoint's average duration. The breakdown reads the 500 most recent
 transactions in the window and marks itself as sampled when more existed.
+The overview, latency and endpoint reads accept `?environment=` (comma-separated,
+repeatable) and `?kind=web|jobs` (root operation `http.server` vs
+`queue.*`) narrowing, and `?order=asc|desc` where ranking applies;
+the overview also lists the slowest queries by total time (query
+rollups are project-wide and ignore the narrowing).
 
 Queries groups DB spans by a fingerprint computed at ingestion: quoted
 strings and numbers become placeholders, comments and cosmetic whitespace

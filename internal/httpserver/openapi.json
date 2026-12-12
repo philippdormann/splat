@@ -3759,6 +3759,26 @@
               ],
               "default": "24h"
             }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "description": "Comma-separated environments to include (repeatable). Omitted = all.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "web (root op http.server) or jobs (queue.*). Omitted = all.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "web",
+                "jobs"
+              ]
+            }
           }
         ],
         "responses": {
@@ -3854,7 +3874,7 @@
     },
     "/api/v1/projects/{id}/performance": {
       "get": {
-        "summary": "Transaction throughput and reliability with previous-window comparison (project access required)",
+        "summary": "Transaction throughput and reliability with previous-window comparison (project access required). Response includes slowestQueries (project-wide rollups).",
         "parameters": [
           {
             "name": "id",
@@ -3876,6 +3896,26 @@
                 "90d"
               ],
               "default": "24h"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "description": "Comma-separated environments to include (repeatable). Omitted = all.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "web (root op http.server) or jobs (queue.*). Omitted = all.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "web",
+                "jobs"
+              ]
             }
           }
         ],
@@ -3925,6 +3965,19 @@
                 "slowest"
               ],
               "default": "total"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "description": "Sort direction for the ranking metric.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "desc",
+                "asc"
+              ],
+              "default": "desc"
             }
           },
           {
@@ -4019,6 +4072,39 @@
                 "90d"
               ],
               "default": "24h"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "description": "Comma-separated environments to include (repeatable). Omitted = all.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "web (root op http.server) or jobs (queue.*). Omitted = all.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "web",
+                "jobs"
+              ]
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "description": "Sort endpoints by average duration ascending or descending.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "desc",
+                "asc"
+              ],
+              "default": "desc"
             }
           }
         ],

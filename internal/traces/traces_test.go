@@ -222,7 +222,7 @@ func TestLatencyPercentiles(t *testing.T) {
 	s := NewStore(db)
 
 	// Empty project reads zero without error.
-	empty, err := s.Latency(1, time.Now().Add(-24*time.Hour))
+	empty, err := s.Latency(1, time.Now().Add(-24*time.Hour), TxnFilter{})
 	if err != nil || empty.Count != 0 {
 		t.Fatalf("empty latency = %+v, %v", empty, err)
 	}
@@ -244,7 +244,7 @@ func TestLatencyPercentiles(t *testing.T) {
 		}
 	}
 
-	got, err := s.Latency(1, since.Add(-time.Minute))
+	got, err := s.Latency(1, since.Add(-time.Minute), TxnFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,13 +272,13 @@ func TestLatencyPercentiles(t *testing.T) {
 	}
 
 	// Narrow window excludes everything.
-	narrow, err := s.Latency(1, time.Now().Add(time.Hour))
+	narrow, err := s.Latency(1, time.Now().Add(time.Hour), TxnFilter{})
 	if err != nil || narrow.Count != 0 {
 		t.Fatalf("narrow = %+v, %v", narrow, err)
 	}
 
 	// Other project reads empty.
-	other, err := s.Latency(2, since.Add(-time.Minute))
+	other, err := s.Latency(2, since.Add(-time.Minute), TxnFilter{})
 	if err != nil || other.Count != 0 {
 		t.Fatalf("other project = %+v, %v", other, err)
 	}

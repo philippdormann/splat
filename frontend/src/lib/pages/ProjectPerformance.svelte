@@ -53,6 +53,24 @@
   $: replaceQuery({ period });
 
   let sort = "total";
+  let order: string = loadPersisted<string>("splat.projectPerformance.order", "desc", isStringIn(["asc", "desc"]));
+  $: savePersisted("splat.projectPerformance.order", order);
+  let kind: string = loadPersisted<string>("splat.projectPerformance.kind", "all", isStringIn(["all", "web", "jobs"]));
+  $: savePersisted("splat.projectPerformance.kind", kind);
+  // Draft text commits on change (blur/Enter), so typing does not reload
+  // on every keystroke. Comma-separated environments narrow every figure.
+  let envDraft = queryParam(window.location.search, "environment") ?? "";
+  let envApplied = envDraft;
+  $: replaceQuery({ environment: envApplied || null, kind: kind === "all" ? null : kind, order: order === "desc" ? null : order });
+
+  function perfParams() {
+    return {
+      environment: envApplied.trim() || undefined,
+      kind: kind === "all" ? undefined : kind,
+      order,
+    };
+  }
+
   let page = 1;
   let perf: PerformanceSummary | null = null;
   let latency: LatencySummary | null = null;
@@ -68,10 +86,11 @@
   async function loadOverview() {
     error = "";
     try {
+      const opts = perfParams();
       const [p, l, e] = await Promise.all([
-        api.projectPerformance(projectId, period),
-        api.projectLatency(projectId, period),
-        api.projectEndpointTimes(projectId, period),
+        api.projectPerformance(projectId, period, opts),
+        api.projectLatency(projectId, period, opts),
+        api.projectEndpointTimes(projectId, period, opts),
       ]);
       perf = p;
       latency = l;
@@ -85,7 +104,7 @@
     error = "";
     try {
       queries = await api.projectQueries(projectId, {
-        period, sort, limit: perPage, offset: (next - 1) * perPage,
+        period, sort, order, limit: perPage, offset: (next - 1) * perPage,
       });
       page = next;
       detail = null;
@@ -137,12 +156,14 @@
     else void loadQueries(1);
   });
 
-  $: if (view === "overview" && loadedOverview !== period) {
-    loadedOverview = period;
+  $: overviewKey = `${period}|${kind}|${envApplied}|${order}`;
+  $: if (view === "overview" && loadedOverview !== overviewKey) {
+    loadedOverview = overviewKey;
     void loadOverview();
   }
-  $: if (view === "queries" && loadedQueries !== `${period}|${sort}`) {
-    loadedQueries = `${period}|${sort}`;
+  $: queriesKey = `${period}|${sort}|${order}`;
+  $: if (view === "queries" && loadedQueries !== queriesKey) {
+    loadedQueries = queriesKey;
     void loadQueries(1);
   }
 </script>
@@ -164,6 +185,38 @@
       </Tabs.List>
     </Tabs.Root>
   </div>
+  <div class="flex flex-wrap items-center gap-3">
+    <Tabs.Root bind:value={kind}>
+      <Tabs.List aria-label="Transaction kind">
+        <Tabs.Trigger value="all">All</Tabs.Trigger>
+        <Tabs.Trigger value="web">Web</Tabs.Trigger>
+        <Tabs.Trigger value="jobs">Jobs</Tabs.Trigger>
+      </Tabs.List>
+    </Tabs.Root>
+    <label class="flex items-center gap-2 text-xs">
+      Environments
+      <input
+        class="h-8 w-44 rounded-md border border-input bg-background px-2 text-xs"
+        placeholder="production, staging"
+        bind:value={envDraft}
+        on:change={() => (envApplied = envDraft)}
+        aria-label="Environments to include, comma-separated"
+      />
+    </label>
+    <label class="flex items-center gap-2 text-xs">
+      Sort
+      <select class="h-8 rounded-md border border-input bg-background px-2 text-xs" bind:value={order} aria-label="Sort direction">
+        <option value="desc">Descending</option>
+        <option value="asc">Ascending</option>
+      </select>
+    </label>
+  </div>
+  {#if kind !== "all" || envApplied}
+    <p class="text-xs text-muted-foreground">
+      Figures narrowed to {kind !== "all" ? (kind === "web" ? "web requests (http.server)" : "background jobs (queue.*)") : "all kinds"}
+      {#if envApplied}in {envApplied}{/if}. Query shapes are project-wide and ignore this narrowing.
+    </p>
+  {/if}
 
   {#if error}
     <Alert.Root variant="destructive">
@@ -282,6 +335,30 @@
                 <span class="flex items-center gap-1"><span class="size-2 rounded-sm bg-gray-400"></span> App code {fmtDuration(endpoints.items.reduce((s, e) => s + e.avgAppMs, 0) / endpoints.items.length)}</span>
               </div>
               {#if endpoints.sampled}<p class="mt-2 text-xs text-muted-foreground">Sampled from the 500 most recent transactions in the window.</p>{/if}
+            {/if}
+          </Card.Content>
+        </Card.Root>
+
+        <Card.Root class="gap-0 lg:col-span-2">
+          <Card.Header>
+            <div class="flex items-center gap-2">
+              <Database class="text-muted-foreground size-4" />
+              <Card.Title class="text-sm">Slowest queries</Card.Title>
+            </div>
+            <Card.Description>By total time in this window. Project-wide: query rollups carry no environment or kind.</Card.Description>
+          </Card.Header>
+          <Card.Content>
+            {#if !perf.slowestQueries?.length}
+              <p class="py-6 text-center text-sm text-muted-foreground">No database queries in this window.</p>
+            {:else}
+              <div class="divide-y divide-border">
+                {#each perf.slowestQueries as q}
+                  <button class="flex w-full flex-wrap items-center gap-x-3 gap-y-1 py-2 text-left text-xs hover:bg-muted" on:click={() => (view = "queries")}>
+                    <span class="min-w-0 flex-1 truncate font-mono" title={q.shape}>{q.shape}</span>
+                    <span class="shrink-0 tabular-nums text-muted-foreground">{q.runs.toLocaleString()} runs · {fmtDuration(q.totalMs)} total · {fmtDuration(q.avgMs)} avg · {fmtDuration(q.slowestMs)} slowest</span>
+                  </button>
+                {/each}
+              </div>
             {/if}
           </Card.Content>
         </Card.Root>

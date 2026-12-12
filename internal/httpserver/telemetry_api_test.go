@@ -92,6 +92,109 @@ func TestPerformanceEndpointsWindow(t *testing.T) {
 	}
 }
 
+func TestPerformanceFilterEnvironmentKindAndOrder(t *testing.T) {
+	s, a, _, ps := fullTestServer(t)
+	s.Traces = traces.NewStore(s.DB)
+	admin, err := a.CreateUser("admin", "password123", auth.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := sessionCookie(t, a, admin.ID)
+	p, err := ps.Create("Perf", "perf", "production", "go", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	ts := now.Add(-time.Hour).Format(time.RFC3339Nano)
+	for _, row := range []struct{ id, env, op string }{
+		{"web-prod", "production", "http.server"},
+		{"web-staging", "staging", "http.server"},
+		{"job-prod", "production", "queue.process"},
+		{"page-prod", "production", ""},
+	} {
+		if _, err := s.DB.Exec(`INSERT INTO transactions
+			(event_id, project_id, name, trace_id, span_id, environment, op, start_timestamp, timestamp, duration_ms)
+			VALUES (?, ?, 'txn', ?, 'root', ?, ?, ?, ?, 10)`,
+			row.id, p.ID, "trace-"+row.id, row.env, row.op, ts, ts); err != nil {
+			t.Fatalf("insert %s: %v", row.id, err)
+		}
+	}
+	bucket := now.Format("2006-01-02")
+	for _, row := range []struct {
+		hash string
+		runs int64
+		tot  float64
+	}{
+		{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 1, 10},
+		{"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", 5, 50},
+	} {
+		if _, err := s.DB.Exec(`INSERT INTO query_stats (project_id, hash, bucket, runs, total_ms, slowest_ms) VALUES (?, ?, ?, ?, ?, ?)`,
+			p.ID, row.hash, bucket, row.runs, row.tot, row.tot); err != nil {
+			t.Fatalf("insert query stat: %v", err)
+		}
+	}
+	base := fmt.Sprintf("/api/v1/projects/%d", p.ID)
+	count := func(path string) int64 {
+		rec := get(t, s, base+path, cookie)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s = %d %s", path, rec.Code, rec.Body.String())
+		}
+		var out struct {
+			Count          int64                        `json:"count"`
+			SlowestQueries []map[string]any             `json:"slowestQueries"`
+			Kind           string                       `json:"kind"`
+			Environments   []string                     `json:"environments"`
+			Items          []map[string]json.RawMessage `json:"items"`
+		}
+		jsonUnmarshal(t, rec.Body.Bytes(), &out)
+		return out.Count
+	}
+	if got := count("/performance?period=24h"); got != 4 {
+		t.Fatalf("unfiltered count = %d, want 4", got)
+	}
+	if got := count("/performance?period=24h&environment=production"); got != 3 {
+		t.Fatalf("environment count = %d, want 3", got)
+	}
+	if got := count("/performance?period=24h&environment=production,staging"); got != 4 {
+		t.Fatalf("multi-environment count = %d, want 4", got)
+	}
+	if got := count("/performance?period=24h&kind=web"); got != 2 {
+		t.Fatalf("web count = %d, want 2", got)
+	}
+	if got := count("/performance?period=24h&kind=jobs&environment=production"); got != 1 {
+		t.Fatalf("jobs+production count = %d, want 1", got)
+	}
+	if got := count("/latency?period=24h&kind=web"); got != 2 {
+		t.Fatalf("latency web count = %d, want 2", got)
+	}
+	// Slowest queries ride along on the overview, biggest total first.
+	rec := get(t, s, base+"/performance?period=24h", cookie)
+	var perf struct {
+		SlowestQueries []struct {
+			Hash string `json:"hash"`
+		} `json:"slowestQueries"`
+	}
+	jsonUnmarshal(t, rec.Body.Bytes(), &perf)
+	if len(perf.SlowestQueries) != 2 || perf.SlowestQueries[0].Hash[:1] != "b" {
+		t.Fatalf("slowestQueries = %+v, want the 50ms shape first", perf.SlowestQueries)
+	}
+	// Ascending order flips the ranking.
+	rec = get(t, s, base+"/queries?period=90d&sort=total&order=asc", cookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("queries asc = %d %s", rec.Code, rec.Body.String())
+	}
+	var list struct {
+		Order string `json:"order"`
+		Items []struct {
+			Hash string `json:"hash"`
+		} `json:"items"`
+	}
+	jsonUnmarshal(t, rec.Body.Bytes(), &list)
+	if list.Order != "asc" || len(list.Items) != 2 || list.Items[0].Hash[:1] != "a" {
+		t.Fatalf("queries asc = %+v, want the 10ms shape first", list)
+	}
+}
+
 func TestListEndpointsCapTotals(t *testing.T) {
 	s, a, _, ps := fullTestServer(t)
 	s.Traces = traces.NewStore(s.DB)

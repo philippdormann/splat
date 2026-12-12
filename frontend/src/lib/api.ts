@@ -47,6 +47,21 @@ export class ApiError extends Error {
   }
 }
 
+export interface PerfParams {
+  environment?: string;
+  kind?: string;
+  order?: string;
+}
+
+function perfSuffix(opts?: PerfParams): string {
+  const qs = new URLSearchParams();
+  if (opts?.environment) qs.set("environment", opts.environment);
+  if (opts?.kind) qs.set("kind", opts.kind);
+  if (opts?.order) qs.set("order", opts.order);
+  const s = qs.toString();
+  return s ? `&${s}` : "";
+}
+
 export const api = {
   me: () => req<MeResponse>("/api/v1/me"),
   saveMe: (input: { clock24h: boolean | null }) =>
@@ -365,16 +380,17 @@ export const api = {
   cronCheckins: (id: number | string, monitorId: number, limit?: number) =>
     req<CronCheckIn[]>(`/api/v1/projects/${id}/crons/${monitorId}/checkins${limit ? `?limit=${limit}` : ""}`),
 
-  projectLatency: (id: number | string, period: string) =>
-    req<LatencySummary>(`/api/v1/projects/${id}/latency?period=${encodeURIComponent(period)}`),
+  projectLatency: (id: number | string, period: string, opts?: PerfParams) =>
+    req<LatencySummary>(`/api/v1/projects/${id}/latency?period=${encodeURIComponent(period)}${perfSuffix(opts)}`),
 
-  projectPerformance: (id: number | string, period: string) =>
-    req<PerformanceSummary>(`/api/v1/projects/${id}/performance?period=${encodeURIComponent(period)}`),
+  projectPerformance: (id: number | string, period: string, opts?: PerfParams) =>
+    req<PerformanceSummary>(`/api/v1/projects/${id}/performance?period=${encodeURIComponent(period)}${perfSuffix(opts)}`),
 
-  projectQueries: (id: number | string, params?: { period?: string; sort?: string; limit?: number; offset?: number }) => {
+  projectQueries: (id: number | string, params?: { period?: string; sort?: string; order?: string; limit?: number; offset?: number }) => {
     const qs = new URLSearchParams();
     if (params?.period) qs.set("period", params.period);
     if (params?.sort) qs.set("sort", params.sort);
+    if (params?.order) qs.set("order", params.order);
     if (params?.limit) qs.set("limit", String(params.limit));
     if (params?.offset) qs.set("offset", String(params.offset));
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
@@ -384,8 +400,8 @@ export const api = {
   projectQuery: (id: number | string, hash: string, period: string) =>
     req<QueryDetailView>(`/api/v1/projects/${id}/queries/${encodeURIComponent(hash)}?period=${encodeURIComponent(period)}`),
 
-  projectEndpointTimes: (id: number | string, period: string) =>
-    req<EndpointTimesSummary>(`/api/v1/projects/${id}/endpoints?period=${encodeURIComponent(period)}`),
+  projectEndpointTimes: (id: number | string, period: string, opts?: PerfParams) =>
+    req<EndpointTimesSummary>(`/api/v1/projects/${id}/endpoints?period=${encodeURIComponent(period)}${perfSuffix(opts)}`),
 
   projectWebVitals: (id: number | string, period: string) =>
     req<WebVitalsSummary>(`/api/v1/projects/${id}/web-vitals?period=${encodeURIComponent(period)}`),
@@ -1421,6 +1437,8 @@ export interface CappedList<T> {
 
 export interface LatencySummary {
   period: string;
+  environments?: string[];
+  kind?: string;
   count: number;
   p50: number;
   p75: number;
@@ -1433,11 +1451,14 @@ export interface LatencySummary {
 
 export interface PerformanceSummary {
   period: string;
+  environments?: string[];
+  kind?: string;
   count: number;
   failures: number;
   failureRate: number;
   byName: { name: string; count: number; failures: number; failureRate: number }[];
   timeseries: { bucket: string; count: number; failures: number }[];
+  slowestQueries?: QueryStat[];
   previous: { count: number; failures: number; failureRate: number };
 }
 

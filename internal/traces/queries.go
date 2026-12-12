@@ -199,7 +199,8 @@ func (s *Store) BackfillQueryHashes(ctx context.Context) (int64, error) {
 
 // Queries ranks normalized statements in a window. sortBy is one of
 // total/runs/avg/slowest; unknown values fall back to total time.
-func (s *Store) Queries(projectID int64, since time.Time, sortBy string, limit, offset int) ([]QueryStat, Count, error) {
+// direction is asc/desc (see OrderParam); anything else is desc.
+func (s *Store) Queries(projectID int64, since time.Time, sortBy, direction string, limit, offset int) ([]QueryStat, Count, error) {
 	orders := map[string]string{
 		"total":   "SUM(st.total_ms)",
 		"runs":    "SUM(st.runs)",
@@ -209,6 +210,10 @@ func (s *Store) Queries(projectID int64, since time.Time, sortBy string, limit, 
 	order, ok := orders[sortBy]
 	if !ok {
 		order = orders["total"]
+	}
+	dir := "DESC"
+	if OrderParam(direction) == "asc" {
+		dir = "ASC"
 	}
 	bucket := since.UTC().Format("2006-01-02")
 	count, err := s.cappedCount(`SELECT 1 FROM query_stats WHERE project_id = ? AND bucket >= ? GROUP BY hash`, projectID, bucket)
@@ -221,7 +226,7 @@ func (s *Store) Queries(projectID int64, since time.Time, sortBy string, limit, 
 		LEFT JOIN query_shapes sh ON sh.project_id = st.project_id AND sh.hash = st.hash
 		WHERE st.project_id = ? AND st.bucket >= ?
 		GROUP BY st.hash, sh.shape
-		ORDER BY `+order+` DESC, st.hash
+		ORDER BY `+order+` `+dir+`, st.hash
 		LIMIT ? OFFSET ?`, projectID, bucket, listLimit(limit), offset)
 	if err != nil {
 		return nil, Count{}, err
@@ -423,14 +428,16 @@ func subtractIntervals(base, covered []timeInterval) []timeInterval {
 // app time. It reads a bounded set of recent transactions and their spans via
 // indexes; overlapping spans are merged before summing so no millisecond is
 // counted twice. Sampled is true when more transactions existed than were read.
-func (s *Store) EndpointTimes(projectID int64, since time.Time, limit int) ([]EndpointTime, bool, error) {
+func (s *Store) EndpointTimes(projectID int64, since time.Time, limit int, filter TxnFilter, ascending bool) ([]EndpointTime, bool, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 10
 	}
 	sinceStr := since.UTC().Format(time.RFC3339Nano)
+	clause, clauseArgs := filter.where()
+	baseArgs := append([]any{projectID, sinceStr}, clauseArgs...)
 	rows, err := s.db.Query(`SELECT `+transactionColumns+` FROM transactions
-		WHERE project_id = ? AND timestamp >= ? ORDER BY timestamp DESC, id DESC LIMIT ?`,
-		projectID, sinceStr, EndpointTimeMaxTxns)
+		WHERE project_id = ? AND timestamp >= ?`+clause+` ORDER BY timestamp DESC, id DESC LIMIT ?`,
+		append(baseArgs, EndpointTimeMaxTxns)...)
 	if err != nil {
 		return nil, false, err
 	}
@@ -449,8 +456,8 @@ func (s *Store) EndpointTimes(projectID int64, since time.Time, limit int) ([]En
 	}
 	var available int64
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM (SELECT 1 FROM transactions
-		WHERE project_id = ? AND timestamp >= ? LIMIT ?)`,
-		projectID, sinceStr, EndpointTimeMaxTxns+1).Scan(&available); err != nil {
+		WHERE project_id = ? AND timestamp >= ?`+clause+` LIMIT ?)`,
+		append(baseArgs, EndpointTimeMaxTxns+1)...).Scan(&available); err != nil {
 		return nil, false, err
 	}
 	sampled := available > EndpointTimeMaxTxns
@@ -558,6 +565,9 @@ func (s *Store) EndpointTimes(projectID int64, since time.Time, limit int) ([]En
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].AvgMS == out[j].AvgMS {
 			return out[i].Name < out[j].Name
+		}
+		if ascending {
+			return out[i].AvgMS < out[j].AvgMS
 		}
 		return out[i].AvgMS > out[j].AvgMS
 	})
