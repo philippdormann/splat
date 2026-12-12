@@ -14,6 +14,10 @@ import (
 	"time"
 )
 
+// smtpTimeout bounds a whole send, dial included, so a server that
+// stalls after connecting cannot block the caller forever.
+const smtpTimeout = 30 * time.Second
+
 type Config struct {
 	Host     string
 	Port     int
@@ -80,7 +84,8 @@ func Body(a Alert) string {
 // Send delivers one alert email. To is the recipient (alert rules don't
 // carry recipients - the operator puts the on-call address in the SMTP
 // settings or per-rule config instead; see notifications).
-func Send(cfg Config, to string, a Alert) error {	if cfg.Host == "" {
+func Send(cfg Config, to string, a Alert) error {
+	if cfg.Host == "" {
 		return fmt.Errorf("SMTP host not configured")
 	}
 	if to == "" {
@@ -96,58 +101,13 @@ func Send(cfg Config, to string, a Alert) error {	if cfg.Host == "" {
 	if strings.ContainsAny(from, "\r\n") || strings.ContainsAny(to, "\r\n") {
 		return fmt.Errorf("invalid address: contains control characters")
 	}
-	port := cfg.Port
-	if port <= 0 {
-		port = 587
-	}
 	msg := "From: " + from + "\r\n" +
 		"To: " + to + "\r\n" +
 		"Subject: " + Subject(a) + "\r\n" +
 		"MIME-Version: 1.0\r\n" +
 		"Content-Type: text/plain; charset=utf-8\r\n" +
 		"\r\n" + Body(a)
-
-	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(port))
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	conn, err := dialer.Dial("tcp", addr)
-	if err != nil {
-		return fmt.Errorf("dial SMTP: %w", err)
-	}
-	c, err := smtp.NewClient(conn, cfg.Host)
-	if err != nil {
-		return fmt.Errorf("SMTP handshake: %w", err)
-	}
-	defer c.Close()
-	if cfg.UseTLS {
-		if ok, _ := c.Extension("STARTTLS"); ok {
-			if err := c.StartTLS(&tls.Config{ServerName: cfg.Host}); err != nil {
-				return fmt.Errorf("SMTP STARTTLS: %w", err)
-			}
-		}
-	}
-	if cfg.Username != "" {
-		auth := smtp.PlainAuth("", cfg.Username, cfg.Password, cfg.Host)
-		if err := c.Auth(auth); err != nil {
-			return fmt.Errorf("SMTP auth: %w", err)
-		}
-	}
-	if err := c.Mail(from); err != nil {
-		return fmt.Errorf("SMTP MAIL: %w", err)
-	}
-	if err := c.Rcpt(to); err != nil {
-		return fmt.Errorf("SMTP RCPT: %w", err)
-	}
-	w, err := c.Data()
-	if err != nil {
-		return fmt.Errorf("SMTP DATA: %w", err)
-	}
-	if _, err := w.Write([]byte(msg)); err != nil {
-		return fmt.Errorf("SMTP write: %w", err)
-	}
-	if err := w.Close(); err != nil {
-		return fmt.Errorf("SMTP send: %w", err)
-	}
-	return c.Quit()
+	return sendRaw(cfg, to, from, msg)
 }
 
 // SendRaw delivers a plain-text message with a custom subject (invites,
@@ -184,10 +144,20 @@ func sendRaw(cfg Config, to, from, msg string) error {
 		port = 587
 	}
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(port))
+	deadline := time.Now().Add(smtpTimeout)
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
 	conn, err := dialer.Dial("tcp", addr)
 	if err != nil {
 		return fmt.Errorf("dial SMTP: %w", err)
+	}
+	// One overall deadline for the handshake (EHLO), STARTTLS, auth and
+	// the DATA phase: the dial timeout alone would let a server that
+	// accepts the connection and then stalls block the caller forever.
+	// Setting it on the raw connection covers the TLS wrap too, since
+	// its reads and writes go through the same socket.
+	if err := conn.SetDeadline(deadline); err != nil {
+		conn.Close()
+		return fmt.Errorf("SMTP set deadline: %w", err)
 	}
 	c, err := smtp.NewClient(conn, cfg.Host)
 	if err != nil {

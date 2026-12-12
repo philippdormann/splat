@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -73,9 +74,54 @@ func parseLogLevel(s string) slog.Level {
 	}
 }
 
+// runWorker runs fn until ctx is done, restarting it after a panic or
+// an unexpected return with capped exponential backoff. The background
+// workers are long-running loops that only return when ctx is done, so
+// a return before that (or a panic) means the worker died: log it,
+// report the panic, wait, and start it again instead of leaving the
+// subsystem silently stopped until the next deploy.
+func runWorker(ctx context.Context, name string, logger *slog.Logger, fn func()) {
+	backoff := time.Second
+	for {
+		rec, stack := func() (rec any, stack []byte) {
+			defer func() {
+				if r := recover(); r != nil {
+					rec = r
+					stack = debug.Stack()
+				}
+			}()
+			fn()
+			return rec, stack
+		}()
+		if rec != nil {
+			logger.Error("worker panic; restarting", "worker", name, "error", rec, "stack", string(stack))
+			selfreport.CapturePanic(ctx, nil, rec)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if rec == nil {
+			logger.Warn("worker exited unexpectedly; restarting", "worker", name)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		if backoff < 30*time.Second {
+			backoff *= 2
+			if backoff > 30*time.Second {
+				backoff = 30 * time.Second
+			}
+		}
+	}
+}
+
 // runHealthcheck lets `splat -healthcheck` serve as a Docker HEALTHCHECK
 // command: the scratch runtime image has no shell or curl, so the binary
-// itself does the local GET /healthz and reports success via exit code.
+// itself does the local GET /readyz and reports success via exit code.
+// Readiness (not liveness) so a container with a dead database is
+// reported unhealthy instead of silently receiving traffic.
 func runHealthcheck() {
 	addr := os.Getenv("SPLAT_ADDR")
 	if addr == "" {
@@ -88,7 +134,7 @@ func runHealthcheck() {
 	} else {
 		host = "localhost" + addr
 	}
-	resp, err := http.Get("http://" + host + "/healthz")
+	resp, err := http.Get("http://" + host + "/readyz")
 	if err != nil || resp.StatusCode != http.StatusOK {
 		os.Exit(1)
 	}
@@ -323,18 +369,18 @@ func main() {
 	defer stop()
 
 	if ssoProvider != nil {
-		go ssoProvider.RunDiscovery(ctx, logger)
+		go runWorker(ctx, "sso discovery", logger, func() { ssoProvider.RunDiscovery(ctx, logger) })
 	}
 
-	go notif.RunWorker(ctx, 5*time.Second)
+	go runWorker(ctx, "notification worker", logger, func() { notif.RunWorker(ctx, 5*time.Second) })
 
-	go sweeper.Run(ctx, cfg.RetentionSweep)
+	go runWorker(ctx, "retention sweeper", logger, func() { sweeper.Run(ctx, cfg.RetentionSweep) })
 
-	go autoResolver.Run(ctx, cfg.AutoResolveSweep)
-	go closer.Run(ctx, 30*time.Second)
+	go runWorker(ctx, "autoresolve sweeper", logger, func() { autoResolver.Run(ctx, cfg.AutoResolveSweep) })
+	go runWorker(ctx, "forge closer", logger, func() { closer.Run(ctx, 30*time.Second) })
 	projectCleaner := projects.NewCleaner(db, logger)
-	go projectCleaner.Run(ctx)
-	go cronStore.Run(ctx, 30*time.Second)
+	go runWorker(ctx, "project cleaner", logger, func() { projectCleaner.Run(ctx) })
+	go runWorker(ctx, "cron store", logger, func() { cronStore.Run(ctx, 30*time.Second) })
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Addr,

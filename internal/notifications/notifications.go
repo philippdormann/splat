@@ -273,6 +273,33 @@ func eventKindOf(a webhooks.Alert) string {
 	return "event"
 }
 
+const maxRenderedTemplateBytes = 64 << 10
+
+var errTemplateOutputTooLarge = errors.New("rendered body template exceeds 64KiB limit")
+
+// limitedBuffer stops a template from rendering without bound (for
+// example a printf with a huge width) by failing once the cap is passed.
+type limitedBuffer struct {
+	buf      bytes.Buffer
+	limit    int
+	exceeded bool
+}
+
+func (w *limitedBuffer) Write(p []byte) (int, error) {
+	if w.exceeded {
+		return 0, errTemplateOutputTooLarge
+	}
+	if w.buf.Len()+len(p) > w.limit {
+		remaining := w.limit - w.buf.Len()
+		if remaining > 0 {
+			w.buf.Write(p[:remaining])
+		}
+		w.exceeded = true
+		return remaining, errTemplateOutputTooLarge
+	}
+	return w.buf.Write(p)
+}
+
 // renderGenericTemplate renders a user-supplied body template with the alert
 // fields available under their lower-case names (project, environment, kind,
 // exception_type, message, event_count, issue_url, timestamp, is_new,
@@ -298,11 +325,17 @@ func renderGenericTemplate(tmpl string, a webhooks.Alert) ([]byte, error) {
 		"event_id":       a.EventID,
 		"event_kind":     eventKindOf(a),
 	}
-	var buf bytes.Buffer
-	if err := t.Execute(&buf, data); err != nil {
+	out := &limitedBuffer{limit: maxRenderedTemplateBytes}
+	if err := t.Execute(out, data); err != nil {
+		if out.exceeded {
+			return nil, errTemplateOutputTooLarge
+		}
 		return nil, err
 	}
-	return buf.Bytes(), nil
+	if out.exceeded {
+		return nil, errTemplateOutputTooLarge
+	}
+	return out.buf.Bytes(), nil
 }
 
 func kindOf(a webhooks.Alert) string {
@@ -1159,6 +1192,11 @@ func (s *Store) deliver(ctx context.Context, in Integration, override RoutingOve
 		if tmpl := credsString(in.Credentials, "body_template"); tmpl != "" {
 			rendered, err := renderGenericTemplate(tmpl, alert)
 			if err != nil {
+				if errors.Is(err, errTemplateOutputTooLarge) {
+					// Deterministic for this template: skip instead
+					// of retrying, while still recording the failure.
+					return true, fmt.Errorf("render body template: %w", err)
+				}
 				return false, fmt.Errorf("render body template: %w", err)
 			}
 			body = rendered
