@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/philippdormann/splat/internal/auth"
+	"github.com/philippdormann/splat/internal/config"
 	"github.com/philippdormann/splat/internal/sso"
 	"github.com/pquerna/otp/totp"
 )
@@ -673,5 +674,111 @@ func TestSSOGroupAdminSyncCustomClaim(t *testing.T) {
 	cookie, _ := ssoLogin(t, s, f)
 	if role := ssoRole(t, s, cookie); role != auth.RoleAdmin {
 		t.Fatalf("role = %q, want admin from custom claim", role)
+	}
+}
+
+func TestSSOAutoProvisionDisabledAllowlist(t *testing.T) {
+	s, a, _, _ := fullTestServer(t)
+	f := newFakeOIDC(t)
+	attachSSO(t, f, s)
+	s.OIDCDisableAutoProvision = true
+	admin, err := a.CreateUser("admin", "password123", auth.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminCookie := sessionCookie(t, a, admin.ID)
+
+	// Unknown identity: refused, and no account is created.
+	cookie, location := ssoLogin(t, s, f)
+	if cookie != "" || !strings.Contains(location, "ssoError=notprovisioned") {
+		t.Fatalf("login = cookie %q location %q, want notprovisioned refusal", cookie, location)
+	}
+	if _, err := a.FindBySSO(f.issuer, "sso-sub-1"); err == nil {
+		t.Fatal("account was auto-provisioned while disabled")
+	}
+
+	// Pre-create the passwordless account with its identity linked.
+	rec := postJSON(t, s, http.MethodPost, "/api/v1/users/sso", adminCookie,
+		`{"username":"precreated","email":"sso@example.com","role":"member","subject":"sso-sub-1"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create sso user = %d %s", rec.Code, rec.Body.String())
+	}
+	cookie, location = ssoLogin(t, s, f)
+	if location != "/" || cookie == "" {
+		t.Fatalf("precreated login = %q cookie=%v", location, cookie != "")
+	}
+	rec = get(t, s, "/api/v1/me", cookie)
+	if !strings.Contains(rec.Body.String(), `"username":"precreated"`) {
+		t.Fatalf("me = %s, want the pre-created account", rec.Body.String())
+	}
+
+	// A different identity presenting the same email is refused: the
+	// passwordless account belongs to the identity it linked to.
+	f.claims["sub"] = "someone-else"
+	cookie, location = ssoLogin(t, s, f)
+	if cookie != "" || !strings.Contains(location, "ssoError=conflict") {
+		t.Fatalf("conflicting login = cookie %q location %q, want conflict refusal", cookie, location)
+	}
+	delete(f.claims, "sub")
+
+	// Config advertises auto-provisioning off.
+	rec = get(t, s, "/api/v1/sso/config", "")
+	if !strings.Contains(rec.Body.String(), `"autoProvision":false`) {
+		t.Fatalf("sso config = %s", rec.Body.String())
+	}
+}
+
+func TestSSOGroupProjectGrantsSync(t *testing.T) {
+	s, a, teamsStore, ps := fullTestServer(t)
+	storeProj, err := ps.Create("Store", "store", "production", "go", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherProj, err := ps.Create("Other", "other", "production", "go", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFakeOIDC(t)
+	attachSSO(t, f, s)
+	s.OIDCGroupProjects = []config.GroupProjectMapping{
+		{Group: "shop-team", Projects: []string{"store", "other"}},
+		{Group: "platform", Projects: []string{"store"}},
+	}
+	has := func(projectID, userID int64) bool {
+		members, err := teamsStore.ProjectMembers(projectID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range members {
+			if id == userID {
+				return true
+			}
+		}
+		return false
+	}
+
+	f.claims["groups"] = []string{"shop-team"}
+	cookie, location := ssoLogin(t, s, f)
+	if location != "/" || cookie == "" {
+		t.Fatalf("login = %q cookie=%v", location, cookie != "")
+	}
+	u, err := a.FindBySSO(f.issuer, "sso-sub-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(storeProj.ID, u.ID) || !has(otherProj.ID, u.ID) {
+		t.Fatal("shop-team login must grant both mapped projects")
+	}
+
+	// Losing shop-team but keeping platform keeps store, drops other.
+	f.claims["groups"] = []string{"platform"}
+	if _, location := ssoLogin(t, s, f); location != "/" {
+		t.Fatalf("second login = %q", location)
+	}
+	if !has(storeProj.ID, u.ID) {
+		t.Fatal("platform group must keep the store grant")
+	}
+	if has(otherProj.ID, u.ID) {
+		t.Fatal("unmapped-group project grant must be revoked on sync")
 	}
 }

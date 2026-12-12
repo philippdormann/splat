@@ -37,6 +37,13 @@ type Config struct {
 	// group from OIDCGroupsClaim matches. Empty leaves roles untouched.
 	OIDCAdminGroups []string
 	OIDCGroupsClaim string
+	// OIDCAutoProvision creates a member account on first SSO login.
+	// When false, only pre-created accounts (linked by subject, or by
+	// verified email) can sign in - the allowlist mode.
+	OIDCAutoProvision bool
+	// OIDCGroupProjects maps IdP groups to project slugs whose direct
+	// grants sync on every SSO login for mapped projects only.
+	OIDCGroupProjects []GroupProjectMapping
 	// OIDCTrustProviderMFA makes SSO logins pass an additional local TOTP
 	// check unless the ID token asserts MFA via amr/acr. Off by default so
 	// existing deployments keep trusting the provider as before.
@@ -102,6 +109,8 @@ func Load() (Config, error) {
 		LogLevel:                       getenv("SPLAT_LOG_LEVEL", "info"),
 		CookieSecure:                   getenvBool("SPLAT_COOKIE_SECURE", true),
 		OIDCAdminGroups:                parseGroupList(getenvEither("", "SPLAT_OIDC_ADMIN_GROUPS", "OIDC_ADMIN_GROUPS")),
+		OIDCAutoProvision:              getenvBoolEither(true, "SPLAT_OIDC_AUTO_PROVISION", "OIDC_AUTO_PROVISION"),
+		OIDCGroupProjects:              parseGroupProjects(getenvEither("", "SPLAT_OIDC_GROUP_PROJECTS", "OIDC_GROUP_PROJECTS")),
 		OIDCGroupsClaim:                getenvEither("groups", "SPLAT_OIDC_GROUPS_CLAIM", "OIDC_GROUPS_CLAIM"),
 		NPlusOneEnabled:                getenvBool("SPLAT_N_PLUS_ONE_ENABLED", true),
 		NPlusOneMinQueries:             getenvPositiveInt("SPLAT_N_PLUS_ONE_MIN_QUERIES", 3),
@@ -193,6 +202,62 @@ func getenvEither(fallback string, keys ...string) string {
 	for _, key := range keys {
 		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 			return v
+		}
+	}
+	return fallback
+}
+
+// GroupProjectMapping grants direct access to Projects (slugs) for
+// members of one IdP group.
+type GroupProjectMapping struct {
+	Group    string   `json:"group"`
+	Projects []string `json:"projects"`
+}
+
+// parseGroupProjects parses SPLAT_OIDC_GROUP_PROJECTS:
+//
+//	shop-team=storefront,api;platform=storefront
+//
+// Entries are semicolon-separated `group=slug,slug`. A `role@slug`
+// token is accepted and the role word ignored (project access here is
+// a grant, not a per-project role); malformed entries are skipped.
+func parseGroupProjects(s string) []GroupProjectMapping {
+	var out []GroupProjectMapping
+	for _, entry := range strings.Split(s, ";") {
+		group, list, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		group = strings.TrimSpace(group)
+		if group == "" {
+			continue
+		}
+		var projects []string
+		seen := map[string]bool{}
+		for _, slug := range strings.Split(list, ",") {
+			slug = strings.TrimSpace(slug)
+			if i := strings.LastIndex(slug, "@"); i >= 0 && i < len(slug)-1 {
+				slug = slug[i+1:]
+			}
+			if slug == "" || seen[slug] {
+				continue
+			}
+			seen[slug] = true
+			projects = append(projects, slug)
+		}
+		if len(projects) > 0 {
+			out = append(out, GroupProjectMapping{Group: group, Projects: projects})
+		}
+	}
+	return out
+}
+
+// getenvBoolEither reads a boolean from the first set variable among
+// keys (canonical SPLAT_* first, bare alias second).
+func getenvBoolEither(fallback bool, keys ...string) bool {
+	for _, key := range keys {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			return getenvBool(key, fallback)
 		}
 	}
 	return fallback

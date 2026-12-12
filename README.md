@@ -324,6 +324,8 @@ All configuration is environment variables (see `internal/config/config.go`):
 | `SPLAT_OIDC_SCOPES` | `openid email profile` | scopes requested from the provider |
 | `SPLAT_OIDC_ADDITIONAL_TRUSTED_AUDIENCES` | - | comma-separated extra `aud` values accepted in ID tokens (alias: `OIDC_ADDITIONAL_TRUSTED_AUDIENCES`); for Zitadel/Keycloak tokens that carry additional audiences |
 | `SPLAT_OIDC_ADMIN_GROUPS` | - | comma/semicolon-separated IdP group names; when set, SSO logins become admins iff a group matches, otherwise members; unset leaves roles untouched (bare `OIDC_ADMIN_GROUPS` also works) |
+| `SPLAT_OIDC_AUTO_PROVISION` | `true` | set `false` so only pre-created accounts can sign in via SSO (allowlist mode; bare `OIDC_AUTO_PROVISION` also works) |
+| `SPLAT_OIDC_GROUP_PROJECTS` | - | `group=slug,slug;group=slug` — syncs direct project grants from IdP groups on every SSO login, mapped projects only (bare `OIDC_GROUP_PROJECTS` also works) |
 | `SPLAT_OIDC_GROUPS_CLAIM` | `groups` | ID-token claim holding the user's groups (bare `OIDC_GROUPS_CLAIM` also works) |
 | `SPLAT_OIDC_TRUST_PROVIDER_MFA` | `false` | require a local TOTP step after SSO unless the ID token asserts MFA via `amr`/`acr`; leave off to keep trusting the provider completely |
 | `SPLAT_WEBAUTHN_RPID` | host of `SPLAT_PUBLIC_URL` | optional Relying Party ID override for passkeys (no scheme or port) |
@@ -1008,6 +1010,21 @@ tokens whose `aud` carries extra audiences), register
 `{SPLAT_PUBLIC_URL}/api/v1/sso/callback` at the provider, and restart.
 First login auto-provisions a member; a matching verified email links
 a pre-created account (admins can set the email at user creation).
+Admins can pre-create a passwordless SSO account ahead of its owner's
+first sign-in (Settings → Users & Teams → Create SSO account, or
+`POST /api/v1/users/sso`) with its role set right away, optionally
+linking one exact identity by its SSO subject; an account already
+linked to an identity cannot be entered by email from another one.
+Set `SPLAT_OIDC_AUTO_PROVISION=false` to turn first-login creation
+off: those pre-created accounts then work as an allowlist, and
+unknown identities are refused at the callback.
+To sync project access from IdP groups, set
+`SPLAT_OIDC_GROUP_PROJECTS="shop-team=storefront,api;platform=storefront"`:
+on every SSO login, direct grants on the mapped projects are granted
+when a mapped group is present and removed when it is not (unmapped
+projects and team grants are untouched; a `role@slug` token is
+accepted and the role word ignored, since project access is a grant,
+not a per-project role).
 Local TOTP is bypassed for SSO sessions by default — MFA lives at the
 provider. Set `SPLAT_OIDC_TRUST_PROVIDER_MFA=true` to require a local
 TOTP step after SSO unless the ID token itself asserts MFA: an `amr`

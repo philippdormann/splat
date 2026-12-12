@@ -68,6 +68,42 @@ func (s *Server) apiUsersCreate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, rbacUserJSON(u))
 }
 
+// apiUsersCreateSSO pre-creates a passwordless account for a future SSO
+// sign-in. With a subject, that exact identity links up front; without
+// one, the first SSO login with a matching verified email links it.
+// The account's role (and any later project/team grants) apply from
+// the first login.
+func (s *Server) apiUsersCreateSSO(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Username string `json:"username"`
+		Email    string `json:"email"`
+		Role     string `json:"role"`
+		Subject  string `json:"subject"`
+	}
+	if !decodeJSON(r, &input) {
+		writeAPIError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if input.Role == "" {
+		input.Role = auth.RoleMember
+	}
+	issuer := ""
+	if s.SSO != nil {
+		issuer = s.SSO.Issuer()
+	}
+	if input.Subject != "" && issuer == "" {
+		writeAPIError(w, http.StatusBadRequest, "single sign-on is not configured; cannot link a subject")
+		return
+	}
+	u, err := s.Auth.CreateSSOPendingUser(input.Username, input.Email, input.Role, issuer, strings.TrimSpace(input.Subject))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.audit(r, audit.UserCreated, "user", strconv.FormatInt(u.ID, 10), `{"via":"sso-precreate","role":"`+u.Role+`"}`)
+	writeJSON(w, http.StatusCreated, rbacUserJSON(u))
+}
+
 func (s *Server) apiUsersDelete(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {

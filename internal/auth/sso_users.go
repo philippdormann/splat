@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/philippdormann/splat/internal/strutil"
@@ -104,20 +105,57 @@ func nullIfEmpty(s string) any {
 // password hash is random and unusable: the account only works via SSO
 // (an admin can still set a password for it later).
 func (s *Store) CreateSSOUser(username, email, issuer, subject string) (User, error) {
+	return s.CreateSSOPendingUser(username, email, RoleMember, issuer, subject)
+}
+
+// CreateSSOPendingUser provisions a passwordless account ahead of its
+// owner's first SSO sign-in, with its instance role set up front. The
+// issuer+subject pair, when given, links that exact identity; without
+// a subject the first SSO login with a matching verified email links
+// the account instead. The password hash is random and unusable: the
+// account only works via SSO (an admin can still set a password later).
+func (s *Store) CreateSSOPendingUser(username, email, role, issuer, subject string) (User, error) {
+	if !validRole(role) {
+		return User{}, fmt.Errorf("invalid role %q", role)
+	}
 	pw := make([]byte, 24)
 	if _, err := rand.Read(pw); err != nil {
 		return User{}, err
 	}
-	u, err := s.CreateUser(username, hex.EncodeToString(pw), RoleMember)
+	u, err := s.CreateUser(username, hex.EncodeToString(pw), role)
 	if err != nil {
 		return User{}, err
 	}
-	if err := s.LinkSSO(u.ID, email, issuer, subject); err != nil {
+	// Mark the account as provisioned without a usable password, so
+	// the SSO linker can refuse email-based entry from a different
+	// identity once it is linked (see IsSSOPasswordless).
+	if _, err := s.db.Exec(`UPDATE users SET sso_passwordless = 1 WHERE id = ?`, u.ID); err != nil {
+		_ = s.DeleteUser(u.ID)
 		return User{}, err
 	}
+	if err := s.SetEmail(u.ID, email); err != nil {
+		_ = s.DeleteUser(u.ID)
+		return User{}, err
+	}
+	if subject != "" {
+		if err := s.LinkSSO(u.ID, email, issuer, subject); err != nil {
+			_ = s.DeleteUser(u.ID)
+			return User{}, err
+		}
+		u.SSO = true
+	}
 	u.Email = strutil.NormalizeEmail(email)
-	u.SSO = true
 	return u, nil
+}
+
+// IsSSOPasswordless reports whether the account was provisioned for SSO
+// without a usable password (and none has been set since).
+func (s *Store) IsSSOPasswordless(userID int64) bool {
+	var v int
+	if err := s.db.QueryRow(`SELECT sso_passwordless FROM users WHERE id = ?`, userID).Scan(&v); err != nil {
+		return false
+	}
+	return v != 0
 }
 
 // UsernameTaken reports whether a username exists (for SSO deduping).

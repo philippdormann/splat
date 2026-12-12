@@ -596,6 +596,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(input),
     }),
+  createSSOUser: (input: { username: string; email: string; role?: string; subject?: string }) =>
+    req<User>("/api/v1/users/sso", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
   deleteUser: (id: number) =>
     req<{ ok: boolean }>(`/api/v1/users/${id}`, { method: "DELETE" }),
   setUserRole: (id: number, role: string) =>
@@ -1321,6 +1326,8 @@ export interface SSOConfig {
   name: string;
   issuer: string;
   passwordLoginDisabled: boolean;
+  autoProvision?: boolean;
+  groupProjects?: { group: string; projects: string[] }[];
 }
 
 export interface SSOSettings {
@@ -1328,6 +1335,8 @@ export interface SSOSettings {
   name: string;
   issuer: string;
   passwordLoginDisabled: boolean;
+  autoProvision?: boolean;
+  groupProjects?: { group: string; projects: string[] }[];
 }
 
 export interface AuditLogEntry {

@@ -38,6 +38,8 @@
     exchange: "Could not complete sign-in with the identity provider.",
     verify: "The identity provider response was invalid.",
     email: "No verified email address was provided. Check your identity provider account.",
+    notprovisioned: "This identity has no account yet. Ask an administrator to pre-create one, or enable auto-provisioning.",
+    conflict: "This identity is already linked to another account. Contact your administrator.",
     server: "Single sign-on failed. Contact your administrator.",
   };
 

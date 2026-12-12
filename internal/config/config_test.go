@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"reflect"
 	"slices"
 	"testing"
@@ -259,5 +260,35 @@ func TestLoadAllowPrivateForwarding(t *testing.T) {
 	}
 	if !c.AllowPrivateForwarding {
 		t.Fatal("SPLAT_ALLOW_PRIVATE_FORWARDING=1 must enable the opt-in")
+	}
+}
+
+func TestOIDCGroupProjectsAndAutoProvisionEnv(t *testing.T) {
+	t.Setenv("SPLAT_SESSION_SECRET", "test-secret-0123456789abcdef01234567")
+	t.Setenv("SPLAT_OIDC_GROUP_PROJECTS", "shop-team=storefront,api;platform=Viewer@storefront;bogus-entry;empty=")
+	t.Setenv("SPLAT_OIDC_AUTO_PROVISION", "false")
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	want := []GroupProjectMapping{
+		{Group: "shop-team", Projects: []string{"storefront", "api"}},
+		{Group: "platform", Projects: []string{"storefront"}},
+	}
+	if !reflect.DeepEqual(c.OIDCGroupProjects, want) {
+		t.Fatalf("group projects = %+v, want %+v", c.OIDCGroupProjects, want)
+	}
+	if c.OIDCAutoProvision {
+		t.Fatal("auto-provision must be off when set false")
+	}
+	// Unset: on.
+	t.Setenv("SPLAT_OIDC_AUTO_PROVISION", "")
+	os.Unsetenv("OIDC_AUTO_PROVISION")
+	c, err = Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !c.OIDCAutoProvision {
+		t.Fatal("auto-provision must default on")
 	}
 }

@@ -25,6 +25,15 @@ import (
 // SPLAT_OIDC_TRUST_PROVIDER_MFA on, an ID token that does not assert MFA
 // (amr/acr) must finish a local TOTP step before a session is issued.
 
+// errSSONotProvisioned: auto-provisioning is off and no pre-created
+// account matched this identity.
+var errSSONotProvisioned = errors.New("single sign-on account is not provisioned")
+
+// errSSOIdentityConflict: the email belongs to an account already linked
+// to a different SSO identity; a linked passwordless account belongs to
+// its identity and cannot be entered by email from another one.
+var errSSOIdentityConflict = errors.New("single sign-on identity conflict")
+
 // ssoEnabled reports whether SSO can actually be used: a configured
 // provider is only exposed after its metadata has been discovered.
 func (s *Server) ssoEnabled() bool { return s.SSO != nil && s.SSO.Discovered() }
@@ -40,6 +49,8 @@ func (s *Server) apiSSOConfig(w http.ResponseWriter, r *http.Request) {
 		"name":                  name,
 		"issuer":                issuer,
 		"passwordLoginDisabled": s.Auth.PasswordLoginDisabled(),
+		"autoProvision":         !s.OIDCDisableAutoProvision,
+		"groupProjects":         s.OIDCGroupProjects,
 	})
 }
 
@@ -98,11 +109,20 @@ func (s *Server) apiSSOCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	user, err := s.ssoResolveUser(r, &claims)
 	if err != nil {
+		if errors.Is(err, errSSONotProvisioned) {
+			s.ssoFail(w, r, "notprovisioned")
+			return
+		}
+		if errors.Is(err, errSSOIdentityConflict) {
+			s.ssoFail(w, r, "conflict")
+			return
+		}
 		s.Logger.Error("sso provision", "error", err)
 		s.ssoFail(w, r, "server")
 		return
 	}
 	s.syncSSORole(r, &user, &claims)
+	s.syncSSOProjectGrants(r, &user, &claims)
 	if s.OIDCTrustProviderMFA && !claims.MFAAsserted() {
 		// No session yet: the signed challenge carries the SSO proof to
 		// the local 2FA step (or to inline enrollment if no factor exists).
@@ -139,6 +159,13 @@ func (s *Server) ssoResolveUser(r *http.Request, claims *sso.Claims) (auth.User,
 		return auth.User{}, err
 	}
 	if u, err := s.Auth.FindByEmail(claims.Email); err == nil {
+		if u.SSO && s.Auth.IsSSOPasswordless(u.ID) {
+			// Already linked to a different identity (FindBySSO above
+			// missed): a passwordless SSO account belongs to its
+			// identity, so never relink it by email alone. Accounts
+			// with a real password keep the historical email linking.
+			return auth.User{}, errSSOIdentityConflict
+		}
 		if err := s.Auth.LinkSSO(u.ID, claims.Email, issuer, claims.Subject); err != nil {
 			return auth.User{}, err
 		}
@@ -148,6 +175,9 @@ func (s *Server) ssoResolveUser(r *http.Request, claims *sso.Claims) (auth.User,
 		return u, nil
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return auth.User{}, err
+	}
+	if s.OIDCDisableAutoProvision {
+		return auth.User{}, errSSONotProvisioned
 	}
 	u, err := s.Auth.CreateSSOUser(ssoUsername(s.Auth, claims), claims.Email, issuer, claims.Subject)
 	if err != nil {
@@ -179,6 +209,51 @@ func (s *Server) syncSSORole(r *http.Request, u *auth.User, claims *sso.Claims) 
 	s.auditAs(u.ID, u.Username, clientIP(r), audit.UserRoleChanged, "user",
 		strconv.FormatInt(u.ID, 10), `{"via":"sso","role":"`+role+`"}`)
 	u.Role = role
+}
+
+// syncSSOProjectGrants reconciles direct project grants with the IdP
+// groups on every login, for mapped projects only: a mapped project is
+// granted when any mapped group for it is present and its direct grant
+// is removed when none is. Grants on unmapped projects and team grants
+// are never touched. Unknown slugs are logged and skipped.
+func (s *Server) syncSSOProjectGrants(r *http.Request, u *auth.User, claims *sso.Claims) {
+	if len(s.OIDCGroupProjects) == 0 || s.Teams == nil || s.Projects == nil {
+		return
+	}
+	groups := map[string]bool{}
+	for _, g := range claims.Groups {
+		groups[g] = true
+	}
+	desired := map[string]bool{} // slug -> grant?
+	var slugs []string
+	seen := map[string]bool{}
+	for _, m := range s.OIDCGroupProjects {
+		for _, slug := range m.Projects {
+			if !seen[slug] {
+				seen[slug] = true
+				slugs = append(slugs, slug)
+			}
+			if groups[m.Group] {
+				desired[slug] = true
+			}
+		}
+	}
+	for _, slug := range slugs {
+		project, err := s.Projects.GetBySlug(slug)
+		if err != nil {
+			s.Logger.Warn("sso group project sync: unknown project slug", "slug", slug, "error", err)
+			continue
+		}
+		if desired[slug] {
+			if err := s.Teams.AddProjectMember(project.ID, u.ID); err != nil {
+				s.Logger.Warn("sso group project sync grant", "user", u.ID, "project", slug, "error", err)
+			}
+		} else {
+			if err := s.Teams.RemoveProjectMember(project.ID, u.ID); err != nil {
+				s.Logger.Warn("sso group project sync revoke", "user", u.ID, "project", slug, "error", err)
+			}
+		}
+	}
 }
 
 var ssoUsernameClean = regexp.MustCompile(`[^a-z0-9._-]+`)
@@ -217,6 +292,8 @@ func (s *Server) apiSSOSettingsGet(w http.ResponseWriter, r *http.Request) {
 		"name":                  name,
 		"issuer":                issuer,
 		"passwordLoginDisabled": s.Auth.PasswordLoginDisabled(),
+		"autoProvision":         !s.OIDCDisableAutoProvision,
+		"groupProjects":         s.OIDCGroupProjects,
 	})
 }
 

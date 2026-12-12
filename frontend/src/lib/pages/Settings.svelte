@@ -54,6 +54,7 @@
   let users: User[] = [];
   let teams: Team[] = [];
   let newUser = { username: "", password: "", role: "member", email: "" };
+  let newSSOUser = { username: "", email: "", role: "member", subject: "" };
   let newTeam = { name: "", slug: "" };
   let showNewUser = false;
   let showNewTeam = false;
@@ -496,6 +497,18 @@
       toast.success("User created.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not create user.");
+    }
+  }
+
+  async function createSSOUser(e: Event) {
+    e.preventDefault();
+    try {
+      await api.createSSOUser({ ...newSSOUser, subject: newSSOUser.subject.trim() || undefined });
+      newSSOUser = { username: "", email: "", role: "member", subject: "" };
+      await reloadUsersTeams();
+      toast.success("SSO account created. It can sign in on its first SSO login.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not create SSO account.");
     }
   }
 
@@ -964,7 +977,8 @@
         <CardUI.Title>Single sign-on</CardUI.Title>
         <CardUI.Description>
           {#if ssoSettings.enabled}
-            {ssoSettings.name} · {ssoSettings.issuer}. First login auto-provisions a member; matching emails link existing accounts.
+            {ssoSettings.name} · {ssoSettings.issuer}. {#if ssoSettings.autoProvision === false}Auto-provisioning is off: only pre-created accounts can sign in (see the SSO account form under Users &amp; Teams).{:else}First login auto-provisions a member; matching emails link existing accounts.{/if}
+            {#if ssoSettings.groupProjects?.length}Group project grants: {ssoSettings.groupProjects.map((m) => `${m.group} → ${m.projects.join(", ")}`).join("; ")} (synced on every login).{/if}
           {:else}
             Not configured. Set SPLAT_OIDC_ISSUER, SPLAT_OIDC_CLIENT_ID, and SPLAT_OIDC_CLIENT_SECRET, then restart.
           {/if}
@@ -1295,6 +1309,29 @@
       {/if}
       </CardUI.Content>
     </CardUI.Root>
+    {#if ssoSettings.enabled}
+    <CardUI.Root class="gap-0 py-4">
+      <CardUI.Header>
+        <CardUI.Title>Create SSO account</CardUI.Title>
+        <CardUI.Description>Pre-create a passwordless account for someone who will sign in through {ssoSettings.name} — with their role already set. Give the exact SSO subject to link one identity up front; without it, their first login links by verified email. With auto-provisioning off, only accounts created here (or otherwise pre-created) can sign in.</CardUI.Description>
+      </CardUI.Header>
+      <CardUI.Content>
+      <form on:submit={createSSOUser} class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+        <div class="flex-1 space-y-1"><label class="text-xs font-bold uppercase tracking-widest text-muted-foreground" for="sso-email">Email</label><Input id="sso-email" type="email" required bind:value={newSSOUser.email} placeholder="name@company.com" autocomplete="email" /></div>
+        <div class="flex-1 space-y-1"><label class="text-xs font-bold uppercase tracking-widest text-muted-foreground" for="sso-username">Username</label><Input id="sso-username" required bind:value={newSSOUser.username} placeholder="jane" autocomplete="off" /></div>
+        <div class="space-y-1 sm:w-36"><label class="text-xs font-bold uppercase tracking-widest text-muted-foreground" for="sso-role">Role</label>
+          <select id="sso-role" class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" bind:value={newSSOUser.role}>
+            <option value="member">member</option>
+            <option value="viewer">viewer</option>
+            <option value="admin">admin</option>
+          </select>
+        </div>
+        <div class="flex-1 space-y-1"><label class="text-xs font-bold uppercase tracking-widest text-muted-foreground" for="sso-subject">Subject (optional)</label><Input id="sso-subject" bind:value={newSSOUser.subject} placeholder="exact sub claim" autocomplete="off" /></div>
+        <Button type="submit" size="sm"><UserPlus class="mr-1 size-4" /> Create SSO account</Button>
+      </form>
+      </CardUI.Content>
+    </CardUI.Root>
+    {/if}
     <CardUI.Root class="gap-0 py-4">
       <CardUI.Header>
         <CardUI.Title>Team members</CardUI.Title>

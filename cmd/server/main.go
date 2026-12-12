@@ -308,7 +308,9 @@ func main() {
 		Version:       version,
 
 		// Provider MFA trust is opt-in; unset keeps the previous SSO behavior.
-		OIDCTrustProviderMFA: cfg.OIDCTrustProviderMFA,
+		OIDCTrustProviderMFA:     cfg.OIDCTrustProviderMFA,
+		OIDCDisableAutoProvision: !cfg.OIDCAutoProvision,
+		OIDCGroupProjects:        cfg.OIDCGroupProjects,
 	})
 	if err != nil {
 		logger.Error("init http server", "error", err)

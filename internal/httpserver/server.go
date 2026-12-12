@@ -15,6 +15,7 @@ import (
 	"github.com/philippdormann/splat/internal/apikeys"
 	"github.com/philippdormann/splat/internal/audit"
 	"github.com/philippdormann/splat/internal/auth"
+	"github.com/philippdormann/splat/internal/config"
 	"github.com/philippdormann/splat/internal/crons"
 	"github.com/philippdormann/splat/internal/dashboard"
 	"github.com/philippdormann/splat/internal/database"
@@ -95,6 +96,15 @@ type Server struct {
 	// OIDCTrustProviderMFA requires a local second factor after SSO unless
 	// the ID token asserts MFA. Off preserves the existing SSO bypass.
 	OIDCTrustProviderMFA bool
+
+	// OIDCDisableAutoProvision turns first-login account creation off:
+	// only pre-created accounts may sign in via SSO. Zero value keeps
+	// the historical auto-provisioning behavior for embedders.
+	OIDCDisableAutoProvision bool
+
+	// OIDCGroupProjects syncs direct project grants from IdP groups on
+	// every SSO login (mapped projects only).
+	OIDCGroupProjects []config.GroupProjectMapping
 
 	mux            *http.ServeMux
 	ingest         *ingestion.Handler
@@ -345,6 +355,7 @@ func (s *Server) routes() {
 	// whoever can edit membership can read everything.
 	s.mux.HandleFunc("GET /api/v1/users", s.requireAdmin(s.apiUsersList))
 	s.mux.HandleFunc("POST /api/v1/users", s.requireAdmin(s.apiUsersCreate))
+	s.mux.HandleFunc("POST /api/v1/users/sso", s.requireAdmin(s.apiUsersCreateSSO))
 	s.mux.HandleFunc("DELETE /api/v1/users/{id}", s.requireAdmin(s.apiUsersDelete))
 	s.mux.HandleFunc("PUT /api/v1/users/{id}/role", s.requireAdmin(s.apiUsersSetRole))
 	s.mux.HandleFunc("PUT /api/v1/users/{id}/password", s.requireAdmin(s.apiUsersSetPassword))

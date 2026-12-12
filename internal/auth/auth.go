@@ -438,7 +438,7 @@ func (s *Store) SetPassword(id int64, password string) error {
 	if err != nil {
 		return err
 	}
-	if _, err = s.db.Exec(`UPDATE users SET password_hash = ? WHERE id = ?`, string(hash), id); err != nil {
+	if _, err = s.db.Exec(`UPDATE users SET password_hash = ?, sso_passwordless = 0 WHERE id = ?`, string(hash), id); err != nil {
 		return err
 	}
 	// A password reset must evict attacker sessions.
