@@ -147,7 +147,7 @@ func (s *Store) PerformanceBetween(projectID int64, from, to time.Time, filter T
 	// Timeseries.
 	if s.db.IsPostgres() {
 		format := pgBucketFormatFor(window)
-		r2, err := s.db.Query(`SELECT to_char(timestamp::timestamptz, ?) AS bucket,
+		r2, err := s.db.Query(`SELECT to_char((timestamp::timestamptz AT TIME ZONE 'UTC'), ?) AS bucket,
 			COUNT(*) AS c, COALESCE(SUM(`+failureCase+`),0) AS f
 			FROM transactions WHERE project_id = ? AND timestamp >= ? AND timestamp < ?`+clause+`
 			GROUP BY bucket ORDER BY bucket`, append([]any{format}, baseArgs...)...)
@@ -224,8 +224,8 @@ func (s *Store) NPlusOne(projectID int64, since time.Time, limit int) ([]NPlusOn
 		WHERE s.project_id = ? AND s.timestamp >= ?
 		GROUP BY s.transaction_id, s.op, desc
 		HAVING COUNT(*) >= 3
-		ORDER BY c DESC`
-	rows, err := s.db.Query(query, projectID, sinceStr)
+		ORDER BY c DESC LIMIT ?`
+	rows, err := s.db.Query(query, projectID, sinceStr, 1000)
 	if err != nil {
 		return nil, err
 	}
@@ -261,29 +261,37 @@ func (s *Store) NPlusOne(projectID int64, since time.Time, limit int) ([]NPlusOn
 			ids = append(ids, a.txnID)
 		}
 	}
-	// Build a lookup of transaction id -> (name, trace_id).
+	// Build a lookup of transaction id -> (name, trace_id), in chunks so
+	// a long aggregate never becomes one giant IN list.
 	details := map[int64]struct{ name, traceID string }{}
-	if len(ids) > 0 {
-		placeholders := make([]string, len(ids))
-		for i := range ids {
+	for start := 0; start < len(ids); start += 500 {
+		end := start + 500
+		if end > len(ids) {
+			end = len(ids)
+		}
+		chunk := ids[start:end]
+		placeholders := make([]string, len(chunk))
+		for i := range chunk {
 			placeholders[i] = "?"
 		}
 		q := `SELECT id, name, trace_id FROM transactions WHERE project_id = ? AND id IN (` + strings.Join(placeholders, ",") + `)`
-		args := append([]any{projectID}, ids...)
+		args := append([]any{projectID}, chunk...)
 		drows, err := s.db.Query(q, args...)
 		if err != nil {
 			return nil, err
 		}
-		defer drows.Close()
 		for drows.Next() {
 			var id int64
 			var name, traceID string
 			if err := drows.Scan(&id, &name, &traceID); err != nil {
+				drows.Close()
 				return nil, err
 			}
 			details[id] = struct{ name, traceID string }{name, traceID}
 		}
-		if err := drows.Err(); err != nil {
+		err = drows.Err()
+		drows.Close()
+		if err != nil {
 			return nil, err
 		}
 	}

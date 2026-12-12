@@ -126,7 +126,7 @@ func (s *Store) EventsOverTime(since time.Time, projectIDs ...int64) ([]Point, e
 	if s.db.IsPostgres() {
 		format := pgBucketFormat(since)
 		rows, err := s.db.Query(`
-			SELECT to_char(timestamp::timestamptz, ?) AS bucket, COUNT(*) FROM events
+			SELECT to_char((timestamp::timestamptz AT TIME ZONE 'UTC'), ?) AS bucket, COUNT(*) FROM events
 			WHERE timestamp >= ?`+scope+` GROUP BY bucket ORDER BY bucket`, append([]any{format, strutil.FormatTime(since)}, scopeArgs...)...)
 		if err != nil {
 			return nil, err
@@ -270,7 +270,7 @@ func (s *Store) EventsBySeverity(projectID int64, since time.Time) ([]SeverityPo
 	if s.db.IsPostgres() {
 		format := pgBucketFormat(since)
 		rows, err = s.db.Query(`
-			SELECT to_char(e.timestamp::timestamptz, ?) AS bucket, COALESCE(NULLIF(i.level, ''), 'error'), COUNT(*)
+			SELECT to_char((e.timestamp::timestamptz AT TIME ZONE 'UTC'), ?) AS bucket, COALESCE(NULLIF(i.level, ''), 'error'), COUNT(*)
 			FROM events e JOIN issues i ON i.id = e.issue_id
 			WHERE e.project_id = ? AND e.timestamp >= ?
 			GROUP BY bucket, 2 ORDER BY bucket`, format, projectID, strutil.FormatTime(since))

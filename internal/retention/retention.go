@@ -6,9 +6,11 @@ package retention
 
 import (
 	"context"
-	"github.com/philippdormann/splat/internal/database"
 	"log/slog"
 	"time"
+
+	"github.com/philippdormann/splat/internal/database"
+	"github.com/philippdormann/splat/internal/traces"
 )
 
 const batchSize = 500
@@ -72,8 +74,10 @@ func (s *Sweeper) SweepNow(ctx context.Context) (deleted int64, byProject map[in
 	}
 	rows.Close()
 
+	traceStore := traces.NewStore(s.db)
 	for _, p := range projects {
-		cutoff := time.Now().AddDate(0, 0, -p.days).UTC().Format(time.RFC3339Nano)
+		cutoffTime := time.Now().AddDate(0, 0, -p.days).UTC()
+		cutoff := cutoffTime.Format(time.RFC3339Nano)
 		for {
 			res, err := s.db.ExecContext(ctx, `
 				DELETE FROM events WHERE pk IN (
@@ -97,7 +101,7 @@ func (s *Sweeper) SweepNow(ctx context.Context) (deleted int64, byProject map[in
 			select {
 			case <-ctx.Done():
 				return deleted, byProject, ctx.Err()
-			default:
+			case <-time.After(5 * time.Millisecond):
 			}
 		}
 		// Logs and traces honor the same per-project window: they are
@@ -105,25 +109,33 @@ func (s *Sweeper) SweepNow(ctx context.Context) (deleted int64, byProject map[in
 		// events age out. Spans cascade from their transaction's FK.
 		// Failures here are logged but never fail the sweep: events are
 		// the load-bearing table.
-		if res, err := s.db.ExecContext(ctx,
-			`DELETE FROM logs WHERE project_id = ? AND timestamp < ?`, p.id, cutoff); err != nil {
+		if n, err := s.deleteBatches(ctx, `DELETE FROM logs WHERE id IN (
+				SELECT id FROM logs WHERE project_id = ? AND timestamp < ? LIMIT ?
+			)`, p.id, cutoff, batchSize); err != nil {
 			s.logger.Error("retention: delete logs", "error", err, "project_id", p.id)
-		} else if n, _ := res.RowsAffected(); n > 0 {
+		} else if n > 0 {
 			deleted += n
 			byProject[p.id] += n
 		}
-		if res, err := s.db.ExecContext(ctx,
-			`DELETE FROM transactions WHERE project_id = ? AND timestamp < ?`, p.id, cutoff); err != nil {
+		if n, err := s.deleteBatches(ctx, `DELETE FROM transactions WHERE id IN (
+				SELECT id FROM transactions WHERE project_id = ? AND timestamp < ? LIMIT ?
+			)`, p.id, cutoff, batchSize); err != nil {
 			s.logger.Error("retention: delete transactions", "error", err, "project_id", p.id)
-		} else if n, _ := res.RowsAffected(); n > 0 {
+		} else if n > 0 {
 			deleted += n
 			byProject[p.id] += n
+		}
+		// Query rollups summarize the spans just deleted; sweep them with
+		// the same cutoff so they never outlive their traces.
+		if err := traceStore.SweepQueryRollups(p.id, cutoffTime); err != nil {
+			s.logger.Error("retention: delete query rollups", "error", err, "project_id", p.id)
 		}
 		// Spans cascade from their transactions; shared descriptions with
 		// no remaining span are dead weight and must not accumulate.
-		if _, err := s.db.ExecContext(ctx, `DELETE FROM span_descriptions WHERE project_id = ?
-			AND NOT EXISTS (SELECT 1 FROM spans WHERE spans.description_id = span_descriptions.id)`,
-			p.id); err != nil {
+		if _, err := s.deleteBatches(ctx, `DELETE FROM span_descriptions WHERE id IN (
+				SELECT id FROM span_descriptions WHERE project_id = ?
+				AND NOT EXISTS (SELECT 1 FROM spans WHERE spans.description_id = span_descriptions.id) LIMIT ?
+			)`, p.id, batchSize); err != nil {
 			s.logger.Error("retention: delete unused span descriptions", "error", err, "project_id", p.id)
 		}
 	}
@@ -133,4 +145,27 @@ func (s *Sweeper) SweepNow(ctx context.Context) (deleted int64, byProject map[in
 		s.logger.Warn("retention: release freed pages", "error", err)
 	}
 	return deleted, byProject, firstErr
+}
+
+// deleteBatches runs a pk-IN (SELECT ... LIMIT ?) delete until a batch
+// comes back short, yielding briefly between batches so ingestion is
+// never starved by one long cleanup.
+func (s *Sweeper) deleteBatches(ctx context.Context, query string, args ...any) (int64, error) {
+	var total int64
+	for {
+		res, err := s.db.ExecContext(ctx, query, args...)
+		if err != nil {
+			return total, err
+		}
+		n, _ := res.RowsAffected()
+		total += n
+		if n < batchSize {
+			return total, nil
+		}
+		select {
+		case <-ctx.Done():
+			return total, ctx.Err()
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
 }

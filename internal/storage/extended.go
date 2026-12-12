@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/philippdormann/splat/internal/database"
+	"github.com/philippdormann/splat/internal/traces"
 )
 
 // Age bucket bounds in days (last bucket is open-ended).
@@ -664,6 +665,7 @@ func (s *Store) enforceRetention(ctx context.Context, rs RetentionSettings, proj
 		rows.Close()
 	}
 	now := time.Now().UTC()
+	traceStore := traces.NewStore(s.db)
 	for _, pid := range projs {
 		w := windowsFor(rs, pid)
 		if w.EventsDays != nil {
@@ -676,39 +678,35 @@ func (s *Store) enforceRetention(ctx context.Context, rs RetentionSettings, proj
 			job.setStatus(CleanupStatus{State: "running", Kind: "retention", Removed: copyMap(removed)})
 		}
 		if w.TransactionsDays != nil {
-			cutoff := now.AddDate(0, 0, -*w.TransactionsDays).Format(time.RFC3339Nano)
-			if res, err := s.db.ExecContext(ctx, `DELETE FROM transactions WHERE project_id = ? AND timestamp < ?`, pid, cutoff); err == nil {
-				if n, _ := res.RowsAffected(); n > 0 {
-					removed["transactions"] += n
-				}
+			txnCutoff := now.AddDate(0, 0, -*w.TransactionsDays)
+			cutoff := txnCutoff.Format(time.RFC3339Nano)
+			if n, err := s.deleteBatches(ctx, `DELETE FROM transactions WHERE id IN (SELECT id FROM transactions WHERE project_id = ? AND timestamp < ? LIMIT 500)`, pid, cutoff); err == nil && n > 0 {
+				removed["transactions"] += n
 			}
+			// Query rollups summarize the spans just deleted; sweep them
+			// with the same cutoff so they never outlive their traces.
+			_ = traceStore.SweepQueryRollups(pid, txnCutoff)
 			// Spans are gone with their transactions, so drop any
 			// description no surviving span references.
-			_, _ = s.db.ExecContext(ctx, `DELETE FROM span_descriptions WHERE project_id = ?
-				AND NOT EXISTS (SELECT 1 FROM spans WHERE spans.description_id = span_descriptions.id)`, pid)
+			_, _ = s.deleteBatches(ctx, `DELETE FROM span_descriptions WHERE id IN (SELECT id FROM span_descriptions WHERE project_id = ?
+				AND NOT EXISTS (SELECT 1 FROM spans WHERE spans.description_id = span_descriptions.id) LIMIT 500)`, pid)
 		}
 		if w.LogsDays != nil {
 			cutoff := now.AddDate(0, 0, -*w.LogsDays).Format(time.RFC3339Nano)
-			if res, err := s.db.ExecContext(ctx, `DELETE FROM logs WHERE project_id = ? AND timestamp < ?`, pid, cutoff); err == nil {
-				if n, _ := res.RowsAffected(); n > 0 {
-					removed["logs"] += n
-				}
+			if n, err := s.deleteBatches(ctx, `DELETE FROM logs WHERE id IN (SELECT id FROM logs WHERE project_id = ? AND timestamp < ? LIMIT 500)`, pid, cutoff); err == nil && n > 0 {
+				removed["logs"] += n
 			}
 		}
 		if w.SourceMapsDays != nil {
 			cutoff := now.AddDate(0, 0, -*w.SourceMapsDays).Format(time.RFC3339Nano)
-			if res, err := s.db.ExecContext(ctx, `DELETE FROM source_maps WHERE project_id = ? AND COALESCE(NULLIF(last_used_at,''), created_at) < ?`, pid, cutoff); err == nil {
-				if n, _ := res.RowsAffected(); n > 0 {
-					removed["source_maps"] += n
-				}
+			if n, err := s.deleteBatches(ctx, `DELETE FROM source_maps WHERE id IN (SELECT id FROM source_maps WHERE project_id = ? AND COALESCE(NULLIF(last_used_at,''), created_at) < ? LIMIT 500)`, pid, cutoff); err == nil && n > 0 {
+				removed["source_maps"] += n
 			}
 		}
 		if w.CheckInsDays != nil {
 			cutoff := now.AddDate(0, 0, -*w.CheckInsDays).Format(time.RFC3339Nano)
-			if res, err := s.db.ExecContext(ctx, `DELETE FROM monitor_checkins WHERE monitor_id IN (SELECT id FROM monitors WHERE project_id = ?) AND received_at < ?`, pid, cutoff); err == nil {
-				if n, _ := res.RowsAffected(); n > 0 {
-					removed["check_ins"] += n
-				}
+			if n, err := s.deleteBatches(ctx, `DELETE FROM monitor_checkins WHERE id IN (SELECT id FROM monitor_checkins WHERE monitor_id IN (SELECT id FROM monitors WHERE project_id = ?) AND received_at < ? LIMIT 500)`, pid, cutoff); err == nil && n > 0 {
+				removed["check_ins"] += n
 			}
 		}
 	}
@@ -738,7 +736,7 @@ func (s *Store) deleteBatches(ctx context.Context, query string, args ...any) (i
 		select {
 		case <-ctx.Done():
 			return total, ctx.Err()
-		default:
+		case <-time.After(5 * time.Millisecond):
 		}
 	}
 	return total, nil

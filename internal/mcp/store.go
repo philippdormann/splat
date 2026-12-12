@@ -300,29 +300,26 @@ func (s *Store) Validate(secret string) (Connection, error) {
 		return Connection{}, errors.New("empty token")
 	}
 	want := strutil.HashSecret(secret)
-	rows, err := s.db.Query(`SELECT ` + connectionCols + `, token_hash FROM mcp_connections`)
+	var c Connection
+	var scopes, gotHash string
+	var projectIDs, projectScopes, lastUsed sql.NullString
+	err := s.db.QueryRow(`SELECT `+connectionCols+`, token_hash FROM mcp_connections WHERE token_hash = ?`, want).
+		Scan(&c.ID, &c.UserID, &c.Name, &c.Prefix, &scopes, &projectIDs, &projectScopes, &c.CreatedAt, &lastUsed, &gotHash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Connection{}, errors.New("invalid token")
+	}
 	if err != nil {
 		return Connection{}, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var c Connection
-		var scopes, gotHash string
-		var projectIDs, projectScopes, lastUsed sql.NullString
-		if err := rows.Scan(&c.ID, &c.UserID, &c.Name, &c.Prefix, &scopes, &projectIDs, &projectScopes, &c.CreatedAt, &lastUsed, &gotHash); err != nil {
-			continue
-		}
-		if subtle.ConstantTimeCompare([]byte(gotHash), []byte(want)) != 1 {
-			continue
-		}
-		c.LastUsedAt = lastUsed.String
-		_ = json.Unmarshal([]byte(scopes), &c.Scopes)
-		c.ProjectIDs = parseProjectIDs(projectIDs)
-		c.ProjectScopes = parseProjectScopes(projectScopes)
-		c = withProjectID(c)
-		return c, rows.Err()
+	if subtle.ConstantTimeCompare([]byte(gotHash), []byte(want)) != 1 {
+		return Connection{}, errors.New("invalid token")
 	}
-	return Connection{}, errors.New("invalid token")
+	c.LastUsedAt = lastUsed.String
+	_ = json.Unmarshal([]byte(scopes), &c.Scopes)
+	c.ProjectIDs = parseProjectIDs(projectIDs)
+	c.ProjectScopes = parseProjectScopes(projectScopes)
+	c = withProjectID(c)
+	return c, nil
 }
 
 // Delete revokes a connection. The user_id guard prevents one user from

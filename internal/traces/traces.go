@@ -10,6 +10,7 @@ package traces
 import (
 	"database/sql"
 	"errors"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -672,7 +673,7 @@ func (s *Store) Latency(projectID int64, since time.Time, filter TxnFilter) (Lat
 	out.Sampled = out.Count > LatencyMaxOverall
 
 	overall, err := s.sortedDurations(LatencyMaxOverall, `SELECT duration_ms FROM transactions
-		WHERE project_id = ? AND timestamp >= ?`+clause+` ORDER BY duration_ms`, baseArgs...)
+		WHERE project_id = ? AND timestamp >= ?`+clause+` ORDER BY timestamp DESC, id DESC`, baseArgs...)
 	if err != nil {
 		return out, err
 	}
@@ -691,7 +692,7 @@ func (s *Store) Latency(projectID int64, since time.Time, filter TxnFilter) (Lat
 	}
 	for _, n := range names {
 		durations, err := s.sortedDurations(LatencyMaxPerName, `SELECT duration_ms FROM transactions
-			WHERE project_id = ? AND timestamp >= ?`+clause+` AND name = ? ORDER BY duration_ms`, append(baseArgs, n.Name)...)
+			WHERE project_id = ? AND timestamp >= ?`+clause+` AND name = ? ORDER BY timestamp DESC, id DESC`, append(baseArgs, n.Name)...)
 		if err != nil {
 			return out, err
 		}
@@ -733,6 +734,9 @@ func (s *Store) topNames(projectID int64, sinceStr string, limit int, filter Txn
 	return out, rows.Err()
 }
 
+// sortedDurations reads at most limit durations (callers order by
+// timestamp DESC so the sample is the most recent rows, never the
+// smallest durations) and returns them sorted ascending for ranking.
 func (s *Store) sortedDurations(limit int, query string, args ...any) ([]float64, error) {
 	rows, err := s.db.Query(query+` LIMIT ?`, append(args, limit)...)
 	if err != nil {
@@ -747,5 +751,9 @@ func (s *Store) sortedDurations(limit int, query string, args ...any) ([]float64
 		}
 		out = append(out, d)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	sort.Float64s(out)
+	return out, nil
 }

@@ -1,8 +1,13 @@
 package traces
 
 import (
+	"sort"
 	"time"
 )
+
+// webVitalsSampleCap bounds how many recent values a p75 reads, so a
+// busy project cannot make the summary scan its whole history.
+const webVitalsSampleCap = 10000
 
 func nullFloat(v float64) any {
 	if v == 0 {
@@ -24,8 +29,6 @@ type WebVitalsSummary struct {
 // WebVitals computes p75 of each vital from stored transactions that reported
 // them, over the window since.
 func (s *Store) WebVitals(projectID int64, since time.Time) (WebVitalsSummary, error) {
-	// time import needed
-	_ = time.Now
 	var out WebVitalsSummary
 	sinceStr := since.UTC().Format(time.RFC3339Nano)
 	// count
@@ -35,8 +38,8 @@ func (s *Store) WebVitals(projectID int64, since time.Time) (WebVitalsSummary, e
 	}
 	// collect values
 	collect := func(col string) []float64 {
-		rows, err := s.db.Query(`SELECT `+col+` FROM transactions WHERE project_id = ? AND timestamp >= ? AND `+col+` IS NOT NULL`,
-			projectID, sinceStr)
+		rows, err := s.db.Query(`SELECT `+col+` FROM transactions WHERE project_id = ? AND timestamp >= ? AND `+col+` IS NOT NULL ORDER BY timestamp DESC LIMIT ?`,
+			projectID, sinceStr, webVitalsSampleCap)
 		if err != nil {
 			return nil
 		}
@@ -55,12 +58,7 @@ func (s *Store) WebVitals(projectID int64, since time.Time) (WebVitalsSummary, e
 			return 0
 		}
 		sorted := append([]float64(nil), vals...)
-		// simple sort
-		for i := 1; i < len(sorted); i++ {
-			for j := i; j > 0 && sorted[j-1] > sorted[j]; j-- {
-				sorted[j-1], sorted[j] = sorted[j], sorted[j-1]
-			}
-		}
+		sort.Float64s(sorted)
 		return percentileNearestRank(sorted, 0.75)
 	}
 	out.LCP = p75(collect("lcp_ms"))

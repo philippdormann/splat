@@ -577,6 +577,13 @@ func (s *Store) EndpointTimes(projectID int64, since time.Time, limit int, filte
 	return out, sampled, nil
 }
 
+// SweepQueryRollups drops rollups whose buckets age out with the spans they
+// summarize. Retention sweeps call it with the same cutoff they delete
+// transactions at, so the rollups never outlive the traces they summarize.
+func (s *Store) SweepQueryRollups(projectID int64, cutoff time.Time) error {
+	return s.sweepQueryRollups(projectID, cutoff)
+}
+
 // sweepQueryRollups drops rollups whose buckets age out with the spans they
 // summarize. Called from the retention sweep after transactions are deleted.
 func (s *Store) sweepQueryRollups(projectID int64, cutoff time.Time) error {

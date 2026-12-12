@@ -426,43 +426,40 @@ func (s *Store) Validate(secret string) (Key, error) {
 		return Key{}, errors.New("empty secret")
 	}
 	want := strutil.HashSecret(secret)
-	rows, err := s.db.Query(`SELECT ` + keyCols + `, key_hash FROM api_keys WHERE revoked = 0`)
+	var k Key
+	var scopes, perms, created, gotHash string
+	var revoked int
+	err := s.db.QueryRow(`SELECT `+keyCols+`, key_hash FROM api_keys WHERE key_hash = ?`, want).
+		Scan(&k.ID, &k.Name, &k.Prefix, &k.ProjectID, &scopes, &perms, &k.ExpiresAt, &revoked, &k.LastUsed, &created, &k.CreatedBy, &gotHash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Key{}, errors.New("invalid key")
+	}
 	if err != nil {
 		return Key{}, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var k Key
-		var scopes, perms, created, gotHash string
-		var revoked int
-		if err := rows.Scan(&k.ID, &k.Name, &k.Prefix, &k.ProjectID, &scopes, &perms, &k.ExpiresAt, &revoked, &k.LastUsed, &created, &k.CreatedBy, &gotHash); err != nil {
-			continue
-		}
-		if subtle.ConstantTimeCompare([]byte(gotHash), []byte(want)) != 1 {
-			continue
-		}
-		k.Revoked = revoked != 0
-		if scopes != "" {
-			_ = json.Unmarshal([]byte(scopes), &k.Scopes)
-		}
-		if perms != "" {
-			_ = json.Unmarshal([]byte(perms), &k.PluginPermissions)
-		}
-		if k.PluginPermissions == nil {
-			k.PluginPermissions = []string{}
-		}
-		k.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
-		if k.Expired() {
-			return Key{}, errors.New("key expired")
-		}
-		// A child dies with its parent even if a legacy row escaped the
-		// cascade (e.g. a parent revoked before lineage was recorded).
-		if !s.lineageOK(k.CreatedBy) {
-			return Key{}, errors.New("parent key is no longer valid")
-		}
-		return k, rows.Err()
+	if subtle.ConstantTimeCompare([]byte(gotHash), []byte(want)) != 1 || revoked != 0 {
+		return Key{}, errors.New("invalid key")
 	}
-	return Key{}, errors.New("invalid key")
+	k.Revoked = revoked != 0
+	if scopes != "" {
+		_ = json.Unmarshal([]byte(scopes), &k.Scopes)
+	}
+	if perms != "" {
+		_ = json.Unmarshal([]byte(perms), &k.PluginPermissions)
+	}
+	if k.PluginPermissions == nil {
+		k.PluginPermissions = []string{}
+	}
+	k.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
+	if k.Expired() {
+		return Key{}, errors.New("key expired")
+	}
+	// A child dies with its parent even if a legacy row escaped the
+	// cascade (e.g. a parent revoked before lineage was recorded).
+	if !s.lineageOK(k.CreatedBy) {
+		return Key{}, errors.New("parent key is no longer valid")
+	}
+	return k, nil
 }
 
 // lineageOK walks up the parent chain, refusing a revoked or expired
