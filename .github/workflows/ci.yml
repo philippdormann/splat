@@ -1,0 +1,32 @@
+name: CI
+
+# Runs on every push to main and on pull requests so breakage and
+# vulnerabilities surface before a release tag. The tag-only docker.yml
+# workflow remains the release path (it re-runs the same checks before
+# publishing images).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: cd frontend && bun install --frozen-lockfile && bun run check && bun test && bun run build
+      - run: go test -race ./...
+      - run: go vet ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - run: cd frontend && bun audit --ignore GHSA-fc5q-39xc-vjpf
