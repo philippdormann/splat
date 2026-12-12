@@ -69,10 +69,10 @@
 
 </script>
 
-<div class="mx-auto w-full max-w-2xl space-y-4">
+<div class="w-full space-y-4">
   <div>
-    <h1 class="text-lg font-semibold">Security</h1>
-    <p class="text-sm text-muted-foreground">Passkeys and two-factor authentication for your account. API keys are separate credentials and are unaffected.</p>
+    <h1 class="text-2xl font-semibold tracking-tight">Security</h1>
+    <p class="text-muted-foreground mt-1 text-sm">Passkeys and two-factor authentication for your account. API keys are separate credentials and are unaffected.</p>
   </div>
 
   {#if error}
@@ -141,7 +141,7 @@
           </Alert.Root>
         </CardUI.Header>
         <CardUI.Content>
-          <ul class="grid grid-cols-1 gap-1 sm:grid-cols-2">
+          <ul class="grid grid-cols-1 gap-1 sm:grid-cols-2 lg:grid-cols-4">
             {#each freshCodes as c}
               <li>
                 <button

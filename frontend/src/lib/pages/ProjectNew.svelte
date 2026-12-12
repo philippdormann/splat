@@ -131,12 +131,12 @@
   $: filtered = visiblePlatforms(platforms, query, category);
 </script>
 
-<div class="mx-auto w-full max-w-6xl">
+<div class="w-full space-y-4">
   <button class="inline-flex items-center gap-2 text-sm text-muted-foreground transition-colors hover:text-foreground" on:click={() => navigate("/projects")}>
     <ArrowLeft class="h-4 w-4" /> Back to projects
   </button>
 
-  <div class="mb-6 mt-4">
+  <div>
     <h1 class="text-2xl font-semibold tracking-tight">New project</h1>
     <p class="text-muted-foreground mt-1 text-sm">Pick a platform, name it, get a DSN.</p>
   </div>

@@ -456,14 +456,14 @@
     <Alert.Description>{error}</Alert.Description>
   </Alert.Root>
 {:else if !data}
-  <div class="space-y-4" role="status" aria-label="Loading issue">
+  <div class="w-full space-y-4" role="status" aria-label="Loading issue">
     <Skeleton class="h-6 w-2/3" />
     <Skeleton class="h-4 w-1/3" />
     <Skeleton class="h-48 w-full" />
     <Skeleton class="h-32 w-full" />
   </div>
 {:else}
-  <div class="space-y-6">
+  <div class="w-full space-y-4">
     <Breadcrumb {navigate} items={[{ label: "Issues", href: "/issues" }, { label: `#${data.issue.id}` }]} />
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
@@ -474,7 +474,7 @@
           {#if data.issue.status === "muted"}<span class="text-xs text-muted-foreground">{data.issue.mutedUntilCount > 0 ? `${data.issue.mutedUntilCount} appearance${data.issue.mutedUntilCount === 1 ? "" : "s"} left` : formatMutedUntil(data.issue.mutedUntil, $clock24h)}</span>{/if}
           {#if data.issue.status === "resolved" && data.issue.statusDetails.inRelease}<span class="text-xs text-muted-foreground" title="Reopens only if the bug appears in this release or a later one">pinned to {data.issue.statusDetails.inRelease}</span>{/if}          <span class="text-xs text-muted-foreground"><button class="text-link hover:underline" on:click={() => projectPath && navigate(projectPath)}>{data.project.name}</button> · {data.issue.environment} · {data.issue.eventCount} events</span>
         </div>
-        <h2 class="mt-2 text-xl font-semibold tracking-tight">{data.issue.title}</h2>
+        <h1 class="mt-2 text-2xl font-semibold tracking-tight">{data.issue.title}</h1>
         <p class="mt-1 font-mono text-xs text-muted-foreground">{data.issue.exceptionType}: {data.issue.exceptionValue}</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">

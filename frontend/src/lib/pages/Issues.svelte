@@ -334,7 +334,7 @@
   onDestroy(() => clearInterval(pollTimer));
 </script>
 
-<div class="space-y-6">
+<div class="w-full space-y-4">
   <div class="flex flex-wrap items-end justify-between gap-3">
     <div>
       <h1 class="text-2xl font-semibold tracking-tight">Issues</h1>

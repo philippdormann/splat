@@ -77,7 +77,7 @@
   let retentionBusy = false;
   let retentionPreview: Record<string, number> | null = null;
   let editingProject: { id: number; name: string } | null = null;
-  let projectRetention: { events_days: number | null | undefined; transactions_days: number | null | undefined; logs_days: number | null | undefined } = { events_days: undefined, transactions_days: undefined, logs_days: undefined };
+  let projectRetention: { events_days: number | null | undefined; transactions_days: number | null | undefined; logs_days: number | null | undefined; source_maps_days: number | null | undefined; check_ins_days: number | null | undefined } = { events_days: undefined, transactions_days: undefined, logs_days: undefined, source_maps_days: undefined, check_ins_days: undefined };
   let security: SecurityPolicy = { require2fa: false };
   let mcp: MCPSettings = { enabled: false, endpoint: "" };
   let quotaDefaults: QuotaDefaults = { defaultHourly: 5000, defaultDaily: 50000 };
@@ -698,6 +698,8 @@
           events_days: projectRetention.events_days === undefined ? retention.settings.defaults.events_days : projectRetention.events_days,
           transactions_days: projectRetention.transactions_days === undefined ? retention.settings.defaults.transactions_days : projectRetention.transactions_days,
           logs_days: projectRetention.logs_days === undefined ? retention.settings.defaults.logs_days : projectRetention.logs_days,
+          source_maps_days: projectRetention.source_maps_days === undefined ? retention.settings.defaults.source_maps_days : projectRetention.source_maps_days,
+          check_ins_days: projectRetention.check_ins_days === undefined ? retention.settings.defaults.check_ins_days : projectRetention.check_ins_days,
         };
         if (idx >= 0) retention.settings.overrides[idx] = row;
         else retention.settings.overrides.push(row);
@@ -737,6 +739,8 @@
         events_days: o ? o.events_days : retention.settings.defaults.events_days,
         transactions_days: o ? o.transactions_days : retention.settings.defaults.transactions_days,
         logs_days: o ? o.logs_days : retention.settings.defaults.logs_days,
+        source_maps_days: o ? o.source_maps_days : retention.settings.defaults.source_maps_days,
+        check_ins_days: o ? o.check_ins_days : retention.settings.defaults.check_ins_days,
       };
     }
     retentionPreview = null;
@@ -1526,7 +1530,7 @@
     <div class="min-w-0 space-y-4">
       <div class="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h2 class="text-xl font-extrabold tracking-tight">Storage</h2>
+          <h2 class="text-xl font-semibold tracking-tight">Storage</h2>
           <p class="mt-1 text-sm text-muted-foreground">What is held, how old it is, and which project holds it.</p>
         </div>
         <div class="flex flex-wrap gap-2">
@@ -1634,19 +1638,19 @@
           <div class="space-y-3">
             {#if retention}
               {#if !editingProject}
-                {#each [{ k: "events_days", label: "Events" }, { k: "transactions_days", label: "Transactions" }, { k: "logs_days", label: "Logs" }] as row (row.k)}
+                {#each [{ k: "events_days", label: "Events" }, { k: "transactions_days", label: "Transactions" }, { k: "logs_days", label: "Logs" }, { k: "source_maps_days", label: "Source maps (by last use)" }, { k: "check_ins_days", label: "Cron check-ins" }] as row (row.k)}
                   {@const key = row.k as keyof typeof retention.settings.defaults}
                   <div class="space-y-1"><label class="text-xs" for={`retention-default-${row.k}`}>{row.label} keep (days, empty = forever)</label>
                   <Input id={`retention-default-${row.k}`} type="number" min="1" placeholder="forever" value={retention.settings.defaults[key] ?? ""} on:input={(e) => setDefaultDays(key, (e.target as HTMLInputElement).value)} /></div>
                 {/each}
               {:else}
-                {#each [{ k: "events_days", label: "Events" }, { k: "transactions_days", label: "Transactions" }, { k: "logs_days", label: "Logs" }] as row (row.k)}
+                {#each [{ k: "events_days", label: "Events" }, { k: "transactions_days", label: "Transactions" }, { k: "logs_days", label: "Logs" }, { k: "source_maps_days", label: "Source maps (by last use)" }, { k: "check_ins_days", label: "Cron check-ins" }] as row (row.k)}
                   {@const key = row.k as keyof typeof projectRetention}
                   <div class="space-y-1"><label class="text-xs" for={`retention-project-${row.k}`}>{row.label} keep (days, empty = forever)</label>
                   <Input id={`retention-project-${row.k}`} type="number" min="1" placeholder="inherit" value={projectRetention[key] ?? ""} on:input={(e) => setProjectDays(key, (e.target as HTMLInputElement).value)} /></div>
                 {/each}
               {/if}
-              {#if retentionPreview}<p class="text-xs text-muted-foreground">Saving would delete now: events {retentionPreview.events ?? 0}, transactions {retentionPreview.transactions ?? 0}, logs {retentionPreview.logs ?? 0} rows.</p>{/if}
+              {#if retentionPreview}<p class="text-xs text-muted-foreground">Saving would delete now: events {retentionPreview.events ?? 0}, transactions {retentionPreview.transactions ?? 0}, logs {retentionPreview.logs ?? 0}, source maps {retentionPreview.source_maps ?? 0}, check-ins {retentionPreview.check_ins ?? 0} rows.</p>{/if}
             {/if}
             <div class="flex gap-2">
               <Button size="sm" disabled={retentionBusy} on:click={saveRetentionSettings}>{retentionBusy ? "Saving…" : "Save"}</Button>

@@ -151,10 +151,10 @@
   });
 </script>
 
-<div class="flex h-full flex-col space-y-4">
-  <div class="flex flex-wrap items-start justify-between gap-3">
+<div class="flex h-full w-full flex-col space-y-4">
+  <div class="flex flex-wrap items-end justify-between gap-3">
     <div>
-      <h1 class="text-xl font-extrabold tracking-tight md:text-2xl">Projects</h1>
+      <h1 class="text-2xl font-semibold tracking-tight">Projects</h1>
       <p class="text-muted-foreground mt-1 text-sm">
         {#if loading}Loading…{:else if totalCount === 0}Nothing here yet{:else}{totalCount} project{totalCount === 1 ? "" : "s"}{/if}
       </p>

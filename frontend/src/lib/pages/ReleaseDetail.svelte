@@ -31,7 +31,7 @@
   });
 </script>
 
-<div class="mx-auto w-full max-w-6xl space-y-6">
+<div class="w-full space-y-4">
   <Breadcrumb
     {navigate}
     items={[

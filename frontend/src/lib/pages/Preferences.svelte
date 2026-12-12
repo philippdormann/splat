@@ -30,10 +30,10 @@
   }
 </script>
 
-<div class="mx-auto w-full max-w-2xl space-y-4">
+<div class="w-full space-y-4">
   <div>
-    <h1 class="text-lg font-semibold">Preferences</h1>
-    <p class="text-sm text-muted-foreground">Personal display settings for your account.</p>
+    <h1 class="text-2xl font-semibold tracking-tight">Preferences</h1>
+    <p class="text-muted-foreground mt-1 text-sm">Personal display settings for your account.</p>
   </div>
 
   <CardUI.Root class="gap-0">
@@ -44,7 +44,7 @@
       </CardUI.Description>
     </CardUI.Header>
     <CardUI.Content>
-      <div class="space-y-2">
+      <div class="grid gap-2 md:grid-cols-3">
         {#each options as opt}
           <label class="flex cursor-pointer items-start gap-3 rounded-md border border-border p-3 hover:bg-muted/50">
             <input

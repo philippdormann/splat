@@ -187,10 +187,10 @@
 
 </script>
 
-<div class="mx-auto w-full max-w-2xl space-y-4">
+<div class="w-full space-y-4">
   <div>
-    <h1 class="text-lg font-semibold">Connected assistants</h1>
-    <p class="text-sm text-muted-foreground">AI clients that can talk to this Splat instance on your behalf.</p>
+    <h1 class="text-2xl font-semibold tracking-tight">Connected assistants</h1>
+    <p class="text-muted-foreground mt-1 text-sm">AI clients that can talk to this Splat instance on your behalf.</p>
   </div>
 
   {#if error}

@@ -505,13 +505,13 @@
     <Alert.Description>{error}</Alert.Description>
   </Alert.Root>
 {:else if !data}
-  <div class="mx-auto w-full max-w-6xl space-y-4" role="status" aria-label="Loading project">
+  <div class="w-full space-y-4" role="status" aria-label="Loading project">
     <Skeleton class="h-8 w-1/3" />
     <Skeleton class="h-24 w-full" />
     <Skeleton class="h-64 w-full" />
   </div>
 {:else}
-  <div class="mx-auto w-full max-w-6xl space-y-4">
+  <div class="w-full space-y-4">
     <Breadcrumb
       {navigate}
       items={[{ label: "Projects", href: "/projects" }, { label: data.project.name }]}
@@ -520,7 +520,7 @@
       <div class="flex min-w-0 items-center gap-3">
         <ProjectLogo logo={data.project.logo} platform={data.project.platform} size={32} />
         <div class="min-w-0">
-          <h2 class="truncate text-2xl font-semibold tracking-tight">{data.project.name}</h2>
+          <h1 class="truncate text-2xl font-semibold tracking-tight">{data.project.name}</h1>
           <div class="mt-1 flex flex-wrap items-center gap-2">
             <Badge>{data.platformLabel}</Badge>
             <span class="font-mono text-xs text-muted-foreground">{data.project.slug} · {data.project.defaultEnvironment}</span>
