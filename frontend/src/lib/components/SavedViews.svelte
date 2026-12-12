@@ -35,6 +35,7 @@
   $: active = views.find((v) => v.id === activeId) ?? null;
   $: modified = !!active && !sameFilters(active.filters, filters);
   $: hasFilters = Object.values(filters).some((v) => v !== "");
+  $: canSaveView = !busy && name.trim().length >= 1 && name.trim().length <= 80 && !(editing && name.trim() === editing.name && shared === editing.shared && sameFilters(editing.filters, filters));
 
   function sameFilters(a: Record<string, string>, b: Record<string, string>): boolean {
     const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
@@ -211,7 +212,7 @@
     </label>
     <div class="flex justify-end gap-2">
       <Button variant="outline" size="sm" disabled={busy} on:click={() => (saveOpen = false)}>Cancel</Button>
-      <Button type="submit" size="sm" disabled={busy}>{busy ? "Saving…" : editing ? "Update view" : "Save view"}</Button>
+      <Button type="submit" size="sm" disabled={!canSaveView}>{busy ? "Saving…" : editing ? "Update view" : "Save view"}</Button>
     </div>
   </form>
 </Dialog>

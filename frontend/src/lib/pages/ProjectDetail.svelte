@@ -63,6 +63,14 @@
   let repoForm = { provider: "github", baseUrl: "", owner: "", repo: "", branch: "main", token: "", labels: "", titlePrefix: "", footer: "" };
   let repoBusy = false;
   let confirmUnlinkRepo = false;
+  // Save buttons stay disabled until the form differs from the last loaded
+  // or saved state; each save refreshes its baseline on success.
+  let projectBusy = false;
+  let savedProjectSnapshot = "";
+  let savedQuotaSnapshot = "";
+  let savedRepoSnapshot = JSON.stringify(repoForm);
+  let alertRuleBusy = false;
+  let alertRuleSnapshot = "";
 
   const ptabs = [
     { id: "overview", label: "Overview", icon: LayoutDashboard },
@@ -97,6 +105,31 @@
   $: replaceQuery({ tab: ptab === "overview" ? null : ptab });
   $: visiblePtabs = ptabs.filter((t) => !t.adminOnly || isAdmin);
   $: if (!visiblePtabs.some((t) => t.id === ptab)) ptab = "overview";
+  $: projectDirty = !!data && !!savedProjectSnapshot && projectSnapshot(data.project) !== savedProjectSnapshot;
+  $: projectValid = !!data && Number.isInteger(data.project.retentionDays) && data.project.retentionDays >= 0;
+  $: quotaDirty = !!quota && JSON.stringify(quotaForm) !== savedQuotaSnapshot;
+  $: quotaValid = quotaLimitValid(quotaForm.inheritHourly, quotaForm.hourly) && quotaLimitValid(quotaForm.inheritDaily, quotaForm.daily);
+  $: repoDirty = JSON.stringify(repoForm) !== savedRepoSnapshot;
+  $: alertRuleDirty = !!editingAlertRule && JSON.stringify(editingAlertRule) !== alertRuleSnapshot;
+
+  function projectSnapshot(p: ProjectDetail["project"]): string {
+    return JSON.stringify({ name: p.name, defaultEnvironment: p.defaultEnvironment, platform: p.platform, retentionDays: p.retentionDays, autoResolveAfterSeconds: p.autoResolveAfterSeconds, enabled: p.enabled, logo: p.logo });
+  }
+
+  function quotaFormFrom(q: ProjectQuota) {
+    return {
+      hourly: q.hourlyOverride == null ? "" : String(q.hourlyOverride),
+      daily: q.dailyOverride == null ? "" : String(q.dailyOverride),
+      inheritHourly: q.hourlyOverride == null,
+      inheritDaily: q.dailyOverride == null,
+    };
+  }
+
+  function quotaLimitValid(inherit: boolean, raw: string): boolean {
+    if (inherit) return true;
+    const n = raw.trim() === "" ? 0 : Number(raw);
+    return Number.isInteger(n) && n >= 0;
+  }
 
   async function loadAccess() {
     try {
@@ -113,6 +146,7 @@
           provider: repo.provider, baseUrl: repo.baseUrl, owner: repo.owner, repo: repo.repo, branch: repo.branch ?? "main", token: "",
           labels: (repo.labels ?? []).join(", "), titlePrefix: repo.titlePrefix ?? "", footer: repo.footer ?? "",
         };
+        savedRepoSnapshot = JSON.stringify(repoForm);
       }
       if (isAdmin) {
         const [a, u] = await Promise.all([api.projectAccess(id), api.users()]);
@@ -121,12 +155,8 @@
       }
       try {
         quota = await api.projectQuota(id);
-        quotaForm = {
-          hourly: quota.hourlyOverride == null ? "" : String(quota.hourlyOverride),
-          daily: quota.dailyOverride == null ? "" : String(quota.dailyOverride),
-          inheritHourly: quota.hourlyOverride == null,
-          inheritDaily: quota.dailyOverride == null,
-        };
+        quotaForm = quotaFormFrom(quota);
+        savedQuotaSnapshot = JSON.stringify(quotaForm);
       } catch {
         // Quota reporting unavailable; the card stays hidden.
       }
@@ -137,6 +167,7 @@
 
   async function saveRepo(e: Event) {
     e.preventDefault();
+    if (repoBusy || !repoDirty) return;
     repoBusy = true;
     try {
       repo = await api.saveProjectRepo(id, {
@@ -146,6 +177,7 @@
         titlePrefix: repoForm.titlePrefix, footer: repoForm.footer,
       });
       repoForm = { ...repoForm, token: "" };
+      savedRepoSnapshot = JSON.stringify(repoForm);
       toast.success("Repository linked.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not save repository.");
@@ -204,6 +236,7 @@
       await api.deleteProjectRepo(id);
       repo = null;
       repoForm = { provider: "github", baseUrl: "", owner: "", repo: "", branch: "main", token: "", labels: "", titlePrefix: "", footer: "" };
+      savedRepoSnapshot = JSON.stringify(repoForm);
       toast.success("Repository unlinked — existing issue links are kept.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not unlink repository.");
@@ -267,15 +300,18 @@
 
   function newAlertRule() {
     editingAlertRule = { name: "", projectId: Number(id), environment: "", notifyNewIssue: true, notifyThreshold: 0, notifyReopened: true, notifyNewEvent: false, cooldownSeconds: 300, integrations: [] };
+    alertRuleSnapshot = JSON.stringify(editingAlertRule);
   }
 
   function editAlertRule(r: AlertRule) {
     editingAlertRule = { id: r.id, name: r.name, projectId: Number(id), environment: r.environment, notifyNewIssue: r.notifyNewIssue, notifyThreshold: r.notifyThreshold, notifyReopened: r.notifyReopened, notifyNewEvent: r.notifyNewEvent, cooldownSeconds: r.cooldownSeconds, integrations: (r.integrations ?? []).map((l) => ({ integrationId: l.integrationId, routingOverride: { ...(l.routingOverride ?? {}) } })) };
+    alertRuleSnapshot = JSON.stringify(editingAlertRule);
   }
 
   async function saveAlertRule(e: Event) {
     e.preventDefault();
-    if (!editingAlertRule) return;
+    if (!editingAlertRule || alertRuleBusy || !alertRuleDirty) return;
+    alertRuleBusy = true;
     try {
       const { id: rid, ...input } = editingAlertRule;
       if (rid) await api.updateRule(rid, input);
@@ -285,6 +321,8 @@
       toast.success("Alert rule saved.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not save alert rule.");
+    } finally {
+      alertRuleBusy = false;
     }
   }
 
@@ -321,6 +359,7 @@
   async function load() {
     try {
       data = await api.project(id);
+      savedProjectSnapshot = projectSnapshot(data.project);
       maps = await api.sourceMaps(id);
       await loadAccess();
       await loadAlerts();
@@ -409,7 +448,8 @@
 
   async function save(e: Event) {
     e.preventDefault();
-    if (!data) return;
+    if (!data || projectBusy || !projectDirty || !projectValid) return;
+    projectBusy = true;
     try {
       const updated = await api.updateProject(id, {
         name: data.project.name,
@@ -421,9 +461,12 @@
         logo: data.project.logo,
       });
       data = updated;
+      savedProjectSnapshot = projectSnapshot(data.project);
       toast.success("Saved.");
     } catch (err) {
       toast.error(`Save failed: ${err instanceof Error ? err.message : err}`);
+    } finally {
+      projectBusy = false;
     }
   }
 
@@ -436,6 +479,7 @@
 
   async function saveQuota(e: Event) {
     e.preventDefault();
+    if (quotaBusy || !quotaDirty || !quotaValid) return;
     quotaBusy = true;
     try {
       const parse = (inherit: boolean, raw: string): number | null => {
@@ -448,6 +492,8 @@
         hourly: parse(quotaForm.inheritHourly, quotaForm.hourly),
         daily: parse(quotaForm.inheritDaily, quotaForm.daily),
       });
+      quotaForm = quotaFormFrom(quota);
+      savedQuotaSnapshot = JSON.stringify(quotaForm);
       toast.success("Quota updated.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not save quota.");
@@ -625,7 +671,7 @@
               <Input id="forward-dsn" type="password" bind:value={forwardingDsn} placeholder="https://key@host/42" autocomplete="off" />
               <p class="text-xs text-muted-foreground">Local and private hosts are refused unless the instance opts in with SPLAT_ALLOW_PRIVATE_FORWARDING.</p>
             </div>
-            <Button type="submit" size="sm" disabled={forwardingBusy}>Save</Button>
+            <Button type="submit" size="sm" disabled={forwardingBusy || !forwardingDsn.trim()}>Save</Button>
             {#if forwarding?.hasDsn}
               <Button type="button" size="sm" variant="outline" disabled={forwardingBusy} on:click={clearForwarding}>Disable</Button>
             {/if}
@@ -672,7 +718,7 @@
           </div>
         </div>
         <label class="flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={data.project.enabled} /> Enabled</label>
-        <Button type="submit" size="sm">Save</Button>
+        <Button type="submit" size="sm" disabled={projectBusy || !projectDirty || !projectValid}>{projectBusy ? "Saving…" : "Save"}</Button>
       </form>
       </CardUI.Content>
     </CardUI.Root>
@@ -702,7 +748,7 @@
                 <label class="flex items-center gap-1 text-xs text-muted-foreground"><input type="checkbox" bind:checked={quotaForm.inheritDaily} /> Inherit instance default</label>
               </div>
             </div>
-            <Button type="submit" size="sm" disabled={quotaBusy}>{quotaBusy ? "Saving…" : "Save quota"}</Button>
+            <Button type="submit" size="sm" disabled={quotaBusy || !quotaDirty || !quotaValid}>{quotaBusy ? "Saving…" : "Save quota"}</Button>
           </form>
         {/if}
       </div>
@@ -766,7 +812,7 @@
                 {/each}
               </div>
               <div class="flex gap-2">
-                <Button type="submit" size="sm">Save rule</Button>
+                <Button type="submit" size="sm" disabled={alertRuleBusy || !alertRuleDirty}>{alertRuleBusy ? "Saving…" : "Save rule"}</Button>
                 <Button size="sm" variant="outline" on:click={() => (editingAlertRule = null)}>Cancel</Button>
               </div>
             </form>
@@ -849,7 +895,7 @@
               <div class="space-y-1"><label class="text-xs" for="description-footer-override--18">Description footer override (blank = instance default)</label><Input id="description-footer-override--18" bind:value={repoForm.footer} placeholder="Filed from the web app" autocomplete="off" /></div>
             </div>
             <div class="flex gap-2">
-              <Button type="submit" size="sm" disabled={repoBusy}>Save</Button>
+              <Button type="submit" size="sm" disabled={repoBusy || !repoDirty}>Save</Button>
               {#if repo}
                 <Button size="sm" variant="outline" disabled={repoBusy} on:click={testRepo}>Test connection</Button>
                 <Button size="sm" variant="outline" on:click={() => (confirmUnlinkRepo = true)}>Unlink</Button>

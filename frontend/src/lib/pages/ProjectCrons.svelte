@@ -31,6 +31,10 @@
     timezone: "UTC", checkinMargin: "0", maxRuntime: "0",
     failureTolerance: "0", recoveryTolerance: "0",
   };
+  let formSnapshot = JSON.stringify(form);
+
+  $: monitorDirty = JSON.stringify(form) !== formSnapshot;
+  $: monitorValid = form.slug.trim() !== "" && form.scheduleValue.trim() !== "";
 
   async function load() {
     try {
@@ -51,6 +55,7 @@
       timezone: "UTC", checkinMargin: "0", maxRuntime: "0",
       failureTolerance: "0", recoveryTolerance: "0",
     };
+    formSnapshot = JSON.stringify(form);
     formOpen = true;
   }
 
@@ -61,6 +66,7 @@
       timezone: m.timezone, checkinMargin: String(m.checkinMargin), maxRuntime: String(m.maxRuntime),
       failureTolerance: String(m.failureTolerance), recoveryTolerance: String(m.recoveryTolerance),
     };
+    formSnapshot = JSON.stringify(form);
     formOpen = true;
   }
 
@@ -80,6 +86,7 @@
 
   async function save(e: Event) {
     e.preventDefault();
+    if (busy || !monitorValid || (editing && !monitorDirty)) return;
     busy = true;
     try {
       const payload = input();
@@ -288,7 +295,7 @@
       <div class="space-y-1"><label class="text-xs" for="cron-fail">Failure tolerance</label><Input id="cron-fail" type="number" bind:value={form.failureTolerance} /></div>
       <div class="space-y-1"><label class="text-xs" for="cron-recover">Recovery tolerance</label><Input id="cron-recover" type="number" bind:value={form.recoveryTolerance} /></div>
     </div>
-    <Button type="submit" size="sm" disabled={busy}>{busy ? "Saving…" : "Save monitor"}</Button>
+    <Button type="submit" size="sm" disabled={busy || !monitorValid || (!!editing && !monitorDirty)}>{busy ? "Saving…" : "Save monitor"}</Button>
   </form>
 </Dialog>
 

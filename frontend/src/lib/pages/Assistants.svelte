@@ -30,6 +30,15 @@
   let formRestrict = false;
   let formProjectIds: number[] = [];
   let formProjectScopes: Record<number, string[]> = {};
+  let formSnapshot = "";
+
+  function assistantSnapshot(name: string, scopes: string[], restrict: boolean, projectIds: number[], projectScopes: Record<number, string[]>): string {
+    const switches: Record<string, string[]> = {};
+    for (const [pid, ps] of Object.entries(projectScopes)) switches[pid] = [...ps].sort();
+    return JSON.stringify({ name, scopes: [...scopes].sort(), restrict, projectIds: [...projectIds].sort((a, b) => a - b), projectScopes: switches });
+  }
+
+  $: assistantUnchanged = !!editing && assistantSnapshot(formName, formScopes, formRestrict, formProjectIds, formProjectScopes) === formSnapshot;
 
   async function load() {
     try {
@@ -49,6 +58,7 @@
     formRestrict = false;
     formProjectIds = [];
     formProjectScopes = {};
+    formSnapshot = assistantSnapshot(formName, formScopes, formRestrict, formProjectIds, formProjectScopes);
     showForm = true;
   }
 
@@ -63,6 +73,7 @@
     for (const ps of c.projectScopes ?? []) {
       formProjectScopes = { ...formProjectScopes, [ps.projectId]: normalizeScopes(ps.scopes) };
     }
+    formSnapshot = assistantSnapshot(formName, formScopes, formRestrict, formProjectIds, formProjectScopes);
     showForm = true;
   }
 
@@ -327,7 +338,7 @@
                 <Button
                   type="submit"
                   size="sm"
-                  disabled={busy === "save" || formScopes.length === 0 || (formRestrict && (formProjectIds.length === 0 || formProjectIds.some((id) => (formProjectScopes[id] ?? formScopes).length === 0)))}
+                  disabled={busy === "save" || !formName.trim() || assistantUnchanged || formScopes.length === 0 || (formRestrict && (formProjectIds.length === 0 || formProjectIds.some((id) => (formProjectScopes[id] ?? formScopes).length === 0)))}
                 >
                   {busy === "save" ? "Saving…" : editing ? "Save changes" : "Connect assistant"}
                 </Button>
