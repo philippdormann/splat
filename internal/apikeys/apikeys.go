@@ -192,6 +192,11 @@ type CreateOptions struct {
 	PluginPermissions []string
 	ExpiresAt         string
 	Parent            *Key
+	// Secret presets the key material instead of generating it. Only
+	// the bootstrap file loader sets this (operator-declared tokens
+	// from a secret file); request-driven creation never passes one
+	// through. Must be at least 16 characters.
+	Secret string
 }
 
 // Create mints a key. expiresAt "" means never expires. The returned Key
@@ -283,9 +288,17 @@ func (s *Store) create(opts CreateOptions, createdBy sql.NullInt64) (Key, error)
 			return Key{}, fmt.Errorf("expiresAt must be RFC3339 (or empty for never): %w", err)
 		}
 	}
-	secret, err := newSecret()
-	if err != nil {
-		return Key{}, err
+	secret := opts.Secret
+	if secret != "" {
+		if err := validatePresetSecret(secret); err != nil {
+			return Key{}, err
+		}
+	} else {
+		var err error
+		secret, err = newSecret()
+		if err != nil {
+			return Key{}, err
+		}
 	}
 	var project, parent any
 	if opts.ProjectID.Valid {
@@ -568,6 +581,57 @@ func (s *Store) Rotate(id int64) (Key, error) {
 		return Key{}, err
 	}
 	return k, nil
+}
+
+// validatePresetSecret guards operator-declared bootstrap secrets: long
+// enough that the stored 12-character display prefix is not a usable
+// credential on its own. Errors never echo the secret.
+func validatePresetSecret(secret string) error {
+	if len(secret) < 16 {
+		return errors.New("token secret must be at least 16 characters")
+	}
+	return nil
+}
+
+// FindByName returns the first key with exactly this name, revoked or
+// not. Used by the bootstrap loader to reconcile declared tokens.
+func (s *Store) FindByName(name string) (Key, bool) {
+	keys, err := s.List()
+	if err != nil {
+		return Key{}, false
+	}
+	for _, k := range keys {
+		if k.Name == name {
+			return k, true
+		}
+	}
+	return Key{}, false
+}
+
+// ApplyPreset rewrites a key in place to match a declared secret and
+// attributes, clearing revocation, while keeping its id (and therefore
+// its children's lineage). The bootstrap loader uses it to rotate a
+// declared token when its secret file changes value.
+func (s *Store) ApplyPreset(id int64, secret string, projectID sql.NullInt64, scopes []string, expiresAt string) error {
+	if err := validatePresetSecret(secret); err != nil {
+		return err
+	}
+	clean, err := cleanScopes(scopes)
+	if err != nil {
+		return err
+	}
+	if expiresAt != "" {
+		if _, err := time.Parse(time.RFC3339, expiresAt); err != nil {
+			return fmt.Errorf("expiresAt must be RFC3339 (or empty for never): %w", err)
+		}
+	}
+	var project any
+	if projectID.Valid {
+		project = projectID.Int64
+	}
+	_, err = s.db.Exec(`UPDATE api_keys SET key_hash = ?, key_prefix = ?, project_id = ?, scopes = ?, expires_at = ?, revoked = 0 WHERE id = ?`,
+		strutil.HashSecret(secret), secret[:12], project, strutil.EncodeScopes(clean), expiresAt, id)
+	return err
 }
 
 // BearerToken extracts a "Bearer <secret>" API key from the request, or ""

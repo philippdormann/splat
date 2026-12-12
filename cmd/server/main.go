@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -147,13 +148,14 @@ func main() {
 
 	authStore := auth.NewStore(db, cfg.SessionSecret)
 	projectStore := projects.NewStore(db)
+	apiKeyStore := apikeys.NewStore(db)
 	// Optional JSON bootstrap file (SPLAT_BOOTSTRAP_FILE): seed the first
 	// admin and projects idempotently on startup. It runs before the
 	// env-var admin below so a fresh instance can be seeded from the file
 	// alone; on later restarts both are no-ops apart from re-applying the
 	// file's admin email to the account with that username.
 	if path := strings.TrimSpace(cfg.BootstrapFile); path != "" {
-		if err := runBootstrap(logger, authStore, projectStore, path); err != nil {
+		if err := runBootstrap(logger, authStore, projectStore, apiKeyStore, path); err != nil {
 			logger.Error("bootstrap file", "error", err, "path", path)
 			os.Exit(1)
 		}
@@ -283,7 +285,7 @@ func main() {
 		SourceMaps:    sourcemaps.NewStore(db),
 		Releases:      releases.NewStore(db),
 		Sessions:      sessions.NewStore(db),
-		APIKeys:       apikeys.NewStore(db),
+		APIKeys:       apiKeyStore,
 		Teams:         teams.NewStore(db),
 		Audit:         audit.NewStore(db),
 		Quotas:        quotaStore,
@@ -360,28 +362,59 @@ func main() {
 	}
 }
 
+// bootstrapTokenName is the stored API-key name prefix marking keys the
+// bootstrap file manages. Dashboard-created keys never carry it and are
+// never touched by reconciliation.
+const bootstrapTokenName = "bootstrap:"
+
+// bootstrapSecret resolves an inline secret or its *_file form (the
+// Docker/Kubernetes secret pattern). Exactly one form must be set, and
+// errors name the field without ever echoing a value.
+func bootstrapSecret(field, inline, file string) (string, error) {
+	if inline != "" && file != "" {
+		return "", fmt.Errorf("bootstrap file: %s and %s_file must not both be set", field, field)
+	}
+	if file != "" {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			return "", fmt.Errorf("bootstrap file: read %s_file %q: %w", field, file, err)
+		}
+		return strings.TrimSpace(string(b)), nil
+	}
+	return inline, nil
+}
+
 // runBootstrap reads a JSON bootstrap file and seeds the instance idempotently.
 // Shape:
 //
 //	{
-//	  "admin": {"username":"admin","password":"...","email":"..."},
-//	  "projects": [{"name":"app","slug":"app","platform":"python-django","defaultEnvironment":"production","retentionDays":30,"logo":"https://example.com/logo.png"}]
+//	  "admin": {"username":"admin","password":"...","password_file":"/run/secrets/admin_password","email":"..."},
+//	  "projects": [{"name":"app","slug":"app","platform":"python-django","defaultEnvironment":"production","retentionDays":30,"logo":"https://example.com/logo.png"}],
+//	  "tokens": [{"name":"ci","token_file":"/run/secrets/ci_token","scopes":["read"],"projectSlug":"app","expiresAt":""}]
 //	}
 //
 // The admin's email is stored on the seeded account (see
 // auth.Store.EnsureAdminWithEmail); errors applying it fail startup rather
 // than being discarded. Projects whose slug already exists are left
 // untouched, and entries without a name or slug are skipped.
-func runBootstrap(logger *slog.Logger, authStore *auth.Store, projectStore *projects.Store, path string) error {
+//
+// Tokens are declarative: the file is the source of truth for the tokens
+// it declares (stored under the "bootstrap:" name prefix). A new secret
+// value rotates the token in place, changed scopes/project/expiry are
+// applied, a declared name that disappears revokes its token (subtree
+// included), and dashboard-created tokens are never touched. Any secret
+// may come from a *_file path instead of inline.
+func runBootstrap(logger *slog.Logger, authStore *auth.Store, projectStore *projects.Store, apiKeyStore *apikeys.Store, path string) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("read bootstrap file: %w", err)
 	}
 	var cfg struct {
 		Admin struct {
-			Username string `json:"username"`
-			Password string `json:"password"`
-			Email    string `json:"email"`
+			Username     string `json:"username"`
+			Password     string `json:"password"`
+			PasswordFile string `json:"password_file"`
+			Email        string `json:"email"`
 		} `json:"admin"`
 		Projects []struct {
 			Name               string `json:"name"`
@@ -391,15 +424,27 @@ func runBootstrap(logger *slog.Logger, authStore *auth.Store, projectStore *proj
 			RetentionDays      int    `json:"retentionDays"`
 			Logo               string `json:"logo"`
 		} `json:"projects"`
+		Tokens []struct {
+			Name        string   `json:"name"`
+			Token       string   `json:"token"`
+			TokenFile   string   `json:"token_file"`
+			Scopes      []string `json:"scopes"`
+			ProjectSlug string   `json:"projectSlug"`
+			ExpiresAt   string   `json:"expiresAt"`
+		} `json:"tokens"`
 	}
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return fmt.Errorf("parse bootstrap file: %w", err)
 	}
-	if cfg.Admin.Username != "" || cfg.Admin.Password != "" || cfg.Admin.Email != "" {
-		if cfg.Admin.Username == "" || cfg.Admin.Password == "" {
-			return fmt.Errorf("bootstrap file: admin.username and admin.password must both be set")
+	adminPassword, err := bootstrapSecret("admin.password", cfg.Admin.Password, cfg.Admin.PasswordFile)
+	if err != nil {
+		return err
+	}
+	if cfg.Admin.Username != "" || adminPassword != "" || cfg.Admin.Email != "" {
+		if cfg.Admin.Username == "" || adminPassword == "" {
+			return fmt.Errorf("bootstrap file: admin.username and admin.password (or password_file) must both be set")
 		}
-		if err := authStore.EnsureAdminWithEmail(cfg.Admin.Username, cfg.Admin.Password, cfg.Admin.Email); err != nil {
+		if err := authStore.EnsureAdminWithEmail(cfg.Admin.Username, adminPassword, cfg.Admin.Email); err != nil {
 			return err
 		}
 	}
@@ -424,6 +469,78 @@ func runBootstrap(logger *slog.Logger, authStore *auth.Store, projectStore *proj
 			}
 		}
 		logger.Info("bootstrapped project", "slug", p.Slug)
+	}
+	if err := reconcileBootstrapTokens(logger, projectStore, apiKeyStore, cfg.Tokens); err != nil {
+		return err
+	}
+	return nil
+}
+
+// reconcileBootstrapTokens applies the declared token set: each declared
+// name is created or rotated/updated in place under the bootstrap:
+// prefix, and bootstrap-managed keys whose names vanished from the file
+// are revoked. Dashboard tokens are left alone.
+func reconcileBootstrapTokens(logger *slog.Logger, projectStore *projects.Store, apiKeyStore *apikeys.Store, tokens []struct {
+	Name        string   `json:"name"`
+	Token       string   `json:"token"`
+	TokenFile   string   `json:"token_file"`
+	Scopes      []string `json:"scopes"`
+	ProjectSlug string   `json:"projectSlug"`
+	ExpiresAt   string   `json:"expiresAt"`
+}) error {
+	declared := map[string]bool{}
+	for _, tok := range tokens {
+		name := strings.TrimSpace(tok.Name)
+		if name == "" {
+			return fmt.Errorf("bootstrap file: token entry without a name")
+		}
+		storedName := bootstrapTokenName + name
+		if declared[storedName] {
+			return fmt.Errorf("bootstrap file: duplicate token name %q", name)
+		}
+		declared[storedName] = true
+		secret, err := bootstrapSecret("token", tok.Token, tok.TokenFile)
+		if err != nil {
+			return fmt.Errorf("bootstrap token %q: %w", name, err)
+		}
+		if secret == "" {
+			return fmt.Errorf("bootstrap file: token %q needs token or token_file", name)
+		}
+		var projectID sql.NullInt64
+		if tok.ProjectSlug != "" {
+			p, err := projectStore.GetBySlug(tok.ProjectSlug)
+			if err != nil {
+				return fmt.Errorf("bootstrap token %q: project slug %q not found", name, tok.ProjectSlug)
+			}
+			projectID = sql.NullInt64{Int64: p.ID, Valid: true}
+		}
+		if existing, ok := apiKeyStore.FindByName(storedName); ok {
+			if err := apiKeyStore.ApplyPreset(existing.ID, secret, projectID, tok.Scopes, tok.ExpiresAt); err != nil {
+				return fmt.Errorf("bootstrap token %q: %w", name, err)
+			}
+		} else {
+			if _, err := apiKeyStore.CreateWith(apikeys.CreateOptions{
+				Name: storedName, Secret: secret, ProjectID: projectID,
+				Scopes: tok.Scopes, ExpiresAt: tok.ExpiresAt,
+			}); err != nil {
+				return fmt.Errorf("bootstrap token %q: %w", name, err)
+			}
+			logger.Info("bootstrapped token", "name", name)
+		}
+	}
+	// Revoke bootstrap-managed tokens the file no longer declares.
+	keys, err := apiKeyStore.List()
+	if err != nil {
+		return err
+	}
+	for _, k := range keys {
+		if !strings.HasPrefix(k.Name, bootstrapTokenName) || declared[k.Name] || k.Revoked {
+			continue
+		}
+		if err := apiKeyStore.Revoke(k.ID); err != nil {
+			return err
+		}
+		logger.Info("revoked bootstrap token removed from file", "name", strings.TrimPrefix(k.Name, bootstrapTokenName))
 	}
 	return nil
 }

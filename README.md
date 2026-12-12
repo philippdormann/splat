@@ -307,7 +307,7 @@ All configuration is environment variables (see `internal/config/config.go`):
 | `SPLAT_DATABASE_URL` | - | Postgres connection URL, e.g. `postgres://splat:splat@localhost:5432/splat?sslmode=disable` (postgres driver only, **required** there) |
 | `SPLAT_PUBLIC_URL` | `http://localhost:8080` | used to build DSNs and alert links; `https://` here also makes session cookies `Secure` |
 | `SPLAT_ADMIN_USERNAME` / `SPLAT_ADMIN_PASSWORD` | - | bootstraps the first admin user when no users exist yet; ignored afterwards (manage users in the UI) |
-| `SPLAT_BOOTSTRAP_FILE` | - | optional JSON file seeded idempotently on every startup (first admin + projects); see [Bootstrap file](#bootstrap-file) |
+| `SPLAT_BOOTSTRAP_FILE` | - | optional JSON file seeded idempotently on every startup (first admin + projects + declared tokens; secrets via `*_file` paths work too); see [Bootstrap file](#bootstrap-file) |
 | `SPLAT_SESSION_SECRET` | - | **required**; any random 32+ byte string |
 | `SPLAT_RETENTION_SWEEP` | `1h` | how often the retention sweeper runs |
 | `SPLAT_AUTO_RESOLVE_SWEEP` | `5m` | how often the auto-resolve sweeper checks for quiet issues |
@@ -342,7 +342,7 @@ it on every startup, idempotently - handy for reproducible first boots
 {
   "admin": {
     "username": "admin",
-    "password": "a-very-strong-unique-password",
+    "password_file": "/run/secrets/admin_password",
     "email": "admin@example.com"
   },
   "projects": [
@@ -354,12 +354,21 @@ it on every startup, idempotently - handy for reproducible first boots
       "retentionDays": 30,
       "logo": "https://example.com/logo.png"
     }
+  ],
+  "tokens": [
+    {
+      "name": "ci",
+      "token_file": "/run/secrets/ci_token",
+      "scopes": ["read"],
+      "projectSlug": "app"
+    }
   ]
 }
 ```
 
-- **`admin`** (optional) - `username` and `password` must both be set
-  together, and the password has to pass the same strength check as
+- **`admin`** (optional) - `username` and a password must both be set
+  together; the password comes from `password` inline or
+  `password_file` (never both), and has to pass the same strength check as
   `SPLAT_ADMIN_PASSWORD` (16+ chars, no placeholders). The admin is only
   *created* when no users exist yet, so the file alone can seed a fresh
   instance; on later restarts an existing account with the same username
@@ -374,6 +383,16 @@ it on every startup, idempotently - handy for reproducible first boots
   (or omitted) keeps events forever, like the UI setting. `logo` is an
   `http(s)` URL or an inline `data:image/...;base64` URI, validated the same
   way as a logo uploaded in the UI.
+- **`tokens`** (optional) - declared API keys reconciled on every
+  startup: each entry needs a unique `name` and `token` inline or
+  `token_file` (16+ chars, never both), with optional `scopes`
+  (default `read`), `projectSlug` (the token is bound to that project;
+  unknown slugs fail startup), and `expiresAt` (RFC3339). The file is
+  the source of truth for the tokens it declares (stored under a
+  `bootstrap:` name prefix): a changed secret value rotates the token
+  in place, changed scopes/project/expiry are applied, and a declared
+  name that disappears from the file revokes its token. Tokens created
+  in the dashboard are never touched.
 
 A missing or malformed file, a partial `admin` section, a weak admin
 password, or an invalid logo stops startup with an error naming the problem -
