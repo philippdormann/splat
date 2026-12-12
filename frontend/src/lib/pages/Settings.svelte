@@ -1608,10 +1608,11 @@
       <CardUI.Root><CardUI.Header><CardUI.Title class="text-xs font-bold uppercase tracking-widest text-muted-foreground">Age</CardUI.Title><CardUI.Description>Rows per age bucket, per kind. Retention deletes whole buckets past the window.</CardUI.Description></CardUI.Header>
         <CardUI.Content>
           {#if storageAge}
-            <div class="flex h-24 items-end gap-1">
+            {@const maxBucketTotal = Math.max(1, ...storageAge.buckets.map((x) => x.events + x.transactions + x.logs))}
+            <div class="flex h-24 items-end gap-1 overflow-hidden">
               {#each storageAge.buckets as b, i}
                 {@const total = b.events + b.transactions + b.logs}
-                <div role="img" aria-label={`Storage bucket ${i}: ${total} rows`} class="flex-1 rounded-sm bg-primary/70" style={`height: ${total > 0 ? Math.max(4, (total / Math.max(1, ...storageAge.buckets.map((x) => x.events + x.transactions + x.logs)))) * 100 : 2}%`}></div>
+                <div role="img" aria-label={`Storage bucket ${i}: ${total} rows`} class="flex-1 rounded-sm bg-primary/70" style={`height: ${total > 0 ? Math.min(100, Math.max(4, (total / maxBucketTotal) * 100)) : 2}%`}></div>
               {/each}
             </div>
             <p class="mt-2 text-xs text-muted-foreground">Bounds (days): {storageAge.bounds.join(", ")}</p>
