@@ -884,10 +884,10 @@
   }
 </script>
 
-<div class="mx-auto max-w-2xl space-y-6">
-  <div>
+<div class="w-full space-y-4">
+  <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
     <h1 class="text-2xl font-semibold tracking-tight">Settings</h1>
-    <p class="text-muted-foreground mt-1 text-sm">Instance configuration and access</p>
+    <p class="text-sm text-muted-foreground">Instance configuration and access</p>
   </div>
   {#if error}
     <Alert.Root variant="destructive">
@@ -929,7 +929,8 @@
       </nav>
       <div class="min-w-0 flex-1 space-y-4">
         {#if tab === "general"}
-    <CardUI.Root class="gap-0">
+    <div class="grid gap-4 xl:grid-cols-2">
+    <CardUI.Root class="gap-0 py-4">
       <CardUI.Header>
         <CardUI.Title class="flex items-center gap-2"><ShieldCheck class="size-4" /> Two-factor enforcement</CardUI.Title>
         <CardUI.Description>When required, every password sign-in continues to an authenticator code, and users without a factor enroll one before their session is issued. API keys are unaffected.</CardUI.Description>
@@ -941,7 +942,7 @@
       </form>
       </CardUI.Content>
     </CardUI.Root>
-    <CardUI.Root class="gap-0">
+    <CardUI.Root class="gap-0 py-4">
       <CardUI.Header>
         <CardUI.Title>Default ingestion quotas</CardUI.Title>
         <CardUI.Description>Spike protection inherited by projects without overrides. 0 disables a window. Counts stored error events over trailing hour/day windows.</CardUI.Description>
@@ -954,7 +955,7 @@
       </form>
       </CardUI.Content>
     </CardUI.Root>
-    <CardUI.Root class="gap-0">
+    <CardUI.Root class="gap-0 py-4">
       <CardUI.Header>
         <CardUI.Title>Single sign-on</CardUI.Title>
         <CardUI.Description>
@@ -976,19 +977,19 @@
       {/if}
       </CardUI.Content>
     </CardUI.Root>
-    <CardUI.Root class="gap-0">
+    <CardUI.Root class="gap-0 py-4">
       <CardUI.Header>
         <CardUI.Title>Trace correlation</CardUI.Title>
         <CardUI.Description>URL template with &#123;trace_id&#125; placeholder, e.g. https://tempo.example.com/explore?traceID=&#123;trace_id&#125;</CardUI.Description>
       </CardUI.Header>
       <CardUI.Content>
-      <form on:submit={saveTracing} class="space-y-3">
-        <Input bind:value={traceURL} aria-label="Trace URL template" placeholder="https://…/&#123;trace_id&#125;" />
+      <form on:submit={saveTracing} class="flex items-center gap-2">
+        <div class="min-w-0 flex-1"><Input bind:value={traceURL} aria-label="Trace URL template" placeholder="https://…/&#123;trace_id&#125;" /></div>
         <Button type="submit" size="sm">Save</Button>
       </form>
       </CardUI.Content>
     </CardUI.Root>
-    <CardUI.Root class="gap-0">
+    <CardUI.Root class="gap-0 py-4 xl:col-span-2">
       <CardUI.Header>
         <CardUI.Title>Forge issue template</CardUI.Title>
         <CardUI.Description>Defaults applied when Splat files an issue on the linked repository. Projects can override labels (appended), title prefix and description footer (replaced). Bodies carry a backlink and the latest event's exceptions, capped at GitHub's 65,536-character limit.</CardUI.Description>
@@ -1005,9 +1006,10 @@
       </form>
       </CardUI.Content>
     </CardUI.Root>
+    </div>
 
         {:else if tab === "mcp"}
-    <CardUI.Root class="gap-0">
+    <CardUI.Root class="gap-0 py-4">
       <CardUI.Header>
         <CardUI.Title class="flex items-center gap-2"><Bot class="size-4" /> Model Context Protocol</CardUI.Title>
         <CardUI.Description>
@@ -1025,7 +1027,7 @@
       </CardUI.Content>
     </CardUI.Root>
         {:else if tab === "notifications"}
-    <CardUI.Root class="gap-0">
+    <CardUI.Root class="gap-0 py-4">
       <CardUI.Header class="flex-row items-start justify-between gap-2">
         <div>
           <CardUI.Title>Integrations</CardUI.Title>
@@ -1099,7 +1101,7 @@
       </CardUI.Content>
     </CardUI.Root>
         {:else if tab === "rules"}
-    <CardUI.Root class="gap-0">
+    <CardUI.Root class="gap-0 py-4">
       <CardUI.Header class="flex-row items-start justify-between gap-2">
         <div>
           <CardUI.Title>Alert rules</CardUI.Title>
@@ -1191,7 +1193,7 @@
       </CardUI.Content>
     </CardUI.Root>
         {:else if tab === "keys"}
-    <CardUI.Root class="gap-0">
+    <CardUI.Root class="gap-0 py-4">
       <CardUI.Header>
         <CardUI.Title>API keys</CardUI.Title>
         <CardUI.Description>Bearer tokens for automation: <span class="font-mono">ingest</span> posts events without a DSN, <span class="font-mono">read</span>/<span class="font-mono">write</span> use the management API without a session, <span class="font-mono">releases</span> opens the release automation route. <span class="font-mono">tokens:create</span> mints children that can never exceed the creator; created-by is shown below. Optionally bound to one project and with an expiry. Secrets are shown once — only hashes are stored.</CardUI.Description>
@@ -1264,7 +1266,8 @@
       </CardUI.Content>
     </CardUI.Root>
         {:else if tab === "users"}
-    <CardUI.Root class="gap-0">
+    <div class="space-y-4">
+    <CardUI.Root class="gap-0 py-4">
       <CardUI.Header>
         <CardUI.Title>Invite to the team</CardUI.Title>
         <CardUI.Description>No email is sent by default — the invite link is copied to your clipboard, share it yourself. SMTP integrations also trigger an email when configured. Links expire after 48 hours.</CardUI.Description>
@@ -1287,29 +1290,29 @@
       {/if}
       </CardUI.Content>
     </CardUI.Root>
-    <CardUI.Root class="gap-0">
+    <CardUI.Root class="gap-0 py-4">
       <CardUI.Header>
         <CardUI.Title>Team members</CardUI.Title>
         <CardUI.Description>Admins bypass every check. Members only see projects granted to them directly or through a team. The first account (primary) cannot be demoted or removed.</CardUI.Description>
       </CardUI.Header>
       <CardUI.Content>
       {#if users.length}
-        <div class="hidden overflow-x-auto rounded-md border border-border md:block">
-          <table class="w-full text-sm">
-            <thead><tr class="border-b border-border text-left text-xs text-muted-foreground">
+        <div class="hidden max-h-80 overflow-auto rounded-md border border-border md:block">
+          <table class="w-full min-w-[34rem] text-sm">
+            <thead><tr class="sticky top-0 z-10 border-b border-border bg-card text-left text-xs text-muted-foreground">
               <th scope="col" class="px-2 py-2">User</th><th scope="col" class="px-2 py-2">Role</th><th scope="col" class="px-2 py-2">Status</th><th scope="col" class="px-2 py-2">Last login</th><th scope="col" class="px-2 py-2">Change role</th><th scope="col" class="px-2 py-2 text-right">Actions</th>
             </tr></thead>
             <tbody class="divide-y divide-border">
               {#each users as u}
                 <tr>
-                  <td class="px-2 py-2"><span class="font-medium">{u.username}</span>{#if u.username === meUsername}<span class="text-muted-foreground"> (you)</span>{/if}<br /><span class="font-mono text-xs text-muted-foreground">{u.email || "—"}</span>
+                  <td class="max-w-64 px-2 py-2"><span class="font-medium">{u.username}</span>{#if u.username === meUsername}<span class="text-muted-foreground"> (you)</span>{/if}<br /><span class="font-mono text-xs break-all text-muted-foreground">{u.email || "—"}</span>
                     {#if u.totpEnabled}<span class="ml-1 rounded-md bg-green-600/15 px-1.5 py-0.5 text-[11px] font-medium text-green-700 dark:text-green-400">2FA</span>{/if}
                     {#if u.passkeyCount > 0}<span class="ml-1 rounded-md bg-violet-600/15 px-1.5 py-0.5 text-[11px] font-medium text-violet-700 dark:text-violet-400">Passkey{u.passwordless ? " only" : ""}</span>{/if}
                     {#if u.sso}<span class="ml-1 rounded-md bg-blue-600/15 px-1.5 py-0.5 text-[11px] font-medium text-blue-700 dark:text-blue-400">SSO</span>{/if}
                   </td>
                   <td class="px-2 py-2"><span class={`rounded-md px-2 py-0.5 text-xs font-medium ${roleBadge(u.role)}`}>{u.role}</span></td>
-                  <td class="px-2 py-2 text-xs text-muted-foreground">active</td>
-                  <td class="px-2 py-2 text-xs text-muted-foreground">{u.lastLogin ? formatRelative(u.lastLogin, $now) : "never"}</td>
+                  <td class="px-2 py-2 text-xs whitespace-nowrap text-muted-foreground">active</td>
+                  <td class="px-2 py-2 text-xs whitespace-nowrap text-muted-foreground">{u.lastLogin ? formatRelative(u.lastLogin, $now) : "never"}</td>
                   <td class="px-2 py-2">
                     <select class="h-8 rounded-md border border-input bg-background px-2 text-xs" value={u.role} disabled={isLocked(u)} on:change={(e) => setRole(u, (e.target as HTMLSelectElement).value)} aria-label={`Change role for ${u.username}`}>
                       <option value="member">member</option>
@@ -1318,7 +1321,7 @@
                     </select>
                   </td>
                   <td class="px-2 py-2 text-right">
-                    <span class="inline-flex gap-1">
+                    <span class="inline-flex gap-1 whitespace-nowrap">
                       <Button size="sm" variant="outline" on:click={() => (resetPw = { id: u.id, username: u.username, password: "" })}>Reset password</Button>
                       {#if u.totpEnabled}<Button size="sm" variant="outline" on:click={() => resetUser2fa(u.id, u.username)}>Reset 2FA</Button>{/if}
                       {#if u.passkeyCount > 0}<Button size="sm" variant="outline" on:click={() => resetUserPasskeys(u.id, u.username)} aria-label={`Reset passkeys for ${u.username}`}><Fingerprint class="size-3.5" /> Reset passkeys</Button>{/if}
@@ -1340,12 +1343,14 @@
                 {#if u.passkeyCount > 0}<button class="text-left text-[11px] font-medium text-violet-700 hover:underline dark:text-violet-400" on:click={() => resetUserPasskeys(u.id, u.username)}>Passkey{u.passwordless ? " only" : ""} · reset</button>{/if}</div>
                 <span class={`shrink-0 rounded-md px-2 py-0.5 text-xs font-medium ${roleBadge(u.role)}`}>{u.role}</span>
               </div>
-              <div class="flex items-center gap-2">
-                <select aria-label={`Role for ${u.username}`} class="h-8 flex-1 rounded-md border border-input bg-background px-2 text-xs" value={u.role} disabled={isLocked(u)} on:change={(e) => setRole(u, (e.target as HTMLSelectElement).value)}>
+              <div class="flex flex-wrap items-center gap-2">
+                <select aria-label={`Role for ${u.username}`} class="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-xs" value={u.role} disabled={isLocked(u)} on:change={(e) => setRole(u, (e.target as HTMLSelectElement).value)}>
                   <option value="member">member</option>
                   <option value="viewer">viewer</option>
                   <option value="admin">admin</option>
                 </select>
+                <Button size="sm" variant="outline" on:click={() => (resetPw = { id: u.id, username: u.username, password: "" })}>Reset password</Button>
+                {#if u.totpEnabled}<Button size="sm" variant="outline" on:click={() => resetUser2fa(u.id, u.username)}>Reset 2FA</Button>{/if}
                 {#if !isLocked(u)}<Button size="sm" variant="outline" aria-label={`Delete user ${u.username}`} on:click={() => confirmDeleteMember(u)}><Trash2 class="size-4" /></Button>{/if}
               </div>
             </div>
@@ -1356,16 +1361,17 @@
       {/if}
       </CardUI.Content>
     </CardUI.Root>
-    <CardUI.Root class="gap-0">
+    <div class="grid gap-4 xl:grid-cols-2">
+    <CardUI.Root class="gap-0 py-4">
       <CardUI.Header>
         <CardUI.Title>Pending invitations</CardUI.Title>
         <CardUI.Description>Links expire after 48 hours and work once.</CardUI.Description>
       </CardUI.Header>
       <CardUI.Content>
       {#if invitations.filter((i) => i.status === "pending").length === 0}
-        <div class="flex flex-col items-center justify-center py-8 text-center"><Mail class="mb-3 size-10 text-muted-foreground" /><p class="text-sm text-muted-foreground">No pending invites. New invites appear here for copy or revoke.</p></div>
+        <div class="flex items-center gap-3"><Mail class="size-5 shrink-0 text-muted-foreground" /><p class="text-sm text-muted-foreground">No pending invites. New invites appear here for copy or revoke.</p></div>
       {:else}
-        <ul class="space-y-2">
+        <ul class="max-h-64 space-y-2 overflow-y-auto pr-1">
           {#each invitations.filter((i) => i.status === "pending") as inv}
             <li class="flex items-center justify-between gap-3 rounded-lg border p-3">
               <div class="min-w-0"><p class="truncate text-sm font-medium">{inv.email} <span class="font-mono text-xs text-muted-foreground">({inv.username})</span></p>
@@ -1380,15 +1386,18 @@
       {/if}
       </CardUI.Content>
     </CardUI.Root>
-    <CardUI.Root class="gap-0">
-      <CardUI.Header>
-        <CardUI.Title>Teams</CardUI.Title>
-        <CardUI.Description>Group users, then grant whole teams to projects. A member sees a project with a direct grant or any team grant.</CardUI.Description>
+    <CardUI.Root class="gap-0 py-4">
+      <CardUI.Header class="flex-row items-start justify-between gap-2">
+        <div>
+          <CardUI.Title>Teams</CardUI.Title>
+          <CardUI.Description>Group users, then grant whole teams to projects. A member sees a project with a direct grant or any team grant.</CardUI.Description>
+        </div>
+        <Button size="sm" variant="outline" class="shrink-0" on:click={() => (showNewTeam = true)}>New team</Button>
       </CardUI.Header>
       <CardUI.Content>
       <div class="space-y-4">
         {#if teams.length}
-          <div class="space-y-3">
+          <div class="max-h-96 space-y-3 overflow-y-auto pr-1">
             {#each teams as t}
               <div class="rounded-md border border-border p-3">
                 <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1408,7 +1417,7 @@
                     {/each}
                   </div>
                   <div class="mt-2 flex gap-2">
-                    <select class="h-8 flex-1 rounded-md border border-input bg-background px-2 text-xs" bind:value={teamAddUser[t.id]}>
+                    <select class="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-xs" bind:value={teamAddUser[t.id]}>
                       <option value={null}>Add member…</option>
                       {#each users.filter((u) => !t.memberIds.includes(u.id)) as u}<option value={u.id}>{u.username}</option>{/each}
                     </select>
@@ -1428,7 +1437,7 @@
                     {/each}
                   </div>
                   <div class="mt-2 flex gap-2">
-                    <select class="h-8 flex-1 rounded-md border border-input bg-background px-2 text-xs" bind:value={teamAddProject[t.id]}>
+                    <select class="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-xs" bind:value={teamAddProject[t.id]}>
                       <option value={null}>Grant project…</option>
                       {#each projects.filter((p) => !t.projectIds.includes(p.id)) as p}<option value={p.id}>{p.name}</option>{/each}
                     </select>
@@ -1441,7 +1450,6 @@
         {:else}
           <p class="text-xs text-muted-foreground">No teams yet.</p>
         {/if}
-        <Button size="sm" variant="outline" on:click={() => (showNewTeam = true)}>New team</Button>
         {#if showNewTeam}
           <Dialog open={true} title="New team" onClose={() => (showNewTeam = false)}>
             <form on:submit={createTeam} class="space-y-3">
@@ -1459,6 +1467,7 @@
       </div>
       </CardUI.Content>
     </CardUI.Root>
+    </div>
     {#if resetPw}
       <Dialog open={true} title={`Reset password for ${resetPw.username}`} onClose={() => (resetPw = null)}>
         <form on:submit={saveResetPassword} class="space-y-3">
@@ -1473,8 +1482,9 @@
     {#if memberToDelete}
       <ConfirmDialog open={true} title={`Remove “${memberToDelete.username}”?`} description="Their sessions end immediately and their grants disappear." confirmLabel="Remove" busy={false} onConfirm={runDeleteMember} onCancel={() => (memberToDelete = null)} />
     {/if}
+    </div>
 {:else if tab === "audit"}
-    <CardUI.Root class="gap-0">
+    <CardUI.Root class="gap-0 py-4">
       <CardUI.Header>
         <CardUI.Title>Audit log</CardUI.Title>
         <CardUI.Description>Authentication and management actions, newest first. Append-only — entries are never edited or swept.</CardUI.Description>
@@ -1512,7 +1522,7 @@
       </CardUI.Content>
     </CardUI.Root>
         {:else if tab === "storage"}
-    <div class="min-w-0 space-y-6">
+    <div class="min-w-0 space-y-4">
       <div class="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h2 class="text-xl font-extrabold tracking-tight">Storage</h2>
