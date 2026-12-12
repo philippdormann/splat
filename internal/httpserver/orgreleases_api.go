@@ -28,6 +28,12 @@ import (
 
 const maxOrgReleaseBodyBytes = 8 << 20 // bundles can be larger than a JSON API call
 
+// maxAssembledBundleBytes bounds a fully assembled chunk bundle before it
+// is joined in memory: four single-upload bodies' worth, so a handful of
+// chunks still assembles while a manifest repeating one chunk many times
+// cannot balloon memory.
+const maxAssembledBundleBytes = 4 * maxOrgReleaseBodyBytes
+
 type releaseCaller struct {
 	projectID *int64 // nil = every project
 	keyName   string // non-empty for Bearer automation keys
@@ -752,7 +758,7 @@ func (s *Server) orgReleaseFiles(w http.ResponseWriter, r *http.Request) {
 		writeOrgError(w, http.StatusServiceUnavailable, "source maps not configured")
 		return
 	}
-	filename, bundleURL, content, err := s.orgUploadedFile(r)
+	filename, bundleURL, content, err := s.orgUploadedFile(w, r)
 	if err != nil {
 		writeOrgErr(w, err)
 		return
@@ -773,10 +779,16 @@ func (s *Server) orgReleaseFiles(w http.ResponseWriter, r *http.Request) {
 
 // orgUploadedFile accepts multipart uploads (the legacy file endpoint) as
 // well as a JSON body with base64-free inline content.
-func (s *Server) orgUploadedFile(r *http.Request) (filename, bundleURL string, content []byte, err error) {
+func (s *Server) orgUploadedFile(w http.ResponseWriter, r *http.Request) (filename, bundleURL string, content []byte, err error) {
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
+		// Bound the whole body before parsing; ParseMultipartForm's
+		// argument only caps the in-memory portion, not total size.
+		r.Body = http.MaxBytesReader(w, r.Body, maxOrgReleaseBodyBytes)
 		if err = r.ParseMultipartForm(maxOrgReleaseBodyBytes); err != nil {
 			return "", "", nil, orgBadRequest("invalid multipart body")
+		}
+		if r.MultipartForm != nil {
+			defer r.MultipartForm.RemoveAll()
 		}
 		filename = r.FormValue("filename")
 		if filename == "" {
@@ -905,8 +917,15 @@ func (s *Server) orgArtifactBundle(w http.ResponseWriter, r *http.Request) {
 		writeOrgError(w, http.StatusServiceUnavailable, "source maps not configured")
 		return
 	}
+	// De-duplicate chunk uuids preserving order: a manifest repeating one
+	// chunk must not multiply its bytes into the assembled bundle.
 	uuids := make([]string, 0, len(in.Chunks))
+	seen := map[string]bool{}
 	for _, c := range in.Chunks {
+		if c.ChunkUUID == "" || seen[c.ChunkUUID] {
+			continue
+		}
+		seen[c.ChunkUUID] = true
 		uuids = append(uuids, c.ChunkUUID)
 	}
 	parts, err := s.orgReleases().Chunks(in.Checksum, uuids)
@@ -914,12 +933,29 @@ func (s *Server) orgArtifactBundle(w http.ResponseWriter, r *http.Request) {
 		writeOrgErr(w, err)
 		return
 	}
-	assembled := strings.Join(parts, "")
-	sum := sha256.Sum256([]byte(assembled))
-	if in.Checksum != "" && in.Checksum != hex.EncodeToString(sum[:]) {
+	// Cap the assembled size before joining (and before hashing) so a
+	// many-chunk manifest cannot exhaust memory. A rejected bundle can
+	// never assemble under this checksum, so drop its parts instead of
+	// leaving them orphaned.
+	total := 0
+	for _, part := range parts {
+		total += len(part)
+	}
+	if total > maxAssembledBundleBytes {
+		_ = s.orgReleases().DeleteChunks(in.Checksum)
+		writeOrgError(w, http.StatusBadRequest, "bundle too large")
+		return
+	}
+	h := sha256.New()
+	for _, part := range parts {
+		h.Write([]byte(part))
+	}
+	if in.Checksum != "" && in.Checksum != hex.EncodeToString(h.Sum(nil)) {
+		_ = s.orgReleases().DeleteChunks(in.Checksum)
 		writeOrgError(w, http.StatusBadRequest, "bundle checksum mismatch")
 		return
 	}
+	assembled := strings.Join(parts, "")
 	var files map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(assembled), &files); err != nil {
 		writeOrgError(w, http.StatusBadRequest, "invalid bundle contents")

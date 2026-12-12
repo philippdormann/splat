@@ -226,6 +226,21 @@ func (s *Server) apiSavedViewsDefaultClear(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
+	// Only the current default's owner (or an instance admin) may clear
+	// it; anyone else clearing a shared default would change the landing
+	// view for every user. No default set is a no-op success.
+	current, err := s.SavedViews.Default(q.Get("scope"), target)
+	if err != nil && !errors.Is(err, savedviews.ErrNotFound) {
+		s.writeSavedViewError(w, err)
+		return
+	}
+	if err == nil {
+		a := s.authenticate(r)
+		if !a.admin && current.UserID != a.userID {
+			writeAPIError(w, http.StatusForbidden, "only the view owner or an admin can clear the default")
+			return
+		}
+	}
 	if err := s.SavedViews.ClearDefault(q.Get("scope"), target); err != nil {
 		s.writeSavedViewError(w, err)
 		return

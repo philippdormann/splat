@@ -655,13 +655,14 @@ func (p *Provider) VerifyIDToken(ctx context.Context, raw, nonce string) (Claims
 	out := Claims{
 		Subject: c.Subject, Email: strings.TrimSpace(c.Email),
 		Name: c.Name, PreferredUsername: c.PreferredUsername,
-		EmailVerified: true,
+		// Verified only when the provider explicitly asserts it: a
+		// missing claim proves nothing about the address. Callers gate
+		// email-based linking/provisioning on this flag; a subject-linked
+		// login (found by sub, not email) does not depend on it.
+		EmailVerified: c.EmailVerified != nil && *c.EmailVerified,
 		Groups:        groupsFromClaim(fields[p.groupsClaim()]),
 		AMR:           groupsFromClaim(fields["amr"]),
 		ACR:           stringClaim(fields["acr"]),
-	}
-	if c.EmailVerified != nil {
-		out.EmailVerified = *c.EmailVerified
 	}
 	return out, nil
 }
@@ -689,16 +690,27 @@ func audOK(aud any, accepted []string) bool {
 }
 
 // FillEmail fetches the userinfo endpoint when the ID token has no
-// verified email (a common minimal-token setup).
+// verified email (a common minimal-token setup). Verified is set only
+// on an explicit true assertion - a missing claim stays false, so
+// callers can gate email-based linking/provisioning on it. When the
+// token already carries an (unverified) email, an unavailable userinfo
+// endpoint keeps that email instead of failing, so a subject-linked
+// login is not blocked by a missing fallback.
 func (p *Provider) FillEmail(ctx context.Context, c *Claims, accessToken string) error {
 	if c.Email != "" && c.EmailVerified {
 		return nil
 	}
 	doc, err := p.discovery(ctx)
 	if err != nil {
+		if c.Email != "" {
+			return nil
+		}
 		return err
 	}
 	if doc.UserinfoEndpoint == "" || accessToken == "" {
+		if c.Email != "" {
+			return nil
+		}
 		return errors.New("oidc: no verified email available")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, doc.UserinfoEndpoint, nil)
@@ -708,10 +720,16 @@ func (p *Provider) FillEmail(ctx context.Context, c *Claims, accessToken string)
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	resp, err := p.cfg.client().Do(req)
 	if err != nil {
+		if c.Email != "" {
+			return nil
+		}
 		return fmt.Errorf("oidc userinfo: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		if c.Email != "" {
+			return nil
+		}
 		return fmt.Errorf("oidc userinfo: status %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -726,12 +744,15 @@ func (p *Provider) FillEmail(ctx context.Context, c *Claims, accessToken string)
 		return err
 	}
 	if strings.TrimSpace(u.Email) == "" {
+		if c.Email != "" {
+			return nil
+		}
 		return errors.New("oidc: no verified email available")
 	}
 	if u.EmailVerified != nil && !*u.EmailVerified {
 		return errors.New("oidc: email is not verified")
 	}
 	c.Email = strings.TrimSpace(u.Email)
-	c.EmailVerified = true
+	c.EmailVerified = u.EmailVerified != nil && *u.EmailVerified
 	return nil
 }

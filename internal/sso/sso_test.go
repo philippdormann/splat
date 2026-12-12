@@ -202,10 +202,12 @@ func TestVerifyRejects(t *testing.T) {
 	if _, err := p.VerifyIDToken(ctx, tok, "test-nonce"); err == nil {
 		t.Fatal("unverified email accepted")
 	}
-	// ...but a missing flag is tolerated (providers that omit it).
+	// ...and a missing flag is not verified either: the token is
+	// accepted (subject-linked logins do not depend on the email), but
+	// EmailVerified stays false so email-based linking stays gated.
 	tok = f.idToken(map[string]any{"email_verified": nil})
 	c, err := p.VerifyIDToken(ctx, tok, "test-nonce")
-	if err != nil || !c.EmailVerified {
+	if err != nil || c.EmailVerified {
 		t.Fatalf("missing flag: %+v %v", c, err)
 	}
 }

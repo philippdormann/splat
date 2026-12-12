@@ -434,6 +434,12 @@ func (s *Server) apiIssueDetail(w http.ResponseWriter, r *http.Request) {
 	var event *events.Event
 	eventID := r.URL.Query().Get("event")
 	event, err = s.resolveIssueEvent(issue.ID, eventID)
+	if err != nil && eventID != "" {
+		// An explicit event that is missing or belongs to another issue
+		// is a 404, never a fallback to this issue's latest event.
+		writeAPIError(w, http.StatusNotFound, "not found")
+		return
+	}
 	if err != nil {
 		// Issue with no events yet (detector-created issues such as N+1
 		// never get an event row): return the issue without event detail,
@@ -2018,9 +2024,15 @@ func (s *Server) apiSourceMapsUpload(w http.ResponseWriter, r *http.Request) {
 	var release, bundleURL string
 	var content []byte
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		// Bound the whole body before parsing; ParseMultipartForm's
+		// argument only caps the in-memory portion, not total size.
+		r.Body = http.MaxBytesReader(w, r.Body, sourcemaps.MaxMapBytes+(1<<20))
 		if err := r.ParseMultipartForm(sourcemaps.MaxMapBytes + (1 << 20)); err != nil {
 			writeAPIError(w, http.StatusBadRequest, "invalid multipart body: "+err.Error())
 			return
+		}
+		if r.MultipartForm != nil {
+			defer r.MultipartForm.RemoveAll()
 		}
 		release = r.FormValue("release")
 		bundleURL = r.FormValue("bundleUrl")
@@ -2151,8 +2163,17 @@ func (s *Server) apiKeysCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	// The creator is taken from the presented credential, never from the
 	// request body: a token cannot name a different (more powerful) parent.
+	// A presented Bearer token is the parent even when a session cookie is
+	// also attached (authenticate is session-wins): otherwise a constrained
+	// token beside any signed-in browser session would mint a root key.
+	// Only an admin session with no Bearer token creates root keys.
 	var parent *apikeys.Key
-	if a := s.authenticate(r); a.key != nil {
+	if apikeys.BearerToken(r) != "" {
+		a := s.authenticateBearer(r)
+		if a.key == nil {
+			writeAPIError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
 		if !a.key.HasScope(apikeys.ScopeCreateTokens) {
 			writeAPIError(w, http.StatusForbidden, "key lacks tokens:create scope")
 			return
@@ -2227,10 +2248,19 @@ func (s *Server) apiKeysDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 // resolveIssueEvent returns the requested event (?event=id) or the latest
-// event for the issue when no explicit id is given.
+// event for the issue when no explicit id is given. An explicit event must
+// belong to this issue; another issue's event resolves as not found so ids
+// cannot be used to read across issues.
 func (s *Server) resolveIssueEvent(issueID int64, eventID string) (*events.Event, error) {
 	if eventID != "" {
-		return s.Events.Get(eventID)
+		event, err := s.Events.Get(eventID)
+		if err != nil {
+			return nil, err
+		}
+		if event.IssueID != issueID {
+			return nil, events.ErrNotFound
+		}
+		return event, nil
 	}
 	return s.Events.Latest(issueID)
 }

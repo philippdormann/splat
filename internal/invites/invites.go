@@ -10,6 +10,7 @@ package invites
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"errors"
@@ -48,6 +49,29 @@ func generateToken() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(buf), nil
+}
+
+// TokenHash is the stored form of an invite token: only its SHA256 hex
+// touches the database, so a database leak does not hand out redeemable
+// links. The plaintext is shown to the inviter exactly once at creation.
+func TokenHash(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// isTokenHash reports whether s looks like a stored SHA256 hex digest.
+// Generated plaintext tokens are 40 hex chars, so a 64-char hex presented
+// token can only be a stored hash being replayed, never a legacy token.
+func isTokenHash(s string) bool {
+	if len(s) != 2*sha256.Size {
+		return false
+	}
+	for _, c := range []byte(s) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func validRole(role string) bool { return role == "admin" || role == "member" || role == "viewer" }
@@ -116,14 +140,15 @@ func (s *Store) Create(email, username, role string, invitedBy int64) (Invitatio
 	expiresAt := time.Now().Add(TTL).UTC().Format(time.RFC3339Nano)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	var createdAt string
+	storedToken := TokenHash(token)
 	if s.db.IsPostgres() {
 		err = s.db.QueryRow(`INSERT INTO invitations (token, email, username, role, status, expires_at, invited_by, created_at)
 			VALUES (?, ?, ?, ?, 'pending', ?, ?, ?) RETURNING created_at`,
-			token, email, username, role, expiresAt, invitedBy, now).Scan(&createdAt)
+			storedToken, email, username, role, expiresAt, invitedBy, now).Scan(&createdAt)
 	} else {
 		_, err = s.db.Exec(`INSERT INTO invitations (token, email, username, role, status, expires_at, invited_by, created_at)
 			VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)`,
-			token, email, username, role, expiresAt, invitedBy, now)
+			storedToken, email, username, role, expiresAt, invitedBy, now)
 		createdAt = now
 	}
 	if err != nil {
@@ -150,8 +175,22 @@ func scanInvitation(row interface {
 	return inv, nil
 }
 
+const invitationCols = `token, email, username, role, status, expires_at, invited_by, created_at, accepted_at`
+
+// Get looks an invite up by its presented token. New rows store only the
+// token hash, so lookup hashes first; rows created before hashing stored
+// the plaintext and are still found by direct equality (they expire
+// within the 48h TTL). A stored hash presented as a token does not match:
+// the guarded fallback only applies to values that cannot be a digest.
 func (s *Store) Get(token string) (Invitation, error) {
-	return scanInvitation(s.db.QueryRow(`SELECT token, email, username, role, status, expires_at, invited_by, created_at, accepted_at FROM invitations WHERE token = ?`, token))
+	inv, err := scanInvitation(s.db.QueryRow(`SELECT `+invitationCols+` FROM invitations WHERE token = ?`, TokenHash(token)))
+	if err == nil {
+		return inv, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) || isTokenHash(token) {
+		return Invitation{}, err
+	}
+	return scanInvitation(s.db.QueryRow(`SELECT `+invitationCols+` FROM invitations WHERE token = ?`, token))
 }
 
 func (s *Store) List() ([]Invitation, error) {
@@ -180,13 +219,16 @@ func (s *Store) List() ([]Invitation, error) {
 }
 
 func (s *Store) Revoke(token string) error {
-	res, err := s.db.Exec(`UPDATE invitations SET status = 'revoked' WHERE token = ? AND status = 'pending'`, token)
-	if err != nil {
-		return err
+	// Accept the presented plaintext token (matched by hash), a legacy
+	// plaintext row, or the stored value itself as shown in listings.
+	for _, stored := range []string{TokenHash(token), token} {
+		res, err := s.db.Exec(`UPDATE invitations SET status = 'revoked' WHERE token = ? AND status = 'pending'`, stored)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			return nil
+		}
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return sql.ErrNoRows
-	}
-	return nil
+	return sql.ErrNoRows
 }

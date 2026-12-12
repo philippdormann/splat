@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/philippdormann/splat/internal/audit"
+	"github.com/philippdormann/splat/internal/auth"
 	"github.com/philippdormann/splat/internal/mcp"
 )
 
@@ -88,6 +89,26 @@ func (s *Server) apiMCPConnectionsList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// viewerWriteConnectionDenied rejects write-scoped connections for viewers:
+// a read-only user must not delegate write access to an assistant token.
+// Read-only connections remain available. It writes the error response.
+func (s *Server) viewerWriteConnectionDenied(w http.ResponseWriter, userID int64, input mcpConnectionInput) bool {
+	if s.Auth == nil || s.Auth.RoleOf(userID) != auth.RoleViewer {
+		return false
+	}
+	if scopeAllows(input.Scopes, mcp.ScopeWrite) {
+		writeAPIError(w, http.StatusForbidden, "viewers are read-only")
+		return true
+	}
+	for _, ps := range append(input.ProjectScopes, input.ProjectScopesSnake...) {
+		if scopeAllows(ps.Scopes, mcp.ScopeWrite) {
+			writeAPIError(w, http.StatusForbidden, "viewers are read-only")
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) apiMCPConnectionsCreate(w http.ResponseWriter, r *http.Request) {
 	if s.MCP == nil {
 		writeAPIError(w, http.StatusServiceUnavailable, "mcp not configured")
@@ -101,6 +122,9 @@ func (s *Server) apiMCPConnectionsCreate(w http.ResponseWriter, r *http.Request)
 	var input mcpConnectionInput
 	if !decodeJSON(r, &input) {
 		writeAPIError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if s.viewerWriteConnectionDenied(w, userID, input) {
 		return
 	}
 	name, scopes, projectIDs, projectScopes, ok := s.mcpConnectionConfig(w, r, input)
@@ -142,6 +166,9 @@ func (s *Server) apiMCPConnectionsUpdate(w http.ResponseWriter, r *http.Request)
 	var input mcpConnectionInput
 	if !decodeJSON(r, &input) {
 		writeAPIError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if s.viewerWriteConnectionDenied(w, userID, input) {
 		return
 	}
 	name, scopes, projectIDs, projectScopes, ok := s.mcpConnectionConfig(w, r, input)

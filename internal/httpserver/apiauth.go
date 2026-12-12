@@ -280,15 +280,17 @@ func (s *Server) requireAPIAuth(next http.HandlerFunc) http.HandlerFunc {
 func (s *Server) requireScope(next http.HandlerFunc) http.HandlerFunc {
 	return s.requireAPIAuth(func(w http.ResponseWriter, r *http.Request) {
 		a := s.authenticate(r)
+		// Viewers are read-only however they authenticate: as a session
+		// user, or through an assistant token belonging to a viewer.
+		// Assistant tokens replay through here, so this also gates MCP
+		// write tools for viewer-owned connections.
+		if !a.admin && a.userID != 0 && s.Auth != nil &&
+			s.Auth.RoleOf(a.userID) == auth.RoleViewer &&
+			r.Method != http.MethodGet && r.Method != http.MethodHead {
+			writeAPIError(w, http.StatusForbidden, "viewers are read-only")
+			return
+		}
 		if !a.mcp && (a.admin || a.userID != 0) {
-			// Viewers are read-only: even though they are authenticated
-			// session users, they may not mutate project or issue state.
-			if !a.admin && a.userID != 0 && s.Auth != nil &&
-				s.Auth.RoleOf(a.userID) == auth.RoleViewer &&
-				r.Method != http.MethodGet && r.Method != http.MethodHead {
-				writeAPIError(w, http.StatusForbidden, "viewers are read-only")
-				return
-			}
 			next(w, r)
 			return
 		}
@@ -339,21 +341,29 @@ func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 // the store enforces that every child capability is a subset.
 func (s *Server) requireKeyCreate(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// A presented Bearer token is the caller even beside a session:
+		// the handler derives the parent from it, so a session must not
+		// shortcut past its tokens:create check (and an admin session
+		// beside a constrained token must not mint a root key).
+		if apikeys.BearerToken(r) != "" {
+			a := s.authenticateBearer(r)
+			if a.key == nil {
+				writeAPIError(w, http.StatusUnauthorized, "unauthorized")
+				return
+			}
+			if !a.key.HasScope(apikeys.ScopeCreateTokens) {
+				writeAPIError(w, http.StatusForbidden, "key lacks tokens:create scope")
+				return
+			}
+			next(w, r)
+			return
+		}
 		if s.Auth != nil {
 			if userID, ok := s.Auth.ValidateSession(auth.SessionTokenFromRequest(r)); ok && s.Auth.RoleOf(userID) == auth.RoleAdmin {
 				next(w, r)
 				return
 			}
 		}
-		a := s.authenticateBearer(r)
-		if a.key == nil {
-			writeAPIError(w, http.StatusUnauthorized, "unauthorized")
-			return
-		}
-		if !a.key.HasScope(apikeys.ScopeCreateTokens) {
-			writeAPIError(w, http.StatusForbidden, "key lacks tokens:create scope")
-			return
-		}
-		next(w, r)
+		writeAPIError(w, http.StatusUnauthorized, "unauthorized")
 	}
 }

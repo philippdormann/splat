@@ -143,6 +143,67 @@ func TestAPIKeyChildCreationConstraints(t *testing.T) {
 	}
 }
 
+// A Bearer parent stays the parent even when a (non-admin) browser session
+// rides along: the session must not turn the constrained token's child
+// into an unrestricted root key.
+func TestAPIKeyChildParentWithMemberSession(t *testing.T) {
+	s, a, _, ps := fullTestServer(t)
+	admin, err := a.CreateUser("admin", "password123", auth.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := a.CreateUser("dev", "password123", auth.RoleMember)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1, err := ps.Create("One", "one", "production", "go", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminCookie := sessionCookie(t, a, admin.ID)
+	memberCookie := sessionCookie(t, a, member.ID)
+	future := time.Now().Add(48 * time.Hour).UTC().Format(time.RFC3339)
+	sooner := time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)
+
+	rec := postJSON(t, s, http.MethodPost, "/api/v1/api-keys", adminCookie, `{
+		"name":"parent","projectId":`+strconv.FormatInt(p1.ID, 10)+`,
+		"scopes":["read","tokens:create"],"expiresAt":"`+future+`"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create parent = %d %s", rec.Code, rec.Body.String())
+	}
+	parent := decodeKey(t, rec)
+	parentSecret, _ := parent["secret"].(string)
+
+	postWithSessionAndBearer := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/api-keys", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Cookie", memberCookie)
+		req.Header.Set("Authorization", "Bearer "+parentSecret)
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Wider than the parent (write is not a parent scope): must be refused
+	// by the parent constraints, not minted as a root key.
+	wider := `{"name":"x","projectId":` + strconv.FormatInt(p1.ID, 10) +
+		`,"scopes":["read","write"],"expiresAt":"` + sooner + `"}`
+	if rec := postWithSessionAndBearer(wider); rec.Code != http.StatusBadRequest {
+		t.Fatalf("member session + bearer wider child = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+
+	// A child inside the parent's limits still works and records the parent.
+	narrow := `{"name":"ok","projectId":` + strconv.FormatInt(p1.ID, 10) +
+		`,"scopes":["read"],"expiresAt":"` + sooner + `"}`
+	rec = postWithSessionAndBearer(narrow)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("member session + bearer narrow child = %d, want 201: %s", rec.Code, rec.Body.String())
+	}
+	if child := decodeKey(t, rec); child["createdBy"] != parent["id"] {
+		t.Fatalf("child parent = %v, want %v", child["createdBy"], parent["id"])
+	}
+}
+
 // The creator comes from the presented token; a body field naming a
 // different parent must be ignored.
 func TestAPIKeyChildCannotChooseParent(t *testing.T) {

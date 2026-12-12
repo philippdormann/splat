@@ -110,9 +110,12 @@ func (s *Store) TOTPEnabled(userID int64) bool {
 	return n != 0
 }
 
-// BeginTOTPSetup generates a fresh secret and stores it as pending
-// (disabled) until ConfirmTOTPSetup verifies a code against it. Any
-// previous pending or enabled secret is replaced only on confirm.
+// BeginTOTPSetup generates a fresh secret and stores it pending
+// (disabled) until ConfirmTOTPSetup verifies a code against it. For an
+// already-enabled factor the enabled flag and verified_at are left
+// untouched - beginning setup must not silently turn 2FA off - while
+// the secret itself rotates immediately, as it always has; confirm
+// finishes that rotation by minting fresh recovery codes.
 func (s *Store) BeginTOTPSetup(userID int64) (*otp.Key, error) {
 	username := s.UsernameOf(userID)
 	if username == "" {
@@ -136,12 +139,12 @@ func (s *Store) BeginTOTPSetup(userID int64) (*otp.Key, error) {
 	if s.db.IsPostgres() {
 		_, err = s.db.Exec(`INSERT INTO user_totp (user_id, secret_enc, enabled, verified_at)
 			VALUES (?, ?, FALSE, NULL)
-			ON CONFLICT (user_id) DO UPDATE SET secret_enc = EXCLUDED.secret_enc, enabled = FALSE, verified_at = NULL`,
+			ON CONFLICT (user_id) DO UPDATE SET secret_enc = EXCLUDED.secret_enc`,
 			userID, enc)
 	} else {
 		_, err = s.db.Exec(`INSERT INTO user_totp (user_id, secret_enc, enabled, verified_at)
 			VALUES (?, ?, 0, NULL)
-			ON CONFLICT(user_id) DO UPDATE SET secret_enc = excluded.secret_enc, enabled = 0, verified_at = NULL`,
+			ON CONFLICT(user_id) DO UPDATE SET secret_enc = excluded.secret_enc`,
 			userID, enc)
 	}
 	if err != nil {
@@ -150,16 +153,15 @@ func (s *Store) BeginTOTPSetup(userID int64) (*otp.Key, error) {
 	return key, nil
 }
 
-// ConfirmTOTPSetup verifies a code against the pending secret, enables
+// ConfirmTOTPSetup verifies a code against the stored secret, enables
 // 2FA, and mints a fresh set of recovery codes (returned once - the
-// caller must show them to the user immediately).
+// caller must show them to the user immediately). An already-enabled
+// row confirms too: BeginTOTPSetup keeps it enabled while rotating the
+// secret, so confirm is what finishes that rotation.
 func (s *Store) ConfirmTOTPSetup(userID int64, code string) ([]string, error) {
-	secret, enabled, err := s.totpSecret(userID)
+	secret, _, err := s.totpSecret(userID)
 	if err != nil {
 		return nil, errors.New("no pending two-factor setup - start setup first")
-	}
-	if enabled {
-		return nil, errors.New("two-factor authentication is already enabled")
 	}
 	if !validTOTP(secret, code) {
 		return nil, errors.New("invalid authenticator code")

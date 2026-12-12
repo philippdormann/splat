@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -175,5 +176,53 @@ func TestIssueDetailExposesTraceIDsFromEvents(t *testing.T) {
 	}
 	if len(got.ExampleTraceIDs) != 2 || got.ExampleTraceIDs[1] != "11111111111111111111111111111111" {
 		t.Fatalf("exampleTraceIds = %v", got.ExampleTraceIDs)
+	}
+}
+
+// An explicit ?event= must belong to the requested issue: another issue's
+// event id resolves as 404 instead of leaking that event's payload.
+func TestIssueDetailEventMustBelongToIssue(t *testing.T) {
+	s, a, _, ps := fullTestServer(t)
+	admin, err := a.CreateUser("admin", "password123", auth.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := sessionCookie(t, a, admin.ID)
+	project, err := ps.Create("Events", "events-idor", "production", "", 90)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mkIssue := func(fp string) int64 {
+		t.Helper()
+		res, err := s.Issues.Upsert(context.Background(), project.ID, fp, "Boom", "Error", "boom", "", "error", "production", "", time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Issue.ID
+	}
+	issueA := mkIssue("fp-a")
+	issueB := mkIssue("fp-b")
+	insert := func(eventID string, issueID int64, message string) {
+		t.Helper()
+		ev := &events.Event{EventID: eventID, IssueID: issueID, ProjectID: project.ID, Timestamp: time.Now(), Message: message}
+		if err := s.Events.Insert(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("ev-own", issueA, "own-event-marker")
+	insert("ev-other", issueB, "other-issue-secret-marker")
+
+	rec := get(t, s, fmt.Sprintf("/api/v1/issues/%d?event=ev-other", issueA), cookie)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("cross-issue event = %d, want 404: %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "other-issue-secret-marker") {
+		t.Fatalf("cross-issue event leaked payload: %s", rec.Body.String())
+	}
+	if rec := get(t, s, fmt.Sprintf("/api/v1/issues/%d?event=ev-own", issueA), cookie); rec.Code != http.StatusOK {
+		t.Fatalf("own event = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := get(t, s, fmt.Sprintf("/api/v1/issues/%d", issueA), cookie); rec.Code != http.StatusOK {
+		t.Fatalf("latest event = %d: %s", rec.Code, rec.Body.String())
 	}
 }

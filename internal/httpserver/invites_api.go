@@ -14,6 +14,16 @@ import (
 
 // --- invitations (admin session only, except accept) ---
 
+// inviteAuditEntity labels an invitation in the audit log by a short
+// prefix of its token hash, never the raw (redeemable) token.
+func inviteAuditEntity(token string) string {
+	h := invites.TokenHash(token)
+	if len(h) > 12 {
+		h = h[:12]
+	}
+	return h
+}
+
 func inviteJSON(inv invites.Invitation) map[string]any {
 	return map[string]any{
 		"token": inv.Token, "email": inv.Email, "username": inv.Username,
@@ -43,7 +53,7 @@ func (s *Server) apiInvitationsCreate(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, status, msg)
 		return
 	}
-	s.audit(r, audit.InviteCreated, "invitation", inv.Token, `{"email":"`+inv.Email+`"}`)
+	s.audit(r, audit.InviteCreated, "invitation", inviteAuditEntity(inv.Token), `{"email":"`+inv.Email+`"}`)
 	// Optional SMTP email: best-effort, never fails creation. The token is
 	// always returned so the admin can copy the link manually.
 	if err := s.sendInviteEmail(inv); err != nil {
@@ -80,7 +90,7 @@ func (s *Server) apiInvitationRevoke(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	s.audit(r, audit.InviteRevoked, "invitation", token, "{}")
+	s.audit(r, audit.InviteRevoked, "invitation", inviteAuditEntity(token), "{}")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -130,7 +140,7 @@ func (s *Server) apiInvitationAccept(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	role := inv.Role
-	if role != auth.RoleAdmin && role != auth.RoleMember {
+	if role != auth.RoleAdmin && role != auth.RoleMember && role != auth.RoleViewer {
 		role = auth.RoleMember
 	}
 	u, err := s.Auth.CreateUser(username, input.Password, role)
@@ -143,9 +153,11 @@ func (s *Server) apiInvitationAccept(w http.ResponseWriter, r *http.Request) {
 		// ignore conflicts only if the user row already carries it.
 		_ = s.Auth.SetEmail(u.ID, inv.Email)
 	}
-	// Consume atomically: only a still-pending invite flips; otherwise roll back.
+	// Consume atomically: only a still-pending invite flips; otherwise roll
+	// back. inv.Token is the stored value (hash for new invites), which is
+	// what the row carries regardless of the presented plaintext token.
 	res, err := s.DB.Exec(`UPDATE invitations SET status = 'accepted', accepted_at = ? WHERE token = ? AND status = 'pending'`,
-		time.Now().UTC().Format(time.RFC3339Nano), input.Token)
+		time.Now().UTC().Format(time.RFC3339Nano), inv.Token)
 	if err != nil {
 		_ = s.Auth.DeleteUser(u.ID)
 		writeAPIError(w, http.StatusInternalServerError, "internal error")
@@ -156,7 +168,7 @@ func (s *Server) apiInvitationAccept(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invitation is expired or already used")
 		return
 	}
-	s.auditAs(u.ID, u.Username, clientIP(r), audit.InviteAccepted, "invitation", input.Token, "{}")
+	s.auditAs(u.ID, u.Username, clientIP(r), audit.InviteAccepted, "invitation", inviteAuditEntity(input.Token), "{}")
 	token, expires, err := s.Auth.CreateSession(u.ID)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "internal error")

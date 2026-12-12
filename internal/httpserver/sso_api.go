@@ -34,6 +34,11 @@ var errSSONotProvisioned = errors.New("single sign-on account is not provisioned
 // its identity and cannot be entered by email from another one.
 var errSSOIdentityConflict = errors.New("single sign-on identity conflict")
 
+// errSSOEmailUnverified: the identity is not subject-linked yet and the
+// provider did not positively verify the email address, so the email
+// must not be trusted for account linking or provisioning.
+var errSSOEmailUnverified = errors.New("single sign-on email is not verified")
+
 // ssoEnabled reports whether SSO can actually be used: a configured
 // provider is only exposed after its metadata has been discovered.
 func (s *Server) ssoEnabled() bool { return s.SSO != nil && s.SSO.Discovered() }
@@ -158,6 +163,9 @@ func (s *Server) ssoResolveUser(r *http.Request, claims *sso.Claims) (auth.User,
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return auth.User{}, err
 	}
+	if !claims.EmailVerified {
+		return auth.User{}, errSSOEmailUnverified
+	}
 	if u, err := s.Auth.FindByEmail(claims.Email); err == nil {
 		if u.SSO && s.Auth.IsSSOPasswordless(u.ID) {
 			// Already linked to a different identity (FindBySSO above
@@ -191,8 +199,13 @@ func (s *Server) ssoResolveUser(r *http.Request, claims *sso.Claims) (auth.User,
 // login. With no admin groups configured, roles are left alone; SetRole
 // refuses to demote the break-glass primary admin (or the last admin),
 // so a refused demotion is logged and leaves the current role intact.
+// Sync only toggles admin<->member: a locally assigned viewer is never
+// upgraded by a login that simply lacks an admin group.
 func (s *Server) syncSSORole(r *http.Request, u *auth.User, claims *sso.Claims) {
 	if !s.SSO.AdminGroupsEnabled() {
+		return
+	}
+	if u.Role == auth.RoleViewer {
 		return
 	}
 	role := auth.RoleMember
