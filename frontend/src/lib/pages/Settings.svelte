@@ -149,7 +149,6 @@
     return v === null || v === undefined || (Number.isInteger(v) && v >= 1);
   }
 
-  $: securityDirty = security.require2fa !== savedRequire2fa;
   $: mcpDirty = mcp.enabled !== savedMCPEnabled;
   $: ssoDirty = ssoSettings.passwordLoginDisabled !== savedSSOPasswordLoginDisabled;
   $: quotaDefaultsValid = isQuotaValue(quotaDefaults.defaultHourly) && isQuotaValue(quotaDefaults.defaultDaily);
@@ -856,19 +855,36 @@
     return v === null || v === undefined ? "forever" : `${v}d`;
   }
 
-  async function saveSecurity(e: Event) {
-    e.preventDefault();
-    if (securityBusy || !securityDirty) return;
-    securityBusy = true;
-    try {
-      security = await api.saveSecurity(security.require2fa);
-      savedRequire2fa = security.require2fa;
-      toast.success(security.require2fa ? "Two-factor authentication is now required for every login." : "Two-factor enforcement disabled.");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not save security settings.");
-    } finally {
-      securityBusy = false;
+  // No Save button: toggling the checkbox asks for confirmation first and
+  // saves immediately on confirm. Cancel (or a failed save) rolls the
+  // checkbox back to the last saved value via confirmBox.rollback.
+  function toggleRequire2fa(e: Event) {
+    const next = (e.currentTarget as HTMLInputElement).checked;
+    if (securityBusy || confirmBox) {
+      security.require2fa = savedRequire2fa;
+      return;
     }
+    confirmBox = {
+      title: next ? "Require two-factor authentication for all logins?" : "Disable two-factor enforcement?",
+      description: next
+        ? "Every password sign-in will continue to an authenticator code, and users without a factor enroll one before their session is issued. API keys are unaffected."
+        : "Password sign-ins will no longer require an authenticator code. Users keep any enrolled factors, but sign-in accepts passwords alone.",
+      label: next ? "Require 2FA" : "Disable enforcement",
+      variant: next ? "default" : "destructive",
+      rollback: () => {
+        security.require2fa = savedRequire2fa;
+      },
+      run: async () => {
+        securityBusy = true;
+        try {
+          security = await api.saveSecurity(next);
+          savedRequire2fa = security.require2fa;
+          toast.success(next ? "Two-factor authentication is now required for every login." : "Two-factor enforcement disabled.");
+        } finally {
+          securityBusy = false;
+        }
+      },
+    };
   }
 
   async function saveMCP(e: Event) {
@@ -994,19 +1010,30 @@
   }
 
   // Single shared confirmation dialog for every destructive action below.
-  let confirmBox: { title: string; description: string; label: string; run: () => Promise<void> } | null = null;
+  // rollback (when set) also runs when run() fails, so pending UI state
+  // tied to the unconfirmed action — e.g. a just-toggled checkbox — resets.
+  let confirmBox: { title: string; description: string; label: string; variant?: "destructive" | "default"; rollback?: () => void; run: () => Promise<void> } | null = null;
   let confirmBusy = false;
+
+  function cancelConfirm() {
+    if (confirmBusy || !confirmBox) return;
+    const box = confirmBox;
+    confirmBox = null;
+    box.rollback?.();
+  }
 
   async function runConfirm() {
     if (!confirmBox) return;
+    const box = confirmBox;
     confirmBusy = true;
     try {
-      await confirmBox.run();
+      await box.run();
     } catch (e) {
+      box.rollback?.();
       toast.error(e instanceof Error ? e.message : "Action failed.");
     } finally {
       confirmBusy = false;
-      confirmBox = null;
+      if (confirmBox === box) confirmBox = null;
     }
   }
 </script>
@@ -1029,9 +1056,10 @@
     title={confirmBox ? confirmBox.title : ""}
     description={confirmBox ? confirmBox.description : ""}
     confirmLabel={confirmBox ? confirmBox.label : ""}
+    variant={confirmBox?.variant ?? "destructive"}
     busy={confirmBusy}
     onConfirm={runConfirm}
-    onCancel={() => { if (!confirmBusy) confirmBox = null; }}
+    onCancel={cancelConfirm}
   />
   {#if !data}
     <CardUI.Root>
@@ -1063,10 +1091,9 @@
         <CardUI.Description>When required, every password sign-in continues to an authenticator code, and users without a factor enroll one before their session is issued. API keys are unaffected.</CardUI.Description>
       </CardUI.Header>
       <CardUI.Content>
-      <form on:submit={saveSecurity} class="flex flex-wrap items-center gap-3">
-        <label class="flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={security.require2fa} /> Require two-factor authentication for all logins</label>
-        <Button type="submit" size="sm" disabled={securityBusy || !securityDirty}>{securityBusy ? "Saving…" : "Save"}</Button>
-      </form>
+      <div class="flex flex-wrap items-center gap-3">
+        <label class="flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={security.require2fa} disabled={securityBusy} on:change={toggleRequire2fa} /> Require two-factor authentication for all logins</label>
+      </div>
       </CardUI.Content>
     </CardUI.Root>
     <CardUI.Root class="gap-0 py-4">
