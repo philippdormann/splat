@@ -157,10 +157,13 @@ func (h *Handler) Envelope(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Forward before the quota check: a relay is expected to mirror
+	// what the SDK sent even when local spike protection sheds the
+	// event (authentication and disabled projects still gate above).
+	h.forward(r, project.ID, body, true)
 	if !h.checkQuota(w, r, project) {
 		return
 	}
-	h.forward(r, project.ID, body, true)
 
 	eventID := env.Header.EventID
 	for _, item := range env.Items {
@@ -366,10 +369,12 @@ func (h *Handler) Store(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Forward before the quota check, as in Envelope: local shedding
+	// must not stop the relay copy from reaching the target.
+	h.forward(r, project.ID, body, false)
 	if !h.checkQuota(w, r, project) {
 		return
 	}
-	h.forward(r, project.ID, body, false)
 	ev, err := sentryprotocol.ParseEventPayload(body)
 	if err != nil {
 		h.Logger.Warn("store event parse failed", "project", project.Slug, "error", err)

@@ -1,5 +1,7 @@
-// Package forwarding relays accepted ingestion payloads to an optional
-// remote DSN configured per project.
+// Package forwarding relays received ingestion payloads to an optional
+// remote DSN configured per project. Relayed copies include events the
+// local quota sheds: authentication and disabled projects gate the
+// relay, local spike protection does not.
 //
 // Forwarding is opt-in and best-effort: the HTTP handlers only enqueue a
 // bounded job, so ingesting an event never waits for the remote endpoint.

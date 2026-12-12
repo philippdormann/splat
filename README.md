@@ -85,7 +85,7 @@ command.
   protocol, not a custom API. Any official Sentry SDK works unmodified;
   verified against the real Python, Node, and Java SDKs, not just
   hand-crafted test payloads.
-- **Optional event forwarding** - per project, mirror accepted envelopes and
+- **Optional event forwarding** - per project, mirror received envelopes and
   events to a configured DSN so you can try this collector without moving an
   existing setup, or run it as a self-hosted relay. Ingestion never waits on
   the remote: a bounded queue drops overflow, failures are only logged, and
@@ -461,8 +461,11 @@ shown for these):
 
 Try this collector without moving an existing setup, or use it as a
 self-hosted relay in front of another endpoint: each project can opt in to
-mirroring accepted envelopes and events to a configured DSN under
-Project → Setup → Forward incoming events. Changing it is admin-only (like
+mirroring received envelopes and events to a configured DSN under
+Project → Setup → Forward incoming events. Enqueueing happens before the
+local quota check, so events this instance sheds for spike protection
+still reach the target (unauthenticated traffic and disabled projects
+never do). Changing it is admin-only (like
 the project's other sensitive keys); project members can only see that it is
 on and which host it points to. The DSN is sealed at rest with
 `SPLAT_SESSION_SECRET` and is never echoed back by the API.
