@@ -338,13 +338,13 @@ func ruleJSON(r notifications.Rule) map[string]any {
 	return map[string]any{
 		"id": r.ID, "name": r.Name, "projectId": projectID,
 		"environment": r.Environment, "notifyNewIssue": r.NotifyNewIssue,
-		"notifyThreshold": r.NotifyThreshold, "notifyReopened": r.NotifyReopened,
+		"notifyThreshold": r.NotifyThreshold, "notifyReopened": r.NotifyReopened, "notifyNewEvent": r.NotifyNewEvent,
 		"cooldownSeconds": r.CooldownSeconds, "integrations": links,
 	}
 }
 
 type ruleIntegrationInput struct {
-	IntegrationID   int64                          `json:"integrationId"`
+	IntegrationID   int64                         `json:"integrationId"`
 	RoutingOverride notifications.RoutingOverride `json:"routingOverride"`
 }
 
@@ -355,6 +355,7 @@ type ruleInput struct {
 	NotifyNewIssue  bool                   `json:"notifyNewIssue"`
 	NotifyThreshold int64                  `json:"notifyThreshold"`
 	NotifyReopened  bool                   `json:"notifyReopened"`
+	NotifyNewEvent  bool                   `json:"notifyNewEvent"`
 	CooldownSeconds int                    `json:"cooldownSeconds"`
 	Integrations    []ruleIntegrationInput `json:"integrations"`
 }
@@ -531,7 +532,7 @@ func (i ruleInput) toRule(id int64) notifications.Rule {
 	r := notifications.Rule{
 		ID: id, Name: i.Name, Environment: i.Environment,
 		NotifyNewIssue: i.NotifyNewIssue, NotifyThreshold: i.NotifyThreshold,
-		NotifyReopened: i.NotifyReopened, CooldownSeconds: i.CooldownSeconds,
+		NotifyReopened: i.NotifyReopened, NotifyNewEvent: i.NotifyNewEvent, CooldownSeconds: i.CooldownSeconds,
 	}
 	if i.ProjectID != nil {
 		r.ProjectID = sql.NullInt64{Int64: *i.ProjectID, Valid: true}

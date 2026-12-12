@@ -553,10 +553,14 @@ Eight provider types, unlimited named integrations:
 Configure integrations under Settings → Notifications (or per-project under Project → Alerts) and use "Send test" to confirm delivery. Alert
 **rules** decide which events notify and where: each rule matches a project
 (blank = all), environment, and trigger (new issue, reopened issue,
-event-count threshold), with its own cooldown, and links one or more
+event-count threshold, or every new event - error events and user feedback
+alike, for new and existing issues), with its own cooldown (counted per
+issue, so one noisy issue never silences another's alert), and links one or more
 integrations with optional routing overrides. Rules are managed globally in
 Settings and per-project under Project → Alerts, and via `/api/v1/rules`
-(`?project_id=` filters).
+(`?project_id=` filters). Generic webhook payloads carry the `event`
+(id and kind) that fired the alert, and `body_template` templates can use
+`{{.event_id}}` / `{{.event_kind}}`.
 
 Delivery goes through a durable SQLite queue, one row per channel per
 alert, drained by a background worker with exponential backoff. This means:

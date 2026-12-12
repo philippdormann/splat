@@ -809,6 +809,10 @@
           "notifyReopened": {
             "type": "boolean"
           },
+          "notifyNewEvent": {
+            "type": "boolean",
+            "description": "Fire on every ingested event (including feedback) for new and existing issues; cooldowns still apply per issue."
+          },
           "cooldownSeconds": {
             "type": "integer"
           },

@@ -245,7 +245,9 @@ func parseHeaders(raw string) map[string]string {
 	return out
 }
 
-// genericPayload is the JSON body every generic webhook receives.
+// genericPayload is the JSON body every generic webhook receives. The
+// "event" object identifies the event that fired the alert, when the
+// alert is tied to a single ingested event.
 func genericPayload(a webhooks.Alert) []byte {
 	b, _ := json.Marshal(map[string]any{
 		"project":        a.ProjectName,
@@ -256,14 +258,25 @@ func genericPayload(a webhooks.Alert) []byte {
 		"event_count":    a.EventCount,
 		"issue_url":      a.IssueURL,
 		"timestamp":      a.Timestamp.UTC().Format(time.RFC3339),
+		"event":          map[string]any{"id": a.EventID, "kind": eventKindOf(a)},
+		"event_id":       a.EventID,
+		"event_kind":     eventKindOf(a),
 	})
 	return b
+}
+
+// eventKindOf defaults to "event" for alerts from ordinary error events.
+func eventKindOf(a webhooks.Alert) string {
+	if a.EventKind != "" {
+		return a.EventKind
+	}
+	return "event"
 }
 
 // renderGenericTemplate renders a user-supplied body template with the alert
 // fields available under their lower-case names (project, environment, kind,
 // exception_type, message, event_count, issue_url, timestamp, is_new,
-// reopened, level). The rendered bytes are sent verbatim, so the template is
+// reopened, level, event_id, event_kind). The rendered bytes are sent verbatim, so the template is
 // responsible for producing valid JSON if the receiver expects it.
 func renderGenericTemplate(tmpl string, a webhooks.Alert) ([]byte, error) {
 	t, err := template.New("body").Parse(tmpl)
@@ -282,6 +295,8 @@ func renderGenericTemplate(tmpl string, a webhooks.Alert) ([]byte, error) {
 		"is_new":         a.IsNew,
 		"reopened":       a.Reopened,
 		"level":          a.Level,
+		"event_id":       a.EventID,
+		"event_kind":     eventKindOf(a),
 	}
 	var buf bytes.Buffer
 	if err := t.Execute(&buf, data); err != nil {
@@ -296,6 +311,8 @@ func kindOf(a webhooks.Alert) string {
 		return "new_issue"
 	case a.Reopened:
 		return "reopened"
+	case a.EventKind == "feedback":
+		return "feedback"
 	default:
 		return "recurring"
 	}
@@ -476,7 +493,10 @@ func (s *Store) MigratePlaintextSecrets() (int, error) {
 	if err != nil {
 		return sealed, err
 	}
-	type pending struct{ id int64; creds string }
+	type pending struct {
+		id    int64
+		creds string
+	}
 	var work []pending
 	for rows.Next() {
 		var p pending
@@ -511,7 +531,7 @@ func (s *Store) MigratePlaintextSecrets() (int, error) {
 	}
 	type ruleRow struct {
 		ruleID, integrationID int64
-		raw                  string
+		raw                   string
 	}
 	var ruleRows []ruleRow
 	for rules.Next() {
@@ -587,7 +607,7 @@ func (s *Store) SendTestIntegration(ctx context.Context, id int64, override Rout
 	e := AlertEvent{
 		ProjectName: "Splat", ExceptionType: "Test",
 		Message: "Test notification - if you can read this, it's working.",
-		IsNew: true, Timestamp: time.Now(),
+		IsNew:   true, Timestamp: time.Now(),
 	}
 	_, err = s.deliver(ctx, in, override, e)
 	return err
@@ -604,11 +624,15 @@ type RuleIntegration struct {
 }
 
 type Rule struct {
-	ID              int64
-	Name            string
-	ProjectID       sql.NullInt64
-	Environment     string
-	NotifyNewIssue  bool
+	ID             int64
+	Name           string
+	ProjectID      sql.NullInt64
+	Environment    string
+	NotifyNewIssue bool
+	// NotifyNewEvent fires on every ingested event that carries an
+	// EventID (error events and user feedback), for new and existing
+	// issues alike. Cooldowns still apply per issue.
+	NotifyNewEvent  bool
 	NotifyThreshold int64
 	NotifyReopened  bool
 	CooldownSeconds int
@@ -642,7 +666,7 @@ func (s *Store) loadRuleLinks(ruleID int64) ([]RuleIntegration, error) {
 }
 
 func (s *Store) Rules() ([]Rule, error) {
-	rows, err := s.db.Query(`SELECT id, name, project_id, environment, notify_new_issue, notify_threshold, notify_reopened, cooldown_seconds FROM notification_rules ORDER BY id`)
+	rows, err := s.db.Query(`SELECT id, name, project_id, environment, notify_new_issue, notify_threshold, notify_reopened, notify_new_event, cooldown_seconds FROM notification_rules ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -650,11 +674,11 @@ func (s *Store) Rules() ([]Rule, error) {
 	out := []Rule{}
 	for rows.Next() {
 		var r Rule
-		var newIssue, reopened int
-		if err := rows.Scan(&r.ID, &r.Name, &r.ProjectID, &r.Environment, &newIssue, &r.NotifyThreshold, &reopened, &r.CooldownSeconds); err != nil {
+		var newIssue, reopened, newEvent int
+		if err := rows.Scan(&r.ID, &r.Name, &r.ProjectID, &r.Environment, &newIssue, &r.NotifyThreshold, &reopened, &newEvent, &r.CooldownSeconds); err != nil {
 			return nil, err
 		}
-		r.NotifyNewIssue, r.NotifyReopened = newIssue != 0, reopened != 0
+		r.NotifyNewIssue, r.NotifyReopened, r.NotifyNewEvent = newIssue != 0, reopened != 0, newEvent != 0
 		links, err := s.loadRuleLinks(r.ID)
 		if err != nil {
 			return nil, err
@@ -667,13 +691,13 @@ func (s *Store) Rules() ([]Rule, error) {
 
 func (s *Store) GetRule(id int64) (Rule, error) {
 	var r Rule
-	var newIssue, reopened int
-	err := s.db.QueryRow(`SELECT id, name, project_id, environment, notify_new_issue, notify_threshold, notify_reopened, cooldown_seconds FROM notification_rules WHERE id = ?`, id).
-		Scan(&r.ID, &r.Name, &r.ProjectID, &r.Environment, &newIssue, &r.NotifyThreshold, &reopened, &r.CooldownSeconds)
+	var newIssue, reopened, newEvent int
+	err := s.db.QueryRow(`SELECT id, name, project_id, environment, notify_new_issue, notify_threshold, notify_reopened, notify_new_event, cooldown_seconds FROM notification_rules WHERE id = ?`, id).
+		Scan(&r.ID, &r.Name, &r.ProjectID, &r.Environment, &newIssue, &r.NotifyThreshold, &reopened, &newEvent, &r.CooldownSeconds)
 	if err != nil {
 		return r, err
 	}
-	r.NotifyNewIssue, r.NotifyReopened = newIssue != 0, reopened != 0
+	r.NotifyNewIssue, r.NotifyReopened, r.NotifyNewEvent = newIssue != 0, reopened != 0, newEvent != 0
 	links, err := s.loadRuleLinks(r.ID)
 	if err != nil {
 		return r, err
@@ -731,19 +755,19 @@ func (s *Store) CreateRule(r Rule) (Rule, error) {
 	if err := s.validateRuleLinks(r.Integrations); err != nil {
 		return Rule{}, err
 	}
-	newIssue, reopened := boolInt(r.NotifyNewIssue), boolInt(r.NotifyReopened)
+	newIssue, reopened, newEvent := boolInt(r.NotifyNewIssue), boolInt(r.NotifyReopened), boolInt(r.NotifyNewEvent)
 	var id int64
 	if s.db.IsPostgres() {
-		err := s.db.QueryRow(`INSERT INTO notification_rules (name, project_id, environment, notify_new_issue, notify_threshold, notify_reopened, cooldown_seconds)
-			VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-			r.Name, nullableProjectID(r.ProjectID), r.Environment, newIssue, r.NotifyThreshold, reopened, r.CooldownSeconds).Scan(&id)
+		err := s.db.QueryRow(`INSERT INTO notification_rules (name, project_id, environment, notify_new_issue, notify_threshold, notify_reopened, notify_new_event, cooldown_seconds)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+			r.Name, nullableProjectID(r.ProjectID), r.Environment, newIssue, r.NotifyThreshold, reopened, newEvent, r.CooldownSeconds).Scan(&id)
 		if err != nil {
 			return Rule{}, err
 		}
 	} else {
-		res, err := s.db.Exec(`INSERT INTO notification_rules (name, project_id, environment, notify_new_issue, notify_threshold, notify_reopened, cooldown_seconds)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			r.Name, nullableProjectID(r.ProjectID), r.Environment, newIssue, r.NotifyThreshold, reopened, r.CooldownSeconds)
+		res, err := s.db.Exec(`INSERT INTO notification_rules (name, project_id, environment, notify_new_issue, notify_threshold, notify_reopened, notify_new_event, cooldown_seconds)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			r.Name, nullableProjectID(r.ProjectID), r.Environment, newIssue, r.NotifyThreshold, reopened, newEvent, r.CooldownSeconds)
 		if err != nil {
 			return Rule{}, err
 		}
@@ -766,8 +790,8 @@ func (s *Store) UpdateRule(r Rule) (Rule, error) {
 		return Rule{}, err
 	}
 	_, err := s.db.Exec(`UPDATE notification_rules SET name = ?, project_id = ?, environment = ?, notify_new_issue = ?,
-		notify_threshold = ?, notify_reopened = ?, cooldown_seconds = ? WHERE id = ?`,
-		r.Name, nullableProjectID(r.ProjectID), r.Environment, boolInt(r.NotifyNewIssue), r.NotifyThreshold, boolInt(r.NotifyReopened), r.CooldownSeconds, r.ID)
+		notify_threshold = ?, notify_reopened = ?, notify_new_event = ?, cooldown_seconds = ? WHERE id = ?`,
+		r.Name, nullableProjectID(r.ProjectID), r.Environment, boolInt(r.NotifyNewIssue), r.NotifyThreshold, boolInt(r.NotifyReopened), boolInt(r.NotifyNewEvent), r.CooldownSeconds, r.ID)
 	if err != nil {
 		return Rule{}, err
 	}
@@ -817,6 +841,13 @@ type AlertEvent struct {
 	Status        string
 	Timestamp     time.Time
 	IssueURL      string
+	// EventID identifies the single event that fired this alert and
+	// EventKind its item type ("event" for error events, "feedback"
+	// for user feedback). Empty for alerts not tied to one ingested
+	// event (quota breaches, detector issues); the new-event trigger
+	// only matches alerts that carry an EventID.
+	EventID   string
+	EventKind string
 }
 
 func (s *Store) Evaluate(ctx context.Context, e AlertEvent) {
@@ -858,6 +889,9 @@ func (s *Store) Evaluate(ctx context.Context, e AlertEvent) {
 			matched = true
 		}
 		if e.Reopened && r.NotifyReopened {
+			matched = true
+		}
+		if r.NotifyNewEvent && e.EventID != "" {
 			matched = true
 		}
 		if r.NotifyThreshold > 0 && e.EventCount == r.NotifyThreshold {
@@ -1004,6 +1038,7 @@ func (s *Store) deliver(ctx context.Context, in Integration, override RoutingOve
 	alert := webhooks.Alert{
 		ProjectName: e.ProjectName, Environment: e.Environment, ExceptionType: e.ExceptionType, Message: e.Message,
 		Level: e.Level, IsNew: e.IsNew, Reopened: e.Reopened, EventCount: e.EventCount, Timestamp: e.Timestamp, IssueURL: e.IssueURL,
+		EventID: e.EventID, EventKind: e.EventKind,
 	}
 	switch in.Provider {
 	case "telegram":

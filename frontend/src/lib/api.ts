@@ -1034,6 +1034,7 @@ export interface AlertRule {
   notifyNewIssue: boolean;
   notifyThreshold: number;
   notifyReopened: boolean;
+  notifyNewEvent: boolean;
   cooldownSeconds: number;
   integrations: RuleIntegration[];
 }
@@ -1060,6 +1061,7 @@ export interface AlertRuleInput {
   notifyNewIssue?: boolean;
   notifyThreshold?: number;
   notifyReopened?: boolean;
+  notifyNewEvent?: boolean;
   cooldownSeconds?: number;
   integrations?: { integrationId: number; routingOverride?: RoutingOverride }[];
 }

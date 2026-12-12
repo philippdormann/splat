@@ -128,6 +128,45 @@ func TestEvaluateSkipsNonNotifyWorthyEvent(t *testing.T) {
 	}
 }
 
+func TestEvaluateNewEventTrigger(t *testing.T) {
+	store, projectID, issueID := newTestStore(t)
+	tg := mustTelegram(t, store)
+	if _, err := store.CreateRule(Rule{Name: "every event", ProjectID: sqlNull(projectID), NotifyNewEvent: true, CooldownSeconds: 0,
+		Integrations: []RuleIntegration{{IntegrationID: tg}}}); err != nil {
+		t.Fatalf("create rule: %v", err)
+	}
+	// A plain recurrence with no firing event id must not match.
+	store.Evaluate(context.Background(), AlertEvent{IssueID: issueID, ProjectID: projectID, EventCount: 7, Timestamp: time.Now()})
+	if got := pendingCount(t, store); got != 0 {
+		t.Fatalf("expected no alert without an event id, got %d", got)
+	}
+	store.Evaluate(context.Background(), AlertEvent{IssueID: issueID, ProjectID: projectID, EventCount: 7, Timestamp: time.Now(), EventID: "evt-1", EventKind: "event"})
+	if got := pendingCount(t, store); got != 1 {
+		t.Fatalf("expected new-event alert, got %d queued", got)
+	}
+	store.Evaluate(context.Background(), AlertEvent{IssueID: issueID, ProjectID: projectID, EventCount: 7, Timestamp: time.Now(), EventID: "evt-2", EventKind: "feedback"})
+	if got := pendingCount(t, store); got != 2 {
+		t.Fatalf("expected feedback to fire the new-event trigger too, got %d queued", got)
+	}
+	var payload string
+	if err := store.db.QueryRow(`SELECT payload_json FROM notification_queue ORDER BY id DESC LIMIT 1`).Scan(&payload); err != nil {
+		t.Fatalf("read payload: %v", err)
+	}
+	if !strings.Contains(payload, `"EventID":"evt-2"`) || !strings.Contains(payload, `"EventKind":"feedback"`) {
+		t.Fatalf("queued payload must carry the firing event, got %s", payload)
+	}
+}
+
+func TestGenericPayloadCarriesEvent(t *testing.T) {
+	b := genericPayload(webhooks.Alert{ProjectName: "P", ExceptionType: "E", EventID: "abc", EventKind: "feedback", Timestamp: time.Unix(1, 0)})
+	if !strings.Contains(string(b), `"event":{"id":"abc","kind":"feedback"}`) {
+		t.Fatalf("generic payload must carry the firing event, got %s", b)
+	}
+	if got := kindOf(webhooks.Alert{EventKind: "feedback"}); got != "feedback" {
+		t.Fatalf("kindOf(feedback) = %q", got)
+	}
+}
+
 func pendingProviders(t *testing.T, store *Store) []string {
 	t.Helper()
 	rows, err := store.db.Query(`SELECT COALESCE(provider, channel) FROM notification_queue WHERE status = 'pending' ORDER BY 1`)

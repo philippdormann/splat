@@ -44,6 +44,10 @@ type Alert struct {
 	EventCount    int64
 	Timestamp     time.Time
 	IssueURL      string
+	// EventID/EventKind identify the single event that fired the
+	// alert ("event" for errors, "feedback" for user feedback).
+	EventID   string
+	EventKind string
 }
 
 func kind(a Alert) string {
@@ -52,6 +56,8 @@ func kind(a Alert) string {
 		return "New issue"
 	case a.Reopened:
 		return "Issue reopened"
+	case a.EventKind == "feedback":
+		return "User feedback"
 	default:
 		return "Recurring issue"
 	}

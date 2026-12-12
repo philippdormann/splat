@@ -288,6 +288,28 @@ func (h *Handler) Envelope(w http.ResponseWriter, r *http.Request) {
 				h.Logger.Error("feedback insert failed", "project", project.Slug, "error", err)
 			} else {
 				h.counted("splat_feedback_ingested_total")
+				// Feedback counts as an event for alerting: a rule's
+				// new-event trigger fires for it when it is linked to
+				// an issue (unlinked feedback has no issue to alert on).
+				if associatedIssueID > 0 && h.Notifications != nil {
+					if iss, err := h.Issues.Get(associatedIssueID); err == nil && iss != nil {
+						h.Notifications.Evaluate(r.Context(), notifications.AlertEvent{
+							IssueID:       iss.ID,
+							ProjectID:     project.ID,
+							ProjectName:   project.Name,
+							Environment:   strutil.FirstNonEmpty(fb.Environment, iss.Environment),
+							ExceptionType: iss.ExceptionType,
+							Message:       strutil.FirstNonEmpty(fb.Message, iss.ExceptionValue),
+							Level:         iss.Level,
+							EventCount:    iss.EventCount,
+							Status:        string(iss.Status),
+							Timestamp:     fb.CreatedAt,
+							IssueURL:      fmt.Sprintf("%s/issues/%d", h.PublicURL, iss.ID),
+							EventID:       fb.EventID,
+							EventKind:     "feedback",
+						})
+					}
+				}
 			}
 			continue
 		case "check_in":
@@ -570,6 +592,8 @@ func (h *Handler) ingestEvent(ctx context.Context, project *projects.Project, ev
 		Status:        string(result.Issue.Status),
 		Timestamp:     ts,
 		IssueURL:      fmt.Sprintf("%s/issues/%d", h.PublicURL, result.Issue.ID),
+		EventID:       record.EventID,
+		EventKind:     "event",
 	})
 	return result
 }

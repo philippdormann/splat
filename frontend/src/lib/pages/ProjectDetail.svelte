@@ -266,11 +266,11 @@
   }
 
   function newAlertRule() {
-    editingAlertRule = { name: "", projectId: Number(id), environment: "", notifyNewIssue: true, notifyThreshold: 0, notifyReopened: true, cooldownSeconds: 300, integrations: [] };
+    editingAlertRule = { name: "", projectId: Number(id), environment: "", notifyNewIssue: true, notifyThreshold: 0, notifyReopened: true, notifyNewEvent: false, cooldownSeconds: 300, integrations: [] };
   }
 
   function editAlertRule(r: AlertRule) {
-    editingAlertRule = { id: r.id, name: r.name, projectId: Number(id), environment: r.environment, notifyNewIssue: r.notifyNewIssue, notifyThreshold: r.notifyThreshold, notifyReopened: r.notifyReopened, cooldownSeconds: r.cooldownSeconds, integrations: (r.integrations ?? []).map((l) => ({ integrationId: l.integrationId, routingOverride: { ...(l.routingOverride ?? {}) } })) };
+    editingAlertRule = { id: r.id, name: r.name, projectId: Number(id), environment: r.environment, notifyNewIssue: r.notifyNewIssue, notifyThreshold: r.notifyThreshold, notifyReopened: r.notifyReopened, notifyNewEvent: r.notifyNewEvent, cooldownSeconds: r.cooldownSeconds, integrations: (r.integrations ?? []).map((l) => ({ integrationId: l.integrationId, routingOverride: { ...(l.routingOverride ?? {}) } })) };
   }
 
   async function saveAlertRule(e: Event) {
@@ -754,6 +754,7 @@
               <div class="flex gap-4 text-sm">
                 <label class="flex items-center gap-2"><input type="checkbox" bind:checked={editingAlertRule.notifyNewIssue} /> New issues</label>
                 <label class="flex items-center gap-2"><input type="checkbox" bind:checked={editingAlertRule.notifyReopened} /> Reopened</label>
+                <label class="flex items-center gap-2"><input type="checkbox" bind:checked={editingAlertRule.notifyNewEvent} /> Every new event</label>
               </div>
               <div class="space-y-2">
                 <p class="text-xs">Integrations</p>

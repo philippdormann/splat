@@ -1,0 +1,1 @@
+ALTER TABLE notification_rules ADD COLUMN IF NOT EXISTS notify_new_event INTEGER NOT NULL DEFAULT 0;

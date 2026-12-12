@@ -328,11 +328,11 @@
   }
 
   function newRule() {
-    editingRule = { name: "", projectId: null, environment: "", notifyNewIssue: true, notifyThreshold: 0, notifyReopened: true, cooldownSeconds: 300, integrations: [] };
+    editingRule = { name: "", projectId: null, environment: "", notifyNewIssue: true, notifyThreshold: 0, notifyReopened: true, notifyNewEvent: false, cooldownSeconds: 300, integrations: [] };
   }
 
   function editRule(r: AlertRule) {
-    editingRule = { id: r.id, name: r.name, projectId: r.projectId, environment: r.environment, notifyNewIssue: r.notifyNewIssue, notifyThreshold: r.notifyThreshold, notifyReopened: r.notifyReopened, cooldownSeconds: r.cooldownSeconds, integrations: (r.integrations ?? []).map((l) => ({ integrationId: l.integrationId, routingOverride: { ...(l.routingOverride ?? {}) } })) };
+    editingRule = { id: r.id, name: r.name, projectId: r.projectId, environment: r.environment, notifyNewIssue: r.notifyNewIssue, notifyThreshold: r.notifyThreshold, notifyReopened: r.notifyReopened, notifyNewEvent: r.notifyNewEvent, cooldownSeconds: r.cooldownSeconds, integrations: (r.integrations ?? []).map((l) => ({ integrationId: l.integrationId, routingOverride: { ...(l.routingOverride ?? {}) } })) };
   }
 
   async function saveRule(e: Event) {
@@ -885,9 +885,9 @@
 </script>
 
 <div class="w-full space-y-4">
-  <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+  <div>
     <h1 class="text-2xl font-semibold tracking-tight">Settings</h1>
-    <p class="text-sm text-muted-foreground">Instance configuration and access</p>
+    <p class="text-muted-foreground mt-1 text-sm">Instance configuration and access</p>
   </div>
   {#if error}
     <Alert.Root variant="destructive">
@@ -1121,7 +1121,7 @@
                   <span class="font-medium">{r.name || "(unnamed rule)"}</span>
                   <span class="text-muted-foreground"> · {projectName(r.projectId)}{r.environment ? ` · ${r.environment}` : ""} · cooldown {r.cooldownSeconds}s</span>
                   <span class="block text-muted-foreground">
-                    {#if r.notifyNewIssue}new{/if}{#if r.notifyReopened}{r.notifyNewIssue ? " · " : ""}reopened{/if}{#if r.notifyThreshold > 0} · ≥{r.notifyThreshold} events{/if}
+                    {#if r.notifyNewIssue}new{/if}{#if r.notifyReopened}{r.notifyNewIssue ? " · " : ""}reopened{/if}{#if r.notifyNewEvent} · every event{/if}{#if r.notifyThreshold > 0} · ≥{r.notifyThreshold} events{/if}
                     · → {(r.integrations?.length ? r.integrations.map(ruleLinkLabel) : ["no destinations"]).join(", ")}
                   </span>
                 </span>
@@ -1151,6 +1151,7 @@
               <div class="flex gap-4 text-sm">
                 <label class="flex items-center gap-2"><input type="checkbox" bind:checked={editingRule.notifyNewIssue} /> New issues</label>
                 <label class="flex items-center gap-2"><input type="checkbox" bind:checked={editingRule.notifyReopened} /> Reopened</label>
+                <label class="flex items-center gap-2"><input type="checkbox" bind:checked={editingRule.notifyNewEvent} /> Every new event</label>
               </div>
               <div class="space-y-2">
                 <p class="text-xs">Integrations</p>
