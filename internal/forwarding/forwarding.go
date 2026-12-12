@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -111,6 +112,8 @@ type Store struct {
 	db           *database.DB
 	secret       string
 	allowPrivate bool
+	relaysMu     sync.Mutex
+	relays       []*Relay
 }
 
 func NewStore(db *database.DB, sessionSecret string, allowPrivate bool) *Store {
@@ -173,7 +176,25 @@ func (s *Store) Save(projectID int64, dsn string) error {
 	if n == 0 {
 		return projects.ErrNotFound
 	}
+	s.invalidateRelayCaches(projectID)
 	return nil
+}
+
+// invalidateRelayCaches drops any cached relay config for a project whose
+// DSN was just replaced, so rotation or removal takes effect at once
+// instead of after the cache TTL.
+func (s *Store) invalidateRelayCaches(projectID int64) {
+	s.relaysMu.Lock()
+	relays := append([]*Relay(nil), s.relays...)
+	s.relaysMu.Unlock()
+	for _, r := range relays {
+		if r == nil {
+			continue
+		}
+		r.cacheMu.Lock()
+		delete(r.cache, projectID)
+		r.cacheMu.Unlock()
+	}
 }
 
 const (
@@ -184,6 +205,8 @@ const (
 	queueSlots     = 512
 	workers        = 4
 	requestTimeout = 10 * time.Second
+	configCacheTTL = 30 * time.Second
+	closeTimeout   = 5 * time.Second
 )
 
 type job struct {
@@ -194,29 +217,65 @@ type job struct {
 }
 
 // Relay sends queued payloads to their project's target. Start must be
-// called once; Close drains the queue and waits for in-flight requests.
+// called once; Close drains the queue, waiting at most closeTimeout for
+// in-flight requests before cancelling them.
 type Relay struct {
 	store   *Store
 	client  *http.Client
 	logger  *slog.Logger
 	metrics *metrics.Registry
+	ctx     context.Context
+	cancel  context.CancelFunc
 
 	queue    chan job
 	queued   atomic.Int64
 	closed   atomic.Bool
+	mu       sync.Mutex
 	wg       sync.WaitGroup
 	maxBytes int64
+
+	cacheMu sync.Mutex
+	cache   map[int64]cachedTarget
+}
+
+type resolvedTarget struct {
+	cfg           *Config
+	target        Target
+	validationErr error
+}
+
+type cachedTarget struct {
+	resolved resolvedTarget
+	expires  time.Time
 }
 
 func NewRelay(store *Store, logger *slog.Logger, reg *metrics.Registry) *Relay {
-	return &Relay{
-		store:    store,
-		client:   &http.Client{Timeout: requestTimeout},
-		logger:   logger,
-		metrics:  reg,
+	ctx, cancel := context.WithCancel(context.Background())
+	relay := &Relay{
+		store:   store,
+		logger:  logger,
+		metrics: reg,
+		ctx:     ctx,
+		cancel:  cancel,
+		client: &http.Client{
+			Timeout: requestTimeout,
+			// Refuse to follow redirects: a validated target could
+			// otherwise redirect into private/internal space and
+			// forward the auth header cross-host.
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 		queue:    make(chan job, queueSlots),
 		maxBytes: maxQueuedBytes,
+		cache:    make(map[int64]cachedTarget),
 	}
+	if store != nil {
+		store.relaysMu.Lock()
+		store.relays = append(store.relays, relay)
+		store.relaysMu.Unlock()
+	}
+	return relay
 }
 
 func (r *Relay) Start() {
@@ -230,32 +289,65 @@ func (r *Relay) Start() {
 }
 
 func (r *Relay) Close() {
-	if r == nil || !r.closed.CompareAndSwap(false, true) {
+	if r == nil {
 		return
 	}
-	close(r.queue)
-	r.wg.Wait()
+	r.mu.Lock()
+	if !r.closed.CompareAndSwap(false, true) {
+		r.mu.Unlock()
+		return
+	}
+	if r.queue != nil {
+		close(r.queue)
+	}
+	r.mu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		r.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(closeTimeout):
+		if r.cancel != nil {
+			r.cancel()
+		}
+	}
 }
 
 // Enqueue is non-blocking: a full queue drops the new event instead of
 // making the ingestion request wait on a slow remote.
 func (r *Relay) Enqueue(projectID int64, body []byte, auth string, envelope bool) {
-	if r == nil || r.closed.Load() || len(body) == 0 {
+	if r == nil || len(body) == 0 {
 		return
 	}
 	size := int64(len(body))
-	if size > r.maxBytes || r.queued.Add(size) > r.maxBytes {
-		if size <= r.maxBytes {
-			r.queued.Add(-size)
-		}
+	if size > r.maxBytes {
+		r.drop("queue full")
+		return
+	}
+	// mu guards the closed check and the send against Close closing
+	// the queue, so a send on a closed channel is impossible. The
+	// send is non-blocking, so holding mu cannot stall Close.
+	r.mu.Lock()
+	if r.closed.Load() {
+		r.mu.Unlock()
+		return
+	}
+	if r.queued.Add(size) > r.maxBytes {
+		r.queued.Add(-size)
+		r.mu.Unlock()
 		r.drop("queue full")
 		return
 	}
 	// body comes from a fresh readBody allocation and is not reused.
 	select {
 	case r.queue <- job{projectID: projectID, body: body, auth: auth, envelope: envelope}:
+		r.mu.Unlock()
 	default:
 		r.queued.Add(-size)
+		r.mu.Unlock()
 		r.drop("queue full")
 	}
 }
@@ -272,33 +364,73 @@ func (r *Relay) drop(reason string) {
 func (r *Relay) worker() {
 	defer r.wg.Done()
 	for j := range r.queue {
-		r.send(j)
+		func() {
+			defer func() {
+				if rec := recover(); rec != nil {
+					r.fail("panic", fmt.Errorf("panic: %v\n%s", rec, debug.Stack()))
+				}
+			}()
+			r.send(j)
+		}()
 		r.queued.Add(-int64(len(j.body)))
 	}
 }
 
-func (r *Relay) send(j job) {
-	cfg, err := r.store.Get(j.projectID)
+// resolveTarget returns the project's decrypted config and parsed target,
+// caching both, plus the SSRF validation result, for configCacheTTL so a
+// busy project does not pay a database read, a decrypt and a DNS lookup
+// per event. Save drops the entry when a DSN changes; the short TTL
+// bounds staleness for any other change. On a read or parse error the
+// returned stage names the failure for fail().
+func (r *Relay) resolveTarget(projectID int64) (resolvedTarget, string, error) {
+	r.cacheMu.Lock()
+	if entry, ok := r.cache[projectID]; ok && time.Now().Before(entry.expires) {
+		r.cacheMu.Unlock()
+		return entry.resolved, "", nil
+	}
+	r.cacheMu.Unlock()
+
+	cfg, err := r.store.Get(projectID)
 	if err != nil {
-		r.fail("read config", err)
+		return resolvedTarget{}, "read config", err
+	}
+	resolved := resolvedTarget{cfg: cfg}
+	if cfg.HasDSN {
+		target, err := ParseTarget(cfg.DSN)
+		if err != nil {
+			return resolvedTarget{}, "parse config", err
+		}
+		resolved.target = target
+		// The guard is applied again at send time so a host that changed to a
+		// private address since Save is not contacted (the opt-in still wins).
+		if !r.store.allowPrivate {
+			resolved.validationErr = webhooks.ValidateRemoteURL(target.BaseURL, "forwarding DSN")
+		}
+	}
+	r.cacheMu.Lock()
+	if r.cache == nil {
+		r.cache = make(map[int64]cachedTarget)
+	}
+	r.cache[projectID] = cachedTarget{resolved: resolved, expires: time.Now().Add(configCacheTTL)}
+	r.cacheMu.Unlock()
+	return resolved, "", nil
+}
+
+func (r *Relay) send(j job) {
+	resolved, stage, err := r.resolveTarget(j.projectID)
+	if err != nil {
+		r.fail(stage, err)
 		return
 	}
+	cfg := resolved.cfg
 	if !cfg.HasDSN {
 		return
 	}
-	target, err := ParseTarget(cfg.DSN)
-	if err != nil {
-		r.fail("parse config", err)
+	if resolved.validationErr != nil {
+		r.fail("ssrf guard", resolved.validationErr)
 		return
 	}
-	// The guard is applied again at send time so a host that changed to a
-	// private address since Save is not contacted (the opt-in still wins).
-	if !r.store.allowPrivate {
-		if err := webhooks.ValidateRemoteURL(target.BaseURL, "forwarding DSN"); err != nil {
-			r.fail("ssrf guard", err)
-			return
-		}
-	}
+	target := resolved.target
 
 	path := "/api/" + target.ProjectID + "/store/"
 	body := j.body
@@ -309,7 +441,11 @@ func (r *Relay) send(j job) {
 		contentType = "application/x-sentry-envelope"
 	}
 
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, target.BaseURL+path, bytes.NewReader(body))
+	ctx := r.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.BaseURL+path, bytes.NewReader(body))
 	if err != nil {
 		r.fail("build request", err)
 		return
