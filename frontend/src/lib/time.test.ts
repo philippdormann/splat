@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { get } from "svelte/store";
-import { clock24h, formatChartLabel, formatChartTooltip, formatLocal, localeUses24h } from "./time";
+import { clock24h, formatChartLabel, formatChartTooltip, formatInTimeZone, formatLocal, localeUses24h } from "./time";
 
 process.env.TZ = "UTC";
 
@@ -40,6 +40,38 @@ describe("formatLocal", () => {
 
   it("passes invalid input through", () => {
     expect(formatLocal("not-a-date", true, "en-US")).toBe("not-a-date");
+  });
+});
+
+describe("formatInTimeZone", () => {
+  const iso = "2026-10-27T15:05:00Z";
+
+  it("honours an explicit 24-hour preference in the given zone", () => {
+    const out = formatInTimeZone(iso, "UTC", true, "en-US");
+    expect(out).toContain("15:05");
+    expect(out).not.toContain("PM");
+  });
+
+  it("honours an explicit 12-hour preference in the given zone", () => {
+    const out = formatInTimeZone(iso, "UTC", false, "en-US");
+    expect(out).toContain("3:05");
+    expect(out).toContain("PM");
+  });
+
+  it("falls back to the locale when unset", () => {
+    const us = formatInTimeZone(iso, "UTC", null, "en-US");
+    expect(us).toContain("3:05");
+    expect(us).toContain("PM");
+    expect(formatInTimeZone(iso, "UTC", null, "de-DE")).toContain("15:05");
+  });
+
+  it("converts to the monitor zone, not the viewer zone", () => {
+    // 15:05 UTC is 11:05 in New York (EDT, UTC-4 on this date).
+    expect(formatInTimeZone(iso, "America/New_York", true, "en-US")).toContain("11:05");
+  });
+
+  it("passes invalid input through", () => {
+    expect(formatInTimeZone("not-a-date", "UTC", true, "en-US")).toBe("not-a-date");
   });
 });
 

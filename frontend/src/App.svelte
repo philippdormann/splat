@@ -70,6 +70,15 @@
   let path = cleanPath(window.location.pathname);
   let search = window.location.search;
   let sidebarOpen = false;
+  // The sidebar is only translate-hidden below md (at md+ it is sticky and
+  // always visible via md:translate-x-0, regardless of sidebarOpen). Track
+  // that breakpoint so `inert` applies exactly when it is visually hidden —
+  // gating on !sidebarOpen alone would inert the desktop sidebar.
+  const viewportMq = window.matchMedia("(max-width: 767px)");
+  let isMobile = viewportMq.matches;
+  function onViewportChange(e: MediaQueryListEvent) {
+    isMobile = e.matches;
+  }
   let paletteOpen = false;
   let shortcutsOpen = false;
   let gPending = false;
@@ -168,6 +177,7 @@
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const onChange = (e: MediaQueryListEvent) => applyTheme(e);
     mq.addEventListener("change", onChange);
+    viewportMq.addEventListener("change", onViewportChange);
     window.addEventListener("beforeinstallprompt", onBeforeInstallPrompt);
     window.addEventListener("appinstalled", onAppInstalled);
     window.addEventListener("popstate", () => {
@@ -184,6 +194,7 @@
 
   onDestroy(() => {
     clearTimeout(gTimer);
+    viewportMq.removeEventListener("change", onViewportChange);
     window.removeEventListener("beforeinstallprompt", onBeforeInstallPrompt);
     window.removeEventListener("appinstalled", onAppInstalled);
   });
@@ -293,7 +304,7 @@
     {#if sidebarOpen}
       <button aria-label="Close menu" class="fixed inset-0 z-10 bg-black/50 md:hidden" on:click={() => (sidebarOpen = false)}></button>
     {/if}
-    <aside class={`fixed inset-y-0 left-0 z-20 flex w-60 flex-col overflow-hidden border-r border-zinc-800 bg-zinc-950 p-4 text-zinc-200 transition-transform md:sticky md:top-0 md:h-screen md:shrink-0 md:translate-x-0 ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}`}>
+    <aside inert={isMobile && !sidebarOpen} aria-hidden={isMobile && !sidebarOpen ? true : undefined} class={`fixed inset-y-0 left-0 z-20 flex w-60 flex-col overflow-hidden border-r border-zinc-800 bg-zinc-950 p-4 text-zinc-200 transition-transform md:sticky md:top-0 md:h-screen md:shrink-0 md:translate-x-0 ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}`}>
       <div class="mb-4 flex shrink-0 items-center gap-2"><img src={logoUrl} alt="Splat" class="h-10 w-auto shrink-0 object-contain" /></div>
       <nav class="min-h-0 flex-1 space-y-1 overflow-y-auto">
         <a href="/" class={navClass(path === "/")} on:click|preventDefault={() => navigate("/")}><LayoutDashboard class="h-4 w-4" /> Dashboard</a>

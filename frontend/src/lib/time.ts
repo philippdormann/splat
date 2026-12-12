@@ -51,6 +51,21 @@ export function formatLocal(iso: string, pref: boolean | null = get(clock24h), l
   return d.toLocaleString(locale, { hour12: !uses24h(pref, locale) });
 }
 
+// Like formatLocal but in an explicit IANA time zone (e.g. a cron monitor's
+// own zone) instead of the viewer's. Same clock24h/locale rules; an empty
+// zone falls back to the viewer's zone. Throws on an invalid zone — callers
+// that accept user-entered zones should catch and fall back.
+export function formatInTimeZone(iso: string, timeZone: string, pref: boolean | null = get(clock24h), locale?: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return new Intl.DateTimeFormat(locale, {
+    timeZone: timeZone || undefined,
+    dateStyle: "medium",
+    timeStyle: "short",
+    hour12: !uses24h(pref, locale),
+  }).format(d);
+}
+
 // Bucket labels from the API are "YYYY-MM-DD HH:MM" (or date-only for wide
 // ranges). Keep the existing compact "MM-DD HH:MM" shape, but render the
 // hour in the signed-in user's format too.

@@ -102,6 +102,12 @@
   let ruleBusy = false;
   let ruleSnapshot = "";
   let resetPwBusy = false;
+  let keyBusy = false;
+  let userBusy = false;
+  let ssoUserBusy = false;
+  let teamBusy = false;
+  let teamMemberBusy: Record<number, boolean> = {};
+  let teamProjectBusy: Record<number, boolean> = {};
   let retentionDefaultsSnapshot = "";
   let retentionProjectSnapshot = "";
   let auditEntries: AuditLogEntry[] = [];
@@ -498,25 +504,33 @@
 
   async function createKey(e: Event) {
     e.preventDefault();
-    let expires = newKey.expiresAt.trim();
-    // Accept a plain date as shorthand for midnight UTC.
-    if (/^\d{4}-\d{2}-\d{2}$/.test(expires)) expires += "T00:00:00Z";
-    const perms = newKey.pluginPermissions
-      .split(",")
-      .map((p) => p.trim())
-      .filter(Boolean);
-    const k = await api.createAPIKey({
-      name: newKey.name,
-      projectId: newKey.projectId,
-      scopes: newKey.scopes,
-      pluginPermissions: perms,
-      expiresAt: expires || undefined,
-    });
-    freshSecret = k.secret ?? "";
-    keys = await api.apiKeys();
-    showNewKey = false;
-    newKey = { name: "", projectId: null, scopes: ["read"], pluginPermissions: "", expiresAt: "" };
-    toast.success("API key created — copy the secret now, it will never be shown again.");
+    if (keyBusy) return;
+    keyBusy = true;
+    try {
+      let expires = newKey.expiresAt.trim();
+      // Accept a plain date as shorthand for midnight UTC.
+      if (/^\d{4}-\d{2}-\d{2}$/.test(expires)) expires += "T00:00:00Z";
+      const perms = newKey.pluginPermissions
+        .split(",")
+        .map((p) => p.trim())
+        .filter(Boolean);
+      const k = await api.createAPIKey({
+        name: newKey.name,
+        projectId: newKey.projectId,
+        scopes: newKey.scopes,
+        pluginPermissions: perms,
+        expiresAt: expires || undefined,
+      });
+      freshSecret = k.secret ?? "";
+      keys = await api.apiKeys();
+      showNewKey = false;
+      newKey = { name: "", projectId: null, scopes: ["read"], pluginPermissions: "", expiresAt: "" };
+      toast.success("API key created — copy the secret now, it will never be shown again.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not create API key.");
+    } finally {
+      keyBusy = false;
+    }
   }
 
   async function rotateKey(id: number) {
@@ -572,6 +586,8 @@
 
   async function createUser(e: Event) {
     e.preventDefault();
+    if (userBusy) return;
+    userBusy = true;
     try {
       await api.createUser(newUser);
       newUser = { username: "", password: "", role: "member", email: "" };
@@ -580,11 +596,15 @@
       toast.success("User created.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not create user.");
+    } finally {
+      userBusy = false;
     }
   }
 
   async function createSSOUser(e: Event) {
     e.preventDefault();
+    if (ssoUserBusy) return;
+    ssoUserBusy = true;
     try {
       await api.createSSOUser({ ...newSSOUser, subject: newSSOUser.subject.trim() || undefined });
       newSSOUser = { username: "", email: "", role: "member", subject: "" };
@@ -592,6 +612,8 @@
       toast.success("SSO account created. It can sign in on its first SSO login.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not create SSO account.");
+    } finally {
+      ssoUserBusy = false;
     }
   }
 
@@ -703,17 +725,6 @@
       toast.error(err instanceof Error ? err.message : "Could not create invite.");
     } finally {
       inviteBusy = false;
-    }
-  }
-
-  async function copyInvite(token: string) {
-    const link = `${window.location.origin}/invite/${token}`;
-    try {
-      await navigator.clipboard.writeText(link);
-      toast.success("Invite link copied.");
-    } catch {
-      inviteLink = link;
-      toast.info("Copy this link:", { description: link });
     }
   }
 
@@ -940,6 +951,8 @@
 
   async function createTeam(e: Event) {
     e.preventDefault();
+    if (teamBusy) return;
+    teamBusy = true;
     try {
       await api.createTeam(newTeam);
       newTeam = { name: "", slug: "" };
@@ -948,6 +961,8 @@
       toast.success("Team created.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not create team.");
+    } finally {
+      teamBusy = false;
     }
   }
 
@@ -966,13 +981,16 @@
 
   async function addTeamMember(teamId: number) {
     const userId = teamAddUser[teamId];
-    if (!userId) return;
+    if (!userId || teamMemberBusy[teamId]) return;
+    teamMemberBusy = { ...teamMemberBusy, [teamId]: true };
     try {
       await api.addTeamMember(teamId, userId);
       await reloadUsersTeams();
       toast.success("Member added.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not add member.");
+    } finally {
+      teamMemberBusy = { ...teamMemberBusy, [teamId]: false };
     }
   }
 
@@ -991,13 +1009,16 @@
 
   async function grantTeamProject(teamId: number) {
     const projectId = teamAddProject[teamId];
-    if (!projectId) return;
+    if (!projectId || teamProjectBusy[teamId]) return;
+    teamProjectBusy = { ...teamProjectBusy, [teamId]: true };
     try {
       await api.grantTeamProject(teamId, projectId);
       await reloadUsersTeams();
       toast.success("Project granted.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not grant project.");
+    } finally {
+      teamProjectBusy = { ...teamProjectBusy, [teamId]: false };
     }
   }
 
@@ -1416,7 +1437,7 @@
                 </div>
               </div>
               <div class="flex gap-2">
-                <Button type="submit" size="sm">Create key</Button>
+                <Button type="submit" size="sm" disabled={keyBusy}>{keyBusy ? "Creating…" : "Create key"}</Button>
                 <Button size="sm" variant="outline" on:click={() => (showNewKey = false)}>Cancel</Button>
               </div>
             </form>
@@ -1468,7 +1489,7 @@
           </select>
         </div>
         <div class="flex-1 space-y-1"><label class="text-xs font-bold uppercase tracking-widest text-muted-foreground" for="sso-subject">Subject (optional)</label><Input id="sso-subject" bind:value={newSSOUser.subject} placeholder="exact sub claim" autocomplete="off" /></div>
-        <Button type="submit"><UserPlus class="size-4" /> Create SSO account</Button>
+        <Button type="submit" disabled={ssoUserBusy}><UserPlus class="size-4" /> {ssoUserBusy ? "Creating…" : "Create SSO account"}</Button>
       </form>
       </CardUI.Content>
     </CardUI.Root>
@@ -1548,11 +1569,11 @@
     <CardUI.Root class="gap-0 py-4">
       <CardUI.Header>
         <CardUI.Title>Pending invitations</CardUI.Title>
-        <CardUI.Description>Links expire after 48 hours and work once.</CardUI.Description>
+        <CardUI.Description>Links expire after 48 hours and work once. An invite link is shown only when the invite is created and cannot be recovered later — revoke and re-create it if lost.</CardUI.Description>
       </CardUI.Header>
       <CardUI.Content>
       {#if invitations.filter((i) => i.status === "pending").length === 0}
-        <div class="flex items-center gap-3"><Mail class="size-5 shrink-0 text-muted-foreground" /><p class="text-sm text-muted-foreground">No pending invites. New invites appear here for copy or revoke.</p></div>
+        <div class="flex items-center gap-3"><Mail class="size-5 shrink-0 text-muted-foreground" /><p class="text-sm text-muted-foreground">No pending invites. New invites appear here for revoke.</p></div>
       {:else}
         <ul class="max-h-64 space-y-2 overflow-y-auto pr-1">
           {#each invitations.filter((i) => i.status === "pending") as inv}
@@ -1560,7 +1581,6 @@
               <div class="min-w-0"><p class="truncate text-sm font-medium">{inv.email} <span class="font-mono text-xs text-muted-foreground">({inv.username})</span></p>
               <p class="text-xs text-muted-foreground">expires {formatRelative(inv.expiresAt, $now)} · <span class={`rounded px-1.5 py-0.5 text-[11px] font-medium ${roleBadge(inv.role)}`}>{inv.role}</span></p></div>
               <span class="flex shrink-0 gap-1">
-                <Button size="sm" variant="outline" on:click={() => copyInvite(inv.token)} aria-label={`Copy invite for ${inv.email}`}><Copy class="size-4" /></Button>
                 <Button size="sm" variant="outline" on:click={() => revokeInvite(inv.token, inv.email)} aria-label={`Revoke invite for ${inv.email}`}><X class="size-4" /></Button>
               </span>
             </li>
@@ -1604,7 +1624,7 @@
                       <option value={null}>Add member…</option>
                       {#each users.filter((u) => !t.memberIds.includes(u.id)) as u}<option value={u.id}>{u.username}</option>{/each}
                     </select>
-                    <Button size="sm" variant="outline" on:click={() => addTeamMember(t.id)}>Add</Button>
+                    <Button size="sm" variant="outline" disabled={!teamAddUser[t.id] || teamMemberBusy[t.id]} on:click={() => addTeamMember(t.id)}>{teamMemberBusy[t.id] ? "Adding…" : "Add"}</Button>
                   </div>
                 </div>
                 <div class="mt-2">
@@ -1624,7 +1644,7 @@
                       <option value={null}>Grant project…</option>
                       {#each projects.filter((p) => !t.projectIds.includes(p.id)) as p}<option value={p.id}>{p.name}</option>{/each}
                     </select>
-                    <Button size="sm" variant="outline" on:click={() => grantTeamProject(t.id)}>Grant</Button>
+                    <Button size="sm" variant="outline" disabled={!teamAddProject[t.id] || teamProjectBusy[t.id]} on:click={() => grantTeamProject(t.id)}>{teamProjectBusy[t.id] ? "Granting…" : "Grant"}</Button>
                   </div>
                 </div>
               </div>
@@ -1641,7 +1661,7 @@
                 <div class="space-y-1"><label class="text-xs" for="slug-optional-25">Slug (optional)</label><Input id="slug-optional-25" bind:value={newTeam.slug} placeholder="backend" autocomplete="off" /></div>
               </div>
               <div class="flex gap-2">
-                <Button type="submit" size="sm">Create team</Button>
+                <Button type="submit" size="sm" disabled={teamBusy}>{teamBusy ? "Creating…" : "Create team"}</Button>
                 <Button size="sm" variant="outline" on:click={() => (showNewTeam = false)}>Cancel</Button>
               </div>
             </form>

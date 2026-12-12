@@ -75,7 +75,7 @@
       // Normalize a hand-typed slug the same way the auto slug is built.
       if (slugManual) slug = slugify(slug);
       const created = await api.createProject({ name, slug, defaultEnvironment, platform, retentionDays });
-      navigate(`/projects/${created.project.id}`);
+      navigate(`/projects/${created.project.id}?tab=setup`);
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : "Could not create project.";
       // A taken slug belongs on its own field: hand a read-only slug over
@@ -237,7 +237,7 @@
       <Button type="submit" disabled={busy} class="mt-5 hidden w-full lg:flex">
         {#if busy}<LoaderCircle class="mr-2 h-4 w-4 animate-spin" /> Creating…{:else}Create project{/if}
       </Button>
-      <p class="mt-3 hidden text-xs text-muted-foreground lg:block">Next: copy the DSN from the project page.</p>
+      <p class="mt-3 hidden text-xs text-muted-foreground lg:block">Next: install the SDK from the setup snippet, then copy the DSN from Overview.</p>
       </Card.Content>
     </Card.Root>
 

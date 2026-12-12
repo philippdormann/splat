@@ -100,8 +100,9 @@
   // Deep routes (/projects/6/logs) win over ?tab=, which wins over the
   // persisted tab — every project view stays linkable either way.
   const forcedTab = [initialTab, urlTab].find((t) => t && ptabIds.includes(t));
-  let ptab = forcedTab ?? loadPersisted<string>("splat.project.tab", "overview", isStringIn(ptabIds));
-  $: savePersisted("splat.project.tab", ptab);
+  const ptabKey = `splat.project.${id}.tab`;
+  let ptab = forcedTab ?? loadPersisted<string>(ptabKey, "overview", isStringIn(ptabIds));
+  $: savePersisted(ptabKey, ptab);
   $: replaceQuery({ tab: ptab === "overview" ? null : ptab });
   $: visiblePtabs = ptabs.filter((t) => !t.adminOnly || isAdmin);
   $: if (!visiblePtabs.some((t) => t.id === ptab)) ptab = "overview";
@@ -645,9 +646,12 @@
     <ProjectOverview projectId={id} {navigate} />
         {:else if ptab === "setup"}
     <CardUI.Root class="gap-0">
-      <CardUI.Header>
-        <CardUI.Title>Setup — {data.platformLabel}</CardUI.Title>
-        <CardUI.Description>{data.platformInstall}</CardUI.Description>
+      <CardUI.Header class="flex-row items-start justify-between gap-2">
+        <div>
+          <CardUI.Title>Setup — {data.platformLabel}</CardUI.Title>
+          <CardUI.Description>{data.platformInstall}</CardUI.Description>
+        </div>
+        <Button size="sm" variant="outline" class="shrink-0" aria-label="Copy setup snippet" on:click={() => data && copy(data.platformSnippet)}><Copy class="h-4 w-4" /> Copy</Button>
       </CardUI.Header>
       <CardUI.Content>
         <pre class="overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs">{data.platformSnippet}</pre>

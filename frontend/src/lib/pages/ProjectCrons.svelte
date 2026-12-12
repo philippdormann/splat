@@ -10,6 +10,7 @@
   import Dialog from "$lib/components/Dialog.svelte";
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import { toast } from "svelte-sonner";
+  import { clock24h, formatInTimeZone } from "$lib/time";
   import { Timer, TriangleAlert, Plus, Pencil, Trash2, BellOff, Bell, History } from "lucide-svelte";
 
   export let projectId: string;
@@ -25,6 +26,7 @@
   let deleting = false;
   let historyFor: number | null = null;
   let checkins: CronCheckIn[] = [];
+  let mutingId: number | null = null;
 
   let form = {
     slug: "", name: "", scheduleType: "crontab", scheduleValue: "0 * * * *",
@@ -119,6 +121,8 @@
   }
 
   async function toggleMute(m: CronMonitor) {
+    if (mutingId !== null) return;
+    mutingId = m.id;
     try {
       const muted = !!m.mutedUntil && new Date(m.mutedUntil).getTime() > Date.now();
       await api.muteCron(projectId, m.id, muted ? 0 : 60);
@@ -126,6 +130,8 @@
       toast.success(muted ? "Monitor unmuted." : "Monitor muted for 60 minutes.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not update mute.");
+    } finally {
+      mutingId = null;
     }
   }
 
@@ -145,9 +151,7 @@
   function formatNext(iso: string, tz: string): string {
     if (!iso) return "—";
     try {
-      return new Intl.DateTimeFormat("en-GB", {
-        timeZone: tz || "UTC", dateStyle: "medium", timeStyle: "short",
-      }).format(new Date(iso));
+      return formatInTimeZone(iso, tz, $clock24h);
     } catch {
       return iso;
     }
@@ -235,7 +239,7 @@
                   <div class="flex justify-end gap-1">
                     <Button size="icon" variant="ghost" aria-label="Edit monitor" on:click={() => openEdit(m)}><Pencil class="h-4 w-4" /></Button>
                     <Button size="icon" variant="ghost" aria-label="History" on:click={() => toggleHistory(m)}><History class="h-4 w-4" /></Button>
-                    <Button size="icon" variant="ghost" aria-label={m.mutedUntil ? "Unmute monitor" : "Mute monitor"} on:click={() => toggleMute(m)}>
+                    <Button size="icon" variant="ghost" disabled={mutingId === m.id} aria-label={m.mutedUntil ? "Unmute monitor" : "Mute monitor"} on:click={() => toggleMute(m)}>
                       {#if m.mutedUntil && new Date(m.mutedUntil).getTime() > Date.now()}<BellOff class="h-4 w-4" />{:else}<Bell class="h-4 w-4" />{/if}
                     </Button>
                     <Button size="icon" variant="ghost" aria-label="Delete monitor" on:click={() => { confirmDelete = m; confirmOpen = true; }}><Trash2 class="h-4 w-4 text-destructive" /></Button>

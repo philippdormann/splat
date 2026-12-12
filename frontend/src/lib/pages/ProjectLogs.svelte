@@ -15,6 +15,7 @@
   export let projectId: string;
   export let navigate: (path: string) => void;
 
+  const LOG_LIMIT = 100;
   const levels = ["", "trace", "debug", "info", "warn", "error", "fatal"];
   let level = loadPersisted<string>("splat.projectLogs.level", "", isString);
   let environment = loadPersisted<string>("splat.projectLogs.environment", "", isString);
@@ -49,7 +50,7 @@
         environment: environment || undefined,
         q: query.trim() || undefined,
         attributes: attributes.trim() || undefined,
-        limit: 100,
+        limit: LOG_LIMIT,
       });
       rememberEnvironments(entries);
     } catch (e) {
@@ -156,6 +157,9 @@
           </div>
         {/each}
       </div>
+      {#if entries.length >= LOG_LIMIT}
+        <p class="text-xs text-muted-foreground">Showing latest {LOG_LIMIT} — refine filters to narrow results.</p>
+      {/if}
     {/if}
   </div>
   </Card.Content>
