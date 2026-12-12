@@ -23,7 +23,7 @@ func (s *Server) apiStorageSummary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"bytes": sum.Bytes, "events_rows": sum.EventsRows,
 		"transactions_rows": sum.TransactionsRows, "logs_rows": sum.LogsRows,
-		"source_maps": map[string]any{"file_count": sum.SourceMapFiles, "total_bytes": sum.SourceMapBytes},
+		"source_maps":    map[string]any{"file_count": sum.SourceMapFiles, "total_bytes": sum.SourceMapBytes},
 		"frees_estimate": sum.FreesEstimate,
 	})
 }
