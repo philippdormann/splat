@@ -25,7 +25,8 @@ saved views, bulk triage and merge, with per-issue trend sparklines.
 
 **Issue detail** — stack trace with source context and captured locals, the
 correlated trace, tags, contexts, breadcrumbs, event history and operator notes;
-resolve (optionally pinned to the next release), ignore, mute or reopen from here.
+resolve (optionally pinned to the next release, the current release, or a
+release you name), ignore, mute or reopen from here.
 
 ![Splat issue detail](docs/screenshot-issue.png)
 
@@ -504,7 +505,10 @@ A resolved issue that sees a new occurrence flips back to `unresolved`
 ignoring it. A muted issue stays silent while counting events unless its
 mute expiry passes. Resolving "in the next release" pins the resolve to
 the current release: same-release events keep it resolved, a different
-release reopens it.
+release reopens it. The issue page also offers "Resolve in current
+release" (pins to the issue's latest release) and "Resolve in another
+release…" (pins to a named release); both reopen only when the bug
+appears in a later release, and the release shows under the issue status.
 
 ## Dashboard
 

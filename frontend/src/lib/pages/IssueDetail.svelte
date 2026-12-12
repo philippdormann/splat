@@ -29,8 +29,20 @@
   let muteFor = loadPersisted<string>("splat.issue.muteFor", "forever", isString);
   $: savePersisted("splat.issue.muteFor", muteFor);
   let muteCount = 50;
-  let pendingAction: "resolved" | "resolved-next" | "ignored" | "muted" | "unresolved" | null = null;
+  let pendingAction: "resolved" | "resolved-next" | "resolved-current" | "resolved-custom" | "ignored" | "muted" | "unresolved" | null = null;
   let actionBusy = false;
+  let resolveRelease = "";
+  let releaseOptions: string[] | null = null;
+
+  async function loadReleaseOptions() {
+    if (releaseOptions || !data) return;
+    try {
+      const rels = await api.projectReleases(data.project.id);
+      releaseOptions = rels.map((r) => r.release).filter(Boolean);
+    } catch {
+      releaseOptions = []; // free-text entry still works
+    }
+  }
   let selectedEvent: string | null = queryParam(urlSearch, "event");
   let showRaw = false;
   let copiedRaw = false;
@@ -298,6 +310,8 @@
     const doneMessages: Record<string, string> = {
       resolved: "Issue resolved.",
       "resolved-next": "Resolved in next release.",
+      "resolved-current": "Resolved in current release.",
+      "resolved-custom": "Resolved in the chosen release.",
       ignored: "Issue ignored.",
       muted: "Issue muted.",
       unresolved: "Issue reopened.",
@@ -323,6 +337,21 @@
         }
       } else if (pendingAction === "resolved-next") {
         await api.setIssueStatus(id, "resolved", { statusDetails: { inNextRelease: true } });
+      } else if (pendingAction === "resolved-current") {
+        if (!data?.issue.release) {
+          toast.error("This issue has no release to pin to.");
+          actionBusy = false;
+          return;
+        }
+        await api.setIssueStatus(id, "resolved", { statusDetails: { inRelease: data.issue.release } });
+      } else if (pendingAction === "resolved-custom") {
+        const release = resolveRelease.trim();
+        if (!release) {
+          toast.error("Enter a release version.");
+          actionBusy = false;
+          return;
+        }
+        await api.setIssueStatus(id, "resolved", { statusDetails: { inRelease: release } });
       } else {
         await api.setIssueStatus(id, pendingAction);
       }
@@ -340,6 +369,8 @@
   const actionCopy: Record<string, { title: string; description: string; label: string }> = {
     resolved: { title: "Resolve issue?", description: "New occurrences will reopen it.", label: "Resolve" },
     "resolved-next": { title: "Resolve in next release?", description: "Stays resolved for the current and older releases and reopens automatically if the bug appears in a later release.", label: "Resolve in next release" },
+    "resolved-current": { title: "Resolve in current release?", description: "Pins the resolve to this issue's latest release. It stays resolved while the bug appears only in that or older releases, and reopens automatically if it appears in a later one.", label: "Resolve in current release" },
+    "resolved-custom": { title: "Resolve in another release?", description: "Pins the resolve to the release you name. It stays resolved while the bug appears only in that or older releases, and reopens automatically if it appears in a later one.", label: "Resolve in that release" },
     ignored: { title: "Ignore issue?", description: "The issue stays ignored permanently — new occurrences will not reopen it and it will not notify.", label: "Ignore" },
     muted: { title: "Mute issue?", description: "Muted issues keep counting events but never reopen and never notify. A timed mute lifts automatically.", label: "Mute" },
     unresolved: { title: "Reopen issue?", description: "The issue returns to unresolved and can notify again.", label: "Reopen" },
@@ -483,6 +514,8 @@
         <Button size="sm" variant="outline" class="border-green-600/50 text-green-700 hover:bg-green-50 dark:border-green-500/40 dark:text-green-400 dark:hover:bg-green-950" on:click={() => (pendingAction = "resolved")}><Check class="h-3.5 w-3.5" /> Resolve</Button>
         {#if nextQueueId !== null}<Button size="sm" variant="outline" class="border-green-600/50 text-green-700 hover:bg-green-50 dark:border-green-500/40 dark:text-green-400 dark:hover:bg-green-950" disabled={actionBusy} title="Resolve and advance to the next issue in the list" on:click={resolveAndNext}><Check class="h-3.5 w-3.5" /> Resolve & next</Button>{/if}
         <Button size="sm" variant="outline" class="border-green-600/50 text-green-700 hover:bg-green-50 dark:border-green-500/40 dark:text-green-400 dark:hover:bg-green-950" title="Resolve, but reopen automatically if the bug appears in a later release" on:click={() => (pendingAction = "resolved-next")}><CalendarClock class="h-3.5 w-3.5" /> Resolve in next release</Button>
+        {#if data.issue.release}<Button size="sm" variant="outline" class="border-green-600/50 text-green-700 hover:bg-green-50 dark:border-green-500/40 dark:text-green-400 dark:hover:bg-green-950" title={`Resolve pinned to ${data.issue.release}; reopens automatically if the bug appears in a later release`} on:click={() => (pendingAction = "resolved-current")}><Check class="h-3.5 w-3.5" /> Resolve in current release</Button>{/if}
+        <Button size="sm" variant="outline" class="border-green-600/50 text-green-700 hover:bg-green-50 dark:border-green-500/40 dark:text-green-400 dark:hover:bg-green-950" title="Resolve pinned to a release you name; reopens automatically if the bug appears in a later release" on:click={() => { resolveRelease = ""; void loadReleaseOptions(); pendingAction = "resolved-custom"; }}><CalendarClock class="h-3.5 w-3.5" /> Resolve in another release…</Button>
         <Button size="sm" variant="outline" class="text-muted-foreground" on:click={() => (pendingAction = "ignored")}><EyeOff class="h-3.5 w-3.5" /> Ignore</Button>
         {#if data.issue.status === "muted"}
           <Button size="sm" variant="outline" class="border-amber-600/50 text-amber-700 hover:bg-amber-50 dark:border-amber-500/40 dark:text-amber-400 dark:hover:bg-amber-950" on:click={() => (pendingAction = "unresolved")}><Bell class="h-3.5 w-3.5" /> Unmute</Button>
@@ -511,6 +544,20 @@
       onConfirm={confirmAction}
       onCancel={() => { if (!actionBusy) pendingAction = null; }}
     >
+      {#if pendingAction === "resolved-custom"}
+        <span class="mt-3 flex flex-wrap items-center gap-2">
+          <input
+            class="h-8 w-64 rounded-md border border-input bg-background px-2 font-mono text-sm"
+            list="resolve-release-options"
+            placeholder={data.issue.release || "app@1.2.3"}
+            bind:value={resolveRelease}
+            aria-label="Release to pin the resolve to"
+          />
+          <datalist id="resolve-release-options">
+            {#each releaseOptions ?? [] as rel}<option value={rel}></option>{/each}
+          </datalist>
+        </span>
+      {/if}
       {#if pendingAction === "muted"}
         <span class="mt-3 flex flex-wrap items-center gap-2">
           <select class="h-8 rounded-md border border-input bg-background px-2 text-xs" bind:value={muteFor} aria-label="Mute duration">
