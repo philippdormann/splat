@@ -968,7 +968,7 @@
       <form on:submit={saveQuotaDefaults} class="flex flex-wrap items-end gap-3">
         <div class="space-y-1"><label class="text-xs" for="events-per-hour-0-unlimited-1">Events per hour (0 = unlimited)</label><Input id="events-per-hour-0-unlimited-1" type="number" min="0" bind:value={quotaDefaults.defaultHourly} /></div>
         <div class="space-y-1"><label class="text-xs" for="events-per-day-0-unlimited-2">Events per day (0 = unlimited)</label><Input id="events-per-day-0-unlimited-2" type="number" min="0" bind:value={quotaDefaults.defaultDaily} /></div>
-        <Button type="submit" size="sm">Save</Button>
+        <Button type="submit">Save</Button>
       </form>
       </CardUI.Content>
     </CardUI.Root>
@@ -1302,7 +1302,7 @@
             <option value="admin">admin</option>
           </select>
         </div>
-        <Button type="submit" size="sm" disabled={inviteBusy}><UserPlus class="mr-1 size-4" /> {inviteBusy ? "Inviting…" : "Invite"}</Button>
+        <Button type="submit" disabled={inviteBusy}><UserPlus class="size-4" /> {inviteBusy ? "Inviting…" : "Invite"}</Button>
       </form>
       {#if inviteLink}
         <p class="mt-3 rounded-md bg-muted px-2 py-1.5 font-mono text-xs break-all">Share this link: {inviteLink}</p>
@@ -1327,7 +1327,7 @@
           </select>
         </div>
         <div class="flex-1 space-y-1"><label class="text-xs font-bold uppercase tracking-widest text-muted-foreground" for="sso-subject">Subject (optional)</label><Input id="sso-subject" bind:value={newSSOUser.subject} placeholder="exact sub claim" autocomplete="off" /></div>
-        <Button type="submit" size="sm"><UserPlus class="mr-1 size-4" /> Create SSO account</Button>
+        <Button type="submit"><UserPlus class="size-4" /> Create SSO account</Button>
       </form>
       </CardUI.Content>
     </CardUI.Root>
