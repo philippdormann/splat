@@ -7,6 +7,7 @@
   import Input from "$lib/components/input.svelte";
   import Button from "$lib/components/button.svelte";
   import { toast } from "svelte-sonner";
+  import { copyText } from "$lib/clipboard";
   import Badge from "$lib/components/badge.svelte";
   import Breadcrumb from "$lib/components/Breadcrumb.svelte";
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
@@ -533,9 +534,12 @@
     }
   }
 
-  function copy(text: string) {
-    navigator.clipboard.writeText(text);
-    toast.success("Copied to clipboard.");
+  async function copy(text: string) {
+    if (await copyText(text)) {
+      toast.success("Copied to clipboard.");
+    } else {
+      toast.error("Copy failed — select the text to copy manually.");
+    }
   }
 
   function viewIssues() {

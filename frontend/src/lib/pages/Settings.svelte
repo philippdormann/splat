@@ -7,6 +7,7 @@
   import Input from "$lib/components/input.svelte";
   import Button from "$lib/components/button.svelte";
   import { toast } from "svelte-sonner";
+  import { copyText } from "$lib/clipboard";
   import { loadPersisted, savePersisted, isStringIn } from "$lib/persisted";
   import { now, formatRelative } from "$lib/time";
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
@@ -573,9 +574,12 @@
     };
   }
 
-  function copySecret() {
-    navigator.clipboard.writeText(freshSecret);
-    toast.success("Secret copied to clipboard.");
+  async function copySecret() {
+    if (await copyText(freshSecret)) {
+      toast.success("Secret copied to clipboard.");
+    } else {
+      toast.error("Copy failed — select the secret above to copy manually.");
+    }
   }
 
   async function reloadUsersTeams() {

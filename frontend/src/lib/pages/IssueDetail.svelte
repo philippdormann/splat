@@ -17,6 +17,7 @@
   import { queryParam, replaceQuery } from "$lib/urlquery";
   import { dropFromQueue, readQueue } from "$lib/queue";
   import { clearContextActions, setContextActions } from "$lib/commandactions";
+  import { copyText } from "$lib/clipboard";
   import { formatLocal, clock24h } from "$lib/time";
   import { toast } from "svelte-sonner";
 
@@ -268,9 +269,12 @@
     }
   }
 
-  function copyRaw() {
+  async function copyRaw() {
     if (!data?.rawEvent) return;
-    navigator.clipboard.writeText(JSON.stringify(data.rawEvent, null, 2));
+    if (!(await copyText(JSON.stringify(data.rawEvent, null, 2)))) {
+      toast.error("Copy failed — select the JSON below to copy manually.");
+      return;
+    }
     copiedRaw = true;
     clearTimeout(copiedRawTimer);
     copiedRawTimer = setTimeout(() => (copiedRaw = false), 2000);
@@ -436,9 +440,12 @@
     navigate("/issues");
   }
 
-  function copyLink() {
-    navigator.clipboard.writeText(window.location.href);
-    toast.success("Link copied to clipboard.");
+  async function copyLink() {
+    if (await copyText(window.location.href)) {
+      toast.success("Link copied to clipboard.");
+    } else {
+      toast.error("Copy failed — copy the URL from the address bar.");
+    }
   }
 
   async function focusNoteInput() {
