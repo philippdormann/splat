@@ -45,6 +45,53 @@ func TestOpenIsIdempotent(t *testing.T) {
 	defer db2.Close()
 }
 
+// TestOpenPostgresMigrations runs the Postgres migration tree against a
+// real server (SPLAT_TEST_DATABASE_URL, see the postgres CI job) and
+// asserts it lands at the same schema version as SQLite. This is the
+// only Postgres coverage in the suite; the store tests still run on
+// SQLite unless they grow a driver switch.
+func TestOpenPostgresMigrations(t *testing.T) {
+	url := os.Getenv("SPLAT_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("SPLAT_TEST_DATABASE_URL not set")
+	}
+	sqliteDB, err := Open(filepath.Join(t.TempDir(), "parity.db"))
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	var sqliteCount int
+	if err := sqliteDB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&sqliteCount); err != nil {
+		t.Fatalf("sqlite migration count: %v", err)
+	}
+	sqliteDB.Close()
+
+	db, err := OpenPostgres(url)
+	if err != nil {
+		t.Fatalf("open postgres: %v", err)
+	}
+	for _, table := range []string{"projects", "issues", "events", "sessions", "integrations", "notification_queue", "span_descriptions"} {
+		var exists bool
+		if err := db.QueryRow(`SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = ?)`, table).Scan(&exists); err != nil || !exists {
+			t.Fatalf("postgres table %q missing (exists=%v err=%v)", table, exists, err)
+		}
+	}
+	var pgCount int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&pgCount); err != nil {
+		t.Fatalf("postgres migration count: %v", err)
+	}
+	if pgCount != sqliteCount {
+		t.Fatalf("migration parity: postgres=%d sqlite=%d", pgCount, sqliteCount)
+	}
+	db.Close()
+
+	// Reopen must be idempotent on Postgres too.
+	db2, err := OpenPostgres(url)
+	if err != nil {
+		t.Fatalf("reopen postgres: %v", err)
+	}
+	db2.Close()
+}
+
 func TestNewDatabaseUsesIncrementalAutoVacuum(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.db")
 	db, err := Open(path)

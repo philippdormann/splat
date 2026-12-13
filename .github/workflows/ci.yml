@@ -34,3 +34,28 @@ jobs:
       - run: go vet ./...
       - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - run: cd frontend && bun audit --ignore GHSA-fc5q-39xc-vjpf
+
+  # The store suite runs on SQLite; this job exercises the Postgres
+  # migration tree (and its parity with the SQLite tree) against a real
+  # server, which otherwise gets no coverage at all.
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: pw
+          POSTGRES_DB: splat_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go test ./internal/database/ -run TestOpenPostgresMigrations -count=1 -v
+        env:
+          SPLAT_TEST_DATABASE_URL: postgres://postgres:pw@localhost:5432/splat_test?sslmode=disable
