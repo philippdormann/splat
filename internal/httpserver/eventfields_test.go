@@ -1,8 +1,13 @@
 package httpserver
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/philippdormann/splat/internal/events"
+	"github.com/philippdormann/splat/internal/issues"
 )
 
 func TestIsSensitiveKeyMatchesCommonSecretNames(t *testing.T) {
@@ -175,6 +180,40 @@ func renderAllFields(rv *requestView) string {
 		out += kv.Key + kv.Value
 	}
 	return out
+}
+
+func TestRawEventJSONRedactsCredentials(t *testing.T) {
+	event := &events.Event{
+		EventID:      "abc",
+		Timestamp:    time.Unix(0, 0).UTC(),
+		Message:      "boom",
+		RequestJSON:  `{"url":"http://h/x?token=qs-secret&ok=1","headers":{"Authorization":"Bearer top-secret","User-Agent":"UA"},"env":{"HTTP_COOKIE":"s=abc123","PATH":"/bin"}}`,
+		ExtraJSON:    `{"api_key":"key-secret","note":"visible"}`,
+		ContextsJSON: `{"trace":{"trace_id":"t1","auth_token":"ctx-secret"}}`,
+	}
+	iss := &issues.Issue{Level: "error"}
+	out := rawEventJSON(event, iss)
+	blob, _ := json.Marshal(out)
+	for _, secret := range []string{"top-secret", "s=abc123", "qs-secret", "key-secret", "ctx-secret"} {
+		if strings.Contains(string(blob), secret) {
+			t.Fatalf("secret %q leaked into raw event: %s", secret, blob)
+		}
+	}
+	for _, want := range []string{"visible", "UA", "/bin", "t1", "ok=1"} {
+		if !strings.Contains(string(blob), want) {
+			t.Fatalf("expected %q preserved in raw event: %s", want, blob)
+		}
+	}
+}
+
+func TestBuildRequestViewStripsURLQuery(t *testing.T) {
+	rv := buildRequestView(`{"url":"http://h/x?token=qs-secret","method":"GET"}`)
+	if rv == nil {
+		t.Fatal("expected a non-nil requestView")
+	}
+	if strings.Contains(rv.URL, "qs-secret") || rv.URL != "http://h/x" {
+		t.Fatalf("URL must not carry query values verbatim, got %q", rv.URL)
+	}
 }
 
 func TestBuildRequestViewReturnsNilWhenEmpty(t *testing.T) {

@@ -550,7 +550,7 @@ func (s *Server) apiIssueDetail(w http.ResponseWriter, r *http.Request) {
 			}
 			return s.SourceMaps.Resolve(issue.ProjectID, event.Release, file, line, col)
 		}),
-		"stacktraceJSON": stacktraceJSON,
+		"stacktraceJSON": redactedJSONString(stacktraceJSON),
 		"exception": func() any {
 			raw := strings.TrimSpace(stacktraceJSON)
 			if raw == "" || raw == "[]" || raw == "{}" {
@@ -565,7 +565,7 @@ func (s *Server) apiIssueDetail(w http.ResponseWriter, r *http.Request) {
 			if err := json.Unmarshal([]byte(raw), &v); err != nil {
 				return nil
 			}
-			return v
+			return redactRawValue(v)
 		}(),
 		"events": evJSON,
 		"latestEventId": func() any {
@@ -661,7 +661,8 @@ func issueTraceIDs(iss *issues.Issue, eventsList []*events.Event, selectedTraceI
 
 // rawEventJSON rebuilds the Sentry-shaped event document from stored
 // columns for debugging ("what did the SDK actually send?"). Stored JSON
-// columns pass through verbatim; empty ones are omitted.
+// columns pass through the same credential redaction as the typed views
+// (and, for request, the header allowlist); empty ones are omitted.
 func rawEventJSON(event *events.Event, issue *issues.Issue) map[string]any {
 	raw := func(s string) any {
 		s = strings.TrimSpace(s)
@@ -687,7 +688,7 @@ func rawEventJSON(event *events.Event, issue *issues.Issue) map[string]any {
 	}
 	if event.ExceptionType != "" || event.ExceptionValue != "" {
 		if ex := raw(string(sentryprotocol.CapExceptionFramesJSON([]byte(event.StacktraceJSON)))); ex != nil {
-			out["exception"] = ex
+			out["exception"] = redactRawValue(ex)
 		} else {
 			out["exception"] = map[string]any{
 				"values": []any{map[string]any{"type": event.ExceptionType, "value": event.ExceptionValue}},
@@ -713,7 +714,11 @@ func rawEventJSON(event *events.Event, issue *issues.Issue) map[string]any {
 			src = event.ContextsJSON
 		}
 		if v := raw(src); v != nil {
-			out[k] = v
+			if k == "request" {
+				out[k] = redactRequestRaw(v)
+			} else {
+				out[k] = redactRawValue(v)
+			}
 		}
 	}
 	if event.Culprit != "" {

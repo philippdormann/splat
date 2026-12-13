@@ -95,6 +95,10 @@ func displayVars(vars map[string]json.RawMessage) map[string]string {
 	}
 	out := make(map[string]string, len(vars))
 	for k, raw := range vars {
+		if isSensitiveKey(k) {
+			out[k] = "[redacted]"
+			continue
+		}
 		trimmed := strings.TrimSpace(string(raw))
 		if trimmed == "null" {
 			out[k] = "null"
@@ -169,7 +173,7 @@ func parseContexts(raw string) []contextView {
 		sort.Strings(keys)
 		cv := contextView{Name: name}
 		for _, k := range keys {
-			cv.Fields = append(cv.Fields, keyValue{Key: k, Value: fmt.Sprintf("%v", fields[k])})
+			cv.Fields = append(cv.Fields, keyValue{Key: k, Value: redactedValue(k, fmt.Sprintf("%v", fields[k]))})
 		}
 		out = append(out, cv)
 	}

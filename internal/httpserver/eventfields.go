@@ -217,6 +217,10 @@ func buildRequestView(raw string) *requestView {
 	rv := &requestView{Method: req.Method, URL: req.URL}
 	if p, err := url.Parse(req.URL); err == nil {
 		rv.Path = p.Path
+		// Query values are displayed separately (redacted where sensitive),
+		// so the URL itself must not carry them verbatim.
+		p.RawQuery = ""
+		rv.URL = p.String()
 	}
 	if req.QueryString != "" {
 		if values, err := url.ParseQuery(req.QueryString); err == nil {
@@ -245,6 +249,90 @@ func buildRequestView(raw string) *requestView {
 	rv.Env = sortedAnyMap(req.Env, true)
 	rv.Body = sortedAnyMap(dataAsMap(req.Data), true)
 	return rv
+}
+
+// redactRawValue walks a decoded JSON value and replaces every value whose
+// key looks sensitive with "[redacted]". It is the raw-payload counterpart
+// of sortedStringMap(redact=true): the reconstructed "what did the SDK
+// send" document must obey the same credential rules as the typed views,
+// or the redaction is defeated by a second copy of the same data.
+func redactRawValue(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, val := range t {
+			if isSensitiveKey(k) {
+				out[k] = "[redacted]"
+			} else {
+				out[k] = redactRawValue(val)
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, val := range t {
+			out[i] = redactRawValue(val)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+// redactRequestRaw applies the request-specific rules on top of the generic
+// walk: headers are allowlisted (not merely redacted by name, matching
+// buildRequestView) and sensitive query values are hidden in url and
+// query_string alike.
+func redactRequestRaw(v any) any {
+	m, ok := redactRawValue(v).(map[string]any)
+	if !ok {
+		return v
+	}
+	if headers, ok := m["headers"].(map[string]any); ok {
+		for k := range headers {
+			if !safeRequestHeaders[strings.ToLower(k)] {
+				delete(headers, k)
+			}
+		}
+	}
+	if rawURL, ok := m["url"].(string); ok {
+		if u, err := url.Parse(rawURL); err == nil {
+			q := u.Query()
+			for k := range q {
+				if isSensitiveKey(k) {
+					q.Set(k, "[redacted]")
+				}
+			}
+			u.RawQuery = q.Encode()
+			m["url"] = u.String()
+		}
+	}
+	if qs, ok := m["query_string"].(string); ok && qs != "" {
+		if values, err := url.ParseQuery(qs); err == nil {
+			for k := range values {
+				if isSensitiveKey(k) {
+					values.Set(k, "[redacted]")
+				}
+			}
+			m["query_string"] = values.Encode()
+		}
+	}
+	return m
+}
+
+// redactedJSONString parses a stored JSON document, redacts sensitive values,
+// and re-marshals it. Unparseable input yields "" so raw text never passes
+// through unexamined.
+func redactedJSONString(s string) string {
+	var v any
+	if err := json.Unmarshal([]byte(s), &v); err != nil {
+		return ""
+	}
+	b, err := json.Marshal(redactRawValue(v))
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 // dataAsMap handles the request body's two realistic shapes: a JSON object
