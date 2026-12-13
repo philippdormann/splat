@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
+	neturl "net/url"
 	"strings"
 	"time"
 
@@ -97,6 +99,13 @@ func (c *Client) sendTo(ctx context.Context, baseURL, botToken, chatID, text str
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
+		// url.Error embeds the full request URL - which contains the bot
+		// token - and callers persist/log this error. Surface only the
+		// underlying transport failure.
+		var ue *neturl.Error
+		if errors.As(err, &ue) {
+			return fmt.Errorf("telegram request: %w", ue.Err)
+		}
 		return fmt.Errorf("telegram request: %w", err)
 	}
 	defer resp.Body.Close()

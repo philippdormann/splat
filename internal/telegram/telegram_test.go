@@ -48,6 +48,21 @@ func TestSendRespectsTimeoutAndStatus(t *testing.T) {
 	}
 }
 
+func TestSendErrorDoesNotLeakBotToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	url := srv.URL
+	srv.Close()
+
+	c := &Client{httpClient: srv.Client()}
+	err := c.sendTo(context.Background(), url, "TOKENSECRET123", "chat", "hi")
+	if err == nil {
+		t.Fatal("expected transport error")
+	}
+	if strings.Contains(err.Error(), "TOKENSECRET123") {
+		t.Fatalf("bot token leaked into error: %v", err)
+	}
+}
+
 func TestSendRequiresConfig(t *testing.T) {
 	c := NewClient()
 	if err := c.Send(context.Background(), "", "", "hi"); err == nil {

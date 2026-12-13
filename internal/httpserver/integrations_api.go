@@ -18,6 +18,10 @@ func integrationJSON(in notifications.Integration) map[string]any {
 		creds[k] = v
 	}
 	// Mask secrets in responses; blank/• on write keeps the stored value.
+	// Webhook URLs are capability URLs - mask the path for every provider.
+	if u, _ := creds["url"].(string); u != "" {
+		creds["url"] = maskURL(u)
+	}
 	switch in.Provider {
 	case "telegram":
 		if tok, _ := creds["bot_token"].(string); tok != "" {
@@ -46,7 +50,7 @@ func integrationJSON(in notifications.Integration) map[string]any {
 	return map[string]any{
 		"id": in.ID, "name": in.Name, "provider": in.Provider,
 		"enabled": in.IsEnabled, "credentials": creds,
-		"failureCount": in.FailureCount, "lastFailure": in.LastFailure,
+		"failureCount": in.FailureCount, "lastFailure": scrubKnownSecrets(in.LastFailure, in.Credentials),
 	}
 }
 
@@ -101,6 +105,17 @@ func mergeCredentials(provider string, input map[string]any, stored map[string]a
 		if _, ok := out[k]; !ok {
 			out[k] = v
 		}
+	}
+	// Webhook URLs are capability credentials like tokens: blank or masked
+	// input keeps the stored URL (see integrationJSON/maskURL).
+	if _, has := input["url"]; has {
+		inURL, _ := input["url"].(string)
+		stURL, _ := stored["url"].(string)
+		v, err := mergeSecret(inURL, stURL)
+		if err != nil {
+			return nil, err
+		}
+		out["url"] = v
 	}
 	switch provider {
 	case "telegram":
@@ -329,6 +344,9 @@ func ruleJSON(r notifications.Rule) map[string]any {
 			}
 			override.ExtraHeaders = masked
 		}
+		if override.URL != "" {
+			override.URL = maskURL(override.URL)
+		}
 		links = append(links, map[string]any{
 			"integrationId": l.IntegrationID, "provider": l.Provider,
 			"integrationName": l.IntegrationName, "isEnabled": l.IsEnabled,
@@ -391,8 +409,13 @@ func mergeRoutingOverride(input, stored notifications.RoutingOverride) (notifica
 			out.ExtraHeaders[k] = st
 		}
 	}
-	// other fields pass through
+	// other fields pass through; a masked URL keeps the stored one
 	if input.URL == "" {
+		out.URL = stored.URL
+	} else if strings.Contains(input.URL, "•") {
+		if stored.URL == "" {
+			return notifications.RoutingOverride{}, fmt.Errorf("url mask with no stored value")
+		}
 		out.URL = stored.URL
 	}
 	if len(input.To) == 0 {

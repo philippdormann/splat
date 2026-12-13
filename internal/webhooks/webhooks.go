@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -214,19 +215,19 @@ func ValidateRemoteURL(rawURL, label string) error {
 // Send posts a pre-built JSON payload to a webhook URL. Callers handle
 // retry/backoff (see internal/notifications) - this is a single best-effort
 // attempt bounded by the client's timeout.
-func (c *Client) Send(ctx context.Context, url string, body []byte) error {
-	return c.SendWithHeaders(ctx, url, nil, body)
+func (c *Client) Send(ctx context.Context, targetURL string, body []byte) error {
+	return c.SendWithHeaders(ctx, targetURL, nil, body)
 }
 
 // SendWithHeaders is Send plus extra request headers (e.g. an HMAC
 // signature or authorization token for generic webhooks). Content-Type
 // stays application/json unless explicitly overridden; Host and
 // Content-Length are never taken from callers.
-func (c *Client) SendWithHeaders(ctx context.Context, url string, headers map[string]string, body []byte) error {
-	if url == "" {
+func (c *Client) SendWithHeaders(ctx context.Context, targetURL string, headers map[string]string, body []byte) error {
+	if targetURL == "" {
 		return fmt.Errorf("webhook not configured")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -240,6 +241,13 @@ func (c *Client) SendWithHeaders(ctx context.Context, url string, headers map[st
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
+		// url.Error embeds the full webhook URL, which is itself the
+		// credential, and callers persist/log this error. Surface only
+		// the underlying transport failure.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			return fmt.Errorf("webhook request: %w", ue.Err)
+		}
 		return fmt.Errorf("webhook request: %w", err)
 	}
 	defer resp.Body.Close()

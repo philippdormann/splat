@@ -7,6 +7,7 @@ package httpserver
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -230,4 +231,52 @@ func maskToken(token string) string {
 		return strings.Repeat("•", len(token))
 	}
 	return token[:4] + strings.Repeat("•", len(token)-8) + token[len(token)-4:]
+}
+
+// maskURL masks a capability URL (webhook URLs carry their credential in
+// the path): scheme and host stay visible so the operator can recognize
+// the integration, the path does not. The "•" run is what mergeSecret
+// recognizes as "keep the stored value" on write-back.
+func maskURL(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return strings.Repeat("•", 10)
+	}
+	scheme := u.Scheme
+	if scheme == "" {
+		scheme = "https"
+	}
+	return scheme + "://" + u.Host + "/" + strings.Repeat("•", 10)
+}
+
+// scrubKnownSecrets replaces occurrences of stored credential values in a
+// human-readable error string. Failure messages are persisted and returned
+// by the API, so a transport error that embeds a token-bearing URL must
+// not carry the credential along with it.
+func scrubKnownSecrets(msg string, creds map[string]any) string {
+	if msg == "" {
+		return msg
+	}
+	var walk func(v any)
+	walk = func(v any) {
+		switch t := v.(type) {
+		case string:
+			if len(t) >= 6 {
+				msg = strings.ReplaceAll(msg, t, "[redacted]")
+			}
+		case map[string]any:
+			for _, val := range t {
+				walk(val)
+			}
+		case map[string]string:
+			for _, val := range t {
+				walk(val)
+			}
+		}
+	}
+	walk(creds)
+	return msg
 }
