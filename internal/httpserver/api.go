@@ -154,7 +154,7 @@ func (s *Server) apiLogin(w http.ResponseWriter, r *http.Request) {
 		// SSO-only or passwordless). None of those states may be revealed
 		// before a correct password, and even then the response stays the
 		// same.
-		s.auditAs(0, input.Username, clientIP(r), audit.LoginFailed, "user", "", `{"via":"password"}`)
+		s.auditAs(0, input.Username, s.clientIP(r), audit.LoginFailed, "user", "", `{"via":"password"}`)
 		writeAPIError(w, http.StatusUnauthorized, "invalid username or password")
 		return
 	}
@@ -185,7 +185,7 @@ func (s *Server) apiLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	auth.SetSessionCookie(w, token, expires, s.CookieSecure)
-	s.auditAs(userID, s.Auth.UsernameOf(userID), clientIP(r), audit.Login, "user", strconv.FormatInt(userID, 10), `{"via":"password"}`)
+	s.auditAs(userID, s.Auth.UsernameOf(userID), s.clientIP(r), audit.Login, "user", strconv.FormatInt(userID, 10), `{"via":"password"}`)
 	_ = s.Auth.TouchLastLogin(userID)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

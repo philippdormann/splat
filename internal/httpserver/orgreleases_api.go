@@ -132,7 +132,7 @@ func (s *Server) orgAudit(r *http.Request, action, version, detail string) {
 		s.audit(r, action, "release", version, detail)
 		return
 	}
-	s.auditAs(0, "api-key:"+c.keyName, clientIP(r), action, "release", version, detail)
+	s.auditAs(0, "api-key:"+c.keyName, s.clientIP(r), action, "release", version, detail)
 }
 
 // orgProjects returns the projects a caller may touch. A bound key sees only

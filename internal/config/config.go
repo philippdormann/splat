@@ -4,6 +4,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -58,6 +59,12 @@ type Config struct {
 	// CookieSecure marks the session cookie Secure. True by default;
 	// set SPLAT_COOKIE_SECURE=false for plaintext local http dev only.
 	CookieSecure bool
+	// TrustedProxies are the source networks allowed to assert the client
+	// IP via X-Forwarded-For (SPLAT_TRUSTED_PROXIES, comma-separated IPs
+	// or CIDRs). Empty (default) ignores forwarding headers entirely, so
+	// rate limits and audit IPs use the TCP peer - which behind a reverse
+	// proxy is the proxy itself for every client.
+	TrustedProxies []netip.Prefix
 	// AllowPrivateForwarding permits a project's forwarding target to point
 	// at loopback/private/link-local hosts. Off by default, like the SSRF
 	// guard on alert URLs; only useful for a relay inside a private network.
@@ -118,6 +125,11 @@ func Load() (Config, error) {
 		OIDCTrustProviderMFA:           getenvBool("SPLAT_OIDC_TRUST_PROVIDER_MFA", false),
 		PasskeyRPID:                    strings.TrimSpace(getenv("SPLAT_WEBAUTHN_RPID", "")),
 		PasskeyOrigins:                 splitCSV(getenv("SPLAT_WEBAUTHN_ORIGINS", ""))}
+	proxies, err := parseTrustedProxies(getenv("SPLAT_TRUSTED_PROXIES", ""))
+	if err != nil {
+		return c, err
+	}
+	c.TrustedProxies = proxies
 	if c.SessionSecret == "" {
 		return c, fmt.Errorf("SPLAT_SESSION_SECRET must be set (random 32+ byte string)")
 	}
@@ -186,6 +198,30 @@ func oidcAdditionalAudiencesEnv() string {
 }
 
 // splitCSV trims comma-separated entries and drops empty ones.
+// parseTrustedProxies parses SPLAT_TRUSTED_PROXIES: comma-separated IPs
+// or CIDRs whose X-Forwarded-For assertions clientIP may trust. A
+// malformed entry is a hard error - silently ignoring a typo here would
+// either disable proxy awareness or, worse, trust the wrong hops.
+func parseTrustedProxies(v string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, entry := range splitCSV(v) {
+		if strings.Contains(entry, "/") {
+			p, err := netip.ParsePrefix(entry)
+			if err != nil {
+				return nil, fmt.Errorf("SPLAT_TRUSTED_PROXIES: invalid CIDR %q: %w", entry, err)
+			}
+			out = append(out, p.Masked())
+			continue
+		}
+		addr, err := netip.ParseAddr(entry)
+		if err != nil {
+			return nil, fmt.Errorf("SPLAT_TRUSTED_PROXIES: invalid IP %q: %w", entry, err)
+		}
+		out = append(out, netip.PrefixFrom(addr, addr.BitLen()))
+	}
+	return out, nil
+}
+
 func splitCSV(v string) []string {
 	var out []string
 	for _, p := range strings.Split(v, ",") {

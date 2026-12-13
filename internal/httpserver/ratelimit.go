@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -61,9 +62,9 @@ func (l *ipRateLimiter) sweep() {
 	}
 }
 
-func rateLimit(l *ipRateLimiter, next http.Handler) http.Handler {
+func (s *Server) rateLimit(l *ipRateLimiter, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !l.allow(clientIP(r)) {
+		if !l.allow(s.clientIP(r)) {
 			tooManyRequests(w)
 			return
 		}
@@ -77,7 +78,7 @@ func rateLimit(l *ipRateLimiter, next http.Handler) http.Handler {
 // address spray many accounts. Both must allow the attempt.
 func (s *Server) loginRateLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !s.loginIPLimiter.allow(clientIP(r)) {
+		if !s.loginIPLimiter.allow(s.clientIP(r)) {
 			tooManyRequests(w)
 			return
 		}
@@ -114,10 +115,51 @@ func tooManyRequests(w http.ResponseWriter) {
 	http.Error(w, `{"error":"rate limited"}`, http.StatusTooManyRequests)
 }
 
-func clientIP(r *http.Request) string {
+// clientIP resolves the client address used for rate limiting and audit
+// logs. By default that is the TCP peer. When the peer is inside a
+// configured trusted-proxy network, X-Forwarded-For is honored: walking
+// right-to-left, the first hop that is not itself a trusted proxy is the
+// client (anything further left may have been spoofed by that hop's own
+// client). If every hop is trusted, the leftmost entry is the client.
+// Malformed forwarding headers fall back to the peer.
+func (s *Server) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
 	}
-	return host
+	if len(s.TrustedProxies) == 0 {
+		return host
+	}
+	peer, err := netip.ParseAddr(host)
+	if err != nil || !s.isTrustedProxy(peer) {
+		return host
+	}
+	xff := r.Header.Get("X-Forwarded-For")
+	if xff == "" {
+		return host
+	}
+	parts := strings.Split(xff, ",")
+	addrs := make([]netip.Addr, 0, len(parts))
+	for _, p := range parts {
+		addr, err := netip.ParseAddr(strings.TrimSpace(p))
+		if err != nil {
+			return host
+		}
+		addrs = append(addrs, addr)
+	}
+	for i := len(addrs) - 1; i >= 0; i-- {
+		if !s.isTrustedProxy(addrs[i]) {
+			return addrs[i].String()
+		}
+	}
+	return addrs[0].String()
+}
+
+func (s *Server) isTrustedProxy(addr netip.Addr) bool {
+	for _, p := range s.TrustedProxies {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }

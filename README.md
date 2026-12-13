@@ -305,7 +305,7 @@ All configuration is environment variables (see `internal/config/config.go`):
 | `SPLAT_DB_DRIVER` | `sqlite` | `sqlite` (default, zero-ops) or `postgres` |
 | `SPLAT_DB_PATH` | `data/splat.db` | SQLite file path (sqlite driver only) |
 | `SPLAT_DATABASE_URL` | - | Postgres connection URL, e.g. `postgres://splat:splat@localhost:5432/splat?sslmode=disable` (postgres driver only, **required** there) |
-| `SPLAT_PUBLIC_URL` | `http://localhost:8080` | used to build DSNs and alert links; `https://` here also makes session cookies `Secure` |
+| `SPLAT_PUBLIC_URL` | `http://localhost:8080` | used to build DSNs and alert links |
 | `SPLAT_ADMIN_USERNAME` / `SPLAT_ADMIN_PASSWORD` | - | bootstraps the first admin user when no users exist yet; ignored afterwards (manage users in the UI) |
 | `SPLAT_BOOTSTRAP_FILE` | - | optional JSON file seeded idempotently on every startup (first admin + projects + declared tokens; secrets via `*_file` paths work too); see [Bootstrap file](#bootstrap-file) |
 | `SPLAT_SESSION_SECRET` | - | **required**; any random 32+ byte string |
@@ -315,7 +315,8 @@ All configuration is environment variables (see `internal/config/config.go`):
 | `SPLAT_N_PLUS_ONE_ENABLED` | `true` | set `false` to stop deriving performance issues from repeated query spans |
 | `SPLAT_N_PLUS_ONE_MIN_QUERIES` | `3` | how many same-shape queries in one transaction open an issue |
 | `SPLAT_N_PLUS_ONE_MAX_SPANS` | `500` | how many spans of one transaction are inspected for repeated queries |
-| `SPLAT_COOKIE_SECURE` | `true` | set `false` for plaintext local HTTP dev only; `https://` public URL implies `Secure` |
+| `SPLAT_COOKIE_SECURE` | `true` | set `false` for plaintext local HTTP dev only (an `https://` public URL does not change this) |
+| `SPLAT_TRUSTED_PROXIES` | - | comma-separated IPs/CIDRs of your reverse proxy; only these may assert the client IP via `X-Forwarded-For` (rate limiting + audit IPs). Unset, forwarding headers are ignored and the TCP peer is used - behind a proxy that is the proxy itself for every client |
 | `SPLAT_METRICS` | off | `1`/`true` exposes Prometheus metrics at `GET /metrics` |
 | `SPLAT_SELF_DSN` | - | DSN Splat reports its own errors to (dogfooding): backend panics and 5xx responses plus uncaught dashboard errors; point it at a project on this instance, empty disables it |
 | `SPLAT_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
@@ -1172,8 +1173,10 @@ SPLAT_PUBLIC_URL=https://errors.example.com ./bin/splat
 
 Put it behind a reverse proxy for TLS - see
 [`deploy/Caddyfile`](deploy/Caddyfile) or [`deploy/nginx.conf`](deploy/nginx.conf).
-`SPLAT_PUBLIC_URL` must use `https://` for session/CSRF cookies to be
-marked `Secure`.
+Session cookies are `Secure` by default (`SPLAT_COOKIE_SECURE`); when a
+proxy terminates TLS in front of Splat, also set `SPLAT_TRUSTED_PROXIES`
+to the proxy's address range so rate limiting and audit logs record the
+real client IP from `X-Forwarded-For` instead of the proxy's.
 
 **Upgrading:** stop the container/process, replace the binary/image, start
 it again - migrations in `internal/database/migrations/` run automatically

@@ -186,6 +186,22 @@ func TestLoadOIDCTrustProviderMFA(t *testing.T) {
 	}
 }
 
+func TestLoadTrustedProxies(t *testing.T) {
+	t.Setenv("SPLAT_SESSION_SECRET", "test-secret-0123456789abcdef01234567")
+	t.Setenv("SPLAT_TRUSTED_PROXIES", "10.0.0.0/8, 192.0.2.1, fd00::/8")
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(c.TrustedProxies) != 3 {
+		t.Fatalf("TrustedProxies = %v, want 3 entries", c.TrustedProxies)
+	}
+	t.Setenv("SPLAT_TRUSTED_PROXIES", "10.0.0.0/8, bogus")
+	if _, err := Load(); err == nil {
+		t.Fatal("malformed SPLAT_TRUSTED_PROXIES must fail fast")
+	}
+}
+
 func TestLoadRequiresSessionSecret(t *testing.T) {
 	t.Setenv("SPLAT_SESSION_SECRET", "")
 	if _, err := Load(); err == nil {

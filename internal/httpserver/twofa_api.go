@@ -72,7 +72,7 @@ func (s *Server) apiLogin2FA(w http.ResponseWriter, r *http.Request) {
 	}
 	recovery, valid := s.Auth.VerifySecondFactor(userID, input.Code)
 	if !valid {
-		s.auditAs(userID, s.Auth.UsernameOf(userID), clientIP(r), audit.LoginFailed, "user", strconv.FormatInt(userID, 10), `{"via":"2fa"}`)
+		s.auditAs(userID, s.Auth.UsernameOf(userID), s.clientIP(r), audit.LoginFailed, "user", strconv.FormatInt(userID, 10), `{"via":"2fa"}`)
 		if s.Auth.Record2FAFailure(userID) {
 			s.notify2FAChange(userID, twoFATooManyCodes)
 		}
@@ -81,9 +81,9 @@ func (s *Server) apiLogin2FA(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Auth.Clear2FAFailures(userID)
 	if recovery {
-		s.auditAs(userID, s.Auth.UsernameOf(userID), clientIP(r), audit.Login, "user", strconv.FormatInt(userID, 10), `{"via":"recovery_code"}`)
+		s.auditAs(userID, s.Auth.UsernameOf(userID), s.clientIP(r), audit.Login, "user", strconv.FormatInt(userID, 10), `{"via":"recovery_code"}`)
 	} else {
-		s.auditAs(userID, s.Auth.UsernameOf(userID), clientIP(r), audit.Login, "user", strconv.FormatInt(userID, 10), `{"via":"totp"}`)
+		s.auditAs(userID, s.Auth.UsernameOf(userID), s.clientIP(r), audit.Login, "user", strconv.FormatInt(userID, 10), `{"via":"totp"}`)
 	}
 	token, expires, err := s.Auth.CreateSession(userID)
 	if err != nil {
@@ -173,7 +173,7 @@ func (s *Server) api2FASetupConfirm(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		auth.SetSessionCookie(w, token, expires, s.CookieSecure)
-		s.auditAs(userID, s.Auth.UsernameOf(userID), clientIP(r), audit.Login, "user", strconv.FormatInt(userID, 10), `{"via":"totp_enroll"}`)
+		s.auditAs(userID, s.Auth.UsernameOf(userID), s.clientIP(r), audit.Login, "user", strconv.FormatInt(userID, 10), `{"via":"totp_enroll"}`)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "recoveryCodes": codes})
 }

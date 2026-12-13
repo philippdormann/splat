@@ -76,7 +76,7 @@ func (s *Server) apiSSOLogin(w http.ResponseWriter, r *http.Request) {
 // ssoFail bounces the browser back to the login page with a code the UI
 // turns into a message (the callback is a navigation, not an API call).
 func (s *Server) ssoFail(w http.ResponseWriter, r *http.Request, code string) {
-	s.auditAs(0, "", clientIP(r), audit.LoginFailed, "user", "", `{"via":"sso","error":"`+code+`"}`)
+	s.auditAs(0, "", s.clientIP(r), audit.LoginFailed, "user", "", `{"via":"sso","error":"`+code+`"}`)
 	http.Redirect(w, r, "/login?ssoError="+code, http.StatusFound)
 }
 
@@ -151,7 +151,7 @@ func (s *Server) apiSSOCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	auth.SetSessionCookie(w, token, expires, s.CookieSecure)
-	s.auditAs(user.ID, user.Username, clientIP(r), audit.SSOLogin, "user", strconv.FormatInt(user.ID, 10), "{}")
+	s.auditAs(user.ID, user.Username, s.clientIP(r), audit.SSOLogin, "user", strconv.FormatInt(user.ID, 10), "{}")
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
@@ -177,7 +177,7 @@ func (s *Server) ssoResolveUser(r *http.Request, claims *sso.Claims) (auth.User,
 		if err := s.Auth.LinkSSO(u.ID, claims.Email, issuer, claims.Subject); err != nil {
 			return auth.User{}, err
 		}
-		s.auditAs(u.ID, u.Username, clientIP(r), audit.SSOLinked, "user", strconv.FormatInt(u.ID, 10), "{}")
+		s.auditAs(u.ID, u.Username, s.clientIP(r), audit.SSOLinked, "user", strconv.FormatInt(u.ID, 10), "{}")
 		u.Email = claims.Email
 		u.SSO = true
 		return u, nil
@@ -191,7 +191,7 @@ func (s *Server) ssoResolveUser(r *http.Request, claims *sso.Claims) (auth.User,
 	if err != nil {
 		return auth.User{}, err
 	}
-	s.auditAs(u.ID, u.Username, clientIP(r), audit.UserCreated, "user", strconv.FormatInt(u.ID, 10), `{"via":"sso"}`)
+	s.auditAs(u.ID, u.Username, s.clientIP(r), audit.UserCreated, "user", strconv.FormatInt(u.ID, 10), `{"via":"sso"}`)
 	return u, nil
 }
 
@@ -219,7 +219,7 @@ func (s *Server) syncSSORole(r *http.Request, u *auth.User, claims *sso.Claims) 
 		s.Logger.Warn("sso role sync", "user", u.ID, "error", err)
 		return
 	}
-	s.auditAs(u.ID, u.Username, clientIP(r), audit.UserRoleChanged, "user",
+	s.auditAs(u.ID, u.Username, s.clientIP(r), audit.UserRoleChanged, "user",
 		strconv.FormatInt(u.ID, 10), `{"via":"sso","role":"`+role+`"}`)
 	u.Role = role
 }

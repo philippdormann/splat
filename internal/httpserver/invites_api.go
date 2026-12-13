@@ -168,7 +168,7 @@ func (s *Server) apiInvitationAccept(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invitation is expired or already used")
 		return
 	}
-	s.auditAs(u.ID, u.Username, clientIP(r), audit.InviteAccepted, "invitation", inviteAuditEntity(input.Token), "{}")
+	s.auditAs(u.ID, u.Username, s.clientIP(r), audit.InviteAccepted, "invitation", inviteAuditEntity(input.Token), "{}")
 	token, expires, err := s.Auth.CreateSession(u.ID)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "internal error")

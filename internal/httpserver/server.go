@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"runtime"
 	"strconv"
 	"time"
@@ -54,44 +55,45 @@ type IssueCloser interface {
 }
 
 type Server struct {
-	Auth          *auth.Store
-	Passkeys      *auth.PasskeyStore // nil disables WebAuthn endpoints
-	Projects      *projects.Store
-	Issues        *issues.Store
-	Events        *events.Store
-	Notifications *notifications.Store
-	Dashboard     *dashboard.Store
-	Tracing       *tracing.Store
-	Retention     *retention.Sweeper
-	Storage       *storage.Store
-	SourceMaps    *sourcemaps.Store
-	Releases      *releases.Store // org-level release lifecycle; falls back to DB in New
-	APIKeys       *apikeys.Store
-	Sessions      *sessions.Store
-	Teams         *teams.Store
-	Audit         *audit.Store
-	Quotas        *quotas.Store
-	Invites       *invites.Store
-	Cleanup       *storage.CleanupJob
-	SSO           *sso.Provider // nil disables single sign-on
-	SavedViews    *savedviews.Store
-	Logs          *logs.Store
-	Feedback      *feedback.Store
-	Traces        *traces.Store
-	Crons         *crons.Store
-	RepoLinks     *repolink.Store
-	Forwarding    *forwarding.Store // per-project relay configuration
-	Relay         *forwarding.Relay // nil disables event forwarding
-	Closer        IssueCloser       // nil disables automatic external issue closure
-	Metrics       *metrics.Registry // nil disables /metrics
-	MCP           *mcp.Store        // nil disables assistant connections
-	DB            *database.DB
-	Logger        *slog.Logger
-	PublicURL     string
-	SelfDSN       string // DSN Splat reports its own errors to; empty disables self-reporting
-	CookieSecure  bool
-	Version       string
-	StartedAt     time.Time
+	Auth           *auth.Store
+	Passkeys       *auth.PasskeyStore // nil disables WebAuthn endpoints
+	Projects       *projects.Store
+	Issues         *issues.Store
+	Events         *events.Store
+	Notifications  *notifications.Store
+	Dashboard      *dashboard.Store
+	Tracing        *tracing.Store
+	Retention      *retention.Sweeper
+	Storage        *storage.Store
+	SourceMaps     *sourcemaps.Store
+	Releases       *releases.Store // org-level release lifecycle; falls back to DB in New
+	APIKeys        *apikeys.Store
+	Sessions       *sessions.Store
+	Teams          *teams.Store
+	Audit          *audit.Store
+	Quotas         *quotas.Store
+	Invites        *invites.Store
+	Cleanup        *storage.CleanupJob
+	SSO            *sso.Provider // nil disables single sign-on
+	SavedViews     *savedviews.Store
+	Logs           *logs.Store
+	Feedback       *feedback.Store
+	Traces         *traces.Store
+	Crons          *crons.Store
+	RepoLinks      *repolink.Store
+	Forwarding     *forwarding.Store // per-project relay configuration
+	Relay          *forwarding.Relay // nil disables event forwarding
+	Closer         IssueCloser       // nil disables automatic external issue closure
+	Metrics        *metrics.Registry // nil disables /metrics
+	MCP            *mcp.Store        // nil disables assistant connections
+	DB             *database.DB
+	Logger         *slog.Logger
+	PublicURL      string
+	SelfDSN        string // DSN Splat reports its own errors to; empty disables self-reporting
+	CookieSecure   bool
+	TrustedProxies []netip.Prefix // sources allowed to assert X-Forwarded-For
+	Version        string
+	StartedAt      time.Time
 
 	// OIDCTrustProviderMFA requires a local second factor after SSO unless
 	// the ID token asserts MFA. Off preserves the existing SSO bypass.
@@ -157,8 +159,8 @@ func (s *Server) routes() {
 	twofaLimiter := newIPRateLimiter(2, 10)     // separate bucket so enrollment flows don't starve login, still brute-force resistant
 
 	// Wire-compatible ingestion (unchanged wire protocol).
-	s.mux.Handle("POST /api/{project}/envelope/", rateLimit(limiter, http.HandlerFunc(ingest.Envelope)))
-	s.mux.Handle("POST /api/{project}/store/", rateLimit(limiter, http.HandlerFunc(ingest.Store)))
+	s.mux.Handle("POST /api/{project}/envelope/", s.rateLimit(limiter, http.HandlerFunc(ingest.Envelope)))
+	s.mux.Handle("POST /api/{project}/store/", s.rateLimit(limiter, http.HandlerFunc(ingest.Store)))
 
 	// Org-level release lifecycle for release automation and bundler plugins.
 	s.orgReleaseRoutes()
@@ -213,9 +215,9 @@ func (s *Server) routes() {
 	// JSON API for the Svelte SPA. Session cookie or Bearer API key;
 	// read vs write API-key scopes enforced per endpoint.
 	s.mux.Handle("POST /api/v1/login", s.loginRateLimit(http.HandlerFunc(s.apiLogin)))
-	s.mux.Handle("POST /api/v1/login/2fa", rateLimit(s.loginIPLimiter, http.HandlerFunc(s.apiLogin2FA)))
-	s.mux.Handle("POST /api/v1/passkeys/login/begin", rateLimit(s.loginIPLimiter, http.HandlerFunc(s.apiPasskeyLoginBegin)))
-	s.mux.Handle("POST /api/v1/passkeys/login/finish", rateLimit(s.loginIPLimiter, http.HandlerFunc(s.apiPasskeyLoginFinish)))
+	s.mux.Handle("POST /api/v1/login/2fa", s.rateLimit(s.loginIPLimiter, http.HandlerFunc(s.apiLogin2FA)))
+	s.mux.Handle("POST /api/v1/passkeys/login/begin", s.rateLimit(s.loginIPLimiter, http.HandlerFunc(s.apiPasskeyLoginBegin)))
+	s.mux.Handle("POST /api/v1/passkeys/login/finish", s.rateLimit(s.loginIPLimiter, http.HandlerFunc(s.apiPasskeyLoginFinish)))
 	s.mux.Handle("POST /api/v1/passkeys/login/recovery", s.loginRateLimit(http.HandlerFunc(s.apiPasskeyLoginRecovery)))
 	s.mux.HandleFunc("GET /api/v1/passkeys/config", s.apiPasskeyConfig)
 	s.mux.HandleFunc("GET /api/v1/me", s.apiMe)
@@ -232,22 +234,22 @@ func (s *Server) routes() {
 	// Setup/disable/code-regeneration touch TOTP secrets and redeem
 	// 6-digit codes, so they share the login brute-force limiter.
 	s.mux.HandleFunc("GET /api/v1/2fa/status", s.requireAPIAuth(s.api2FAStatus))
-	s.mux.Handle("POST /api/v1/2fa/setup/begin", rateLimit(twofaLimiter, http.HandlerFunc(s.api2FASetupBegin)))
-	s.mux.Handle("POST /api/v1/2fa/setup/confirm", rateLimit(twofaLimiter, http.HandlerFunc(s.api2FASetupConfirm)))
-	s.mux.Handle("POST /api/v1/2fa/disable", rateLimit(twofaLimiter, http.HandlerFunc(s.api2FADisable)))
-	s.mux.Handle("POST /api/v1/2fa/recovery-codes/regenerate", rateLimit(twofaLimiter, http.HandlerFunc(s.api2FARegenerateCodes)))
+	s.mux.Handle("POST /api/v1/2fa/setup/begin", s.rateLimit(twofaLimiter, http.HandlerFunc(s.api2FASetupBegin)))
+	s.mux.Handle("POST /api/v1/2fa/setup/confirm", s.rateLimit(twofaLimiter, http.HandlerFunc(s.api2FASetupConfirm)))
+	s.mux.Handle("POST /api/v1/2fa/disable", s.rateLimit(twofaLimiter, http.HandlerFunc(s.api2FADisable)))
+	s.mux.Handle("POST /api/v1/2fa/recovery-codes/regenerate", s.rateLimit(twofaLimiter, http.HandlerFunc(s.api2FARegenerateCodes)))
 
 	// Passkeys: manage your own credentials in Settings → Security. The
 	// ceremony endpoints share the 2FA limiter (they mint and redeem
 	// single-use challenges); login ceremonies share the login limiter.
 	s.mux.HandleFunc("GET /api/v1/passkeys/status", s.requireSession(s.apiPasskeyStatus))
-	s.mux.Handle("POST /api/v1/passkeys/register/begin", rateLimit(twofaLimiter, s.requireSession(s.apiPasskeyRegisterBegin)))
-	s.mux.Handle("POST /api/v1/passkeys/register/finish", rateLimit(twofaLimiter, s.requireSession(s.apiPasskeyRegisterFinish)))
+	s.mux.Handle("POST /api/v1/passkeys/register/begin", s.rateLimit(twofaLimiter, s.requireSession(s.apiPasskeyRegisterBegin)))
+	s.mux.Handle("POST /api/v1/passkeys/register/finish", s.rateLimit(twofaLimiter, s.requireSession(s.apiPasskeyRegisterFinish)))
 	s.mux.Handle("DELETE /api/v1/passkeys/{id}", s.requireSession(s.apiPasskeyDelete))
 	s.mux.Handle("PATCH /api/v1/passkeys/{id}", s.requireSession(s.apiPasskeyRename))
-	s.mux.Handle("POST /api/v1/passkeys/passwordless/enable", rateLimit(twofaLimiter, s.requireSession(s.apiPasskeyPasswordlessEnable)))
-	s.mux.Handle("POST /api/v1/passkeys/passwordless/disable", rateLimit(twofaLimiter, s.requireSession(s.apiPasskeyPasswordlessDisable)))
-	s.mux.Handle("POST /api/v1/passkeys/recovery-codes/regenerate", rateLimit(twofaLimiter, s.requireSession(s.apiPasskeyRecoveryRegenerate)))
+	s.mux.Handle("POST /api/v1/passkeys/passwordless/enable", s.rateLimit(twofaLimiter, s.requireSession(s.apiPasskeyPasswordlessEnable)))
+	s.mux.Handle("POST /api/v1/passkeys/passwordless/disable", s.rateLimit(twofaLimiter, s.requireSession(s.apiPasskeyPasswordlessDisable)))
+	s.mux.Handle("POST /api/v1/passkeys/recovery-codes/regenerate", s.rateLimit(twofaLimiter, s.requireSession(s.apiPasskeyRecoveryRegenerate)))
 
 	// Instance security policy (2FA enforcement): same visibility as the
 	// other instance settings.
@@ -402,7 +404,7 @@ func (s *Server) routes() {
 
 	// MCP Streamable HTTP endpoint. Off by default: the handler 404s
 	// until an admin enables it in Settings → MCP.
-	s.mux.Handle("/mcp", rateLimit(limiter, http.HandlerFunc(s.apiMCP)))
+	s.mux.Handle("/mcp", s.rateLimit(limiter, http.HandlerFunc(s.apiMCP)))
 
 	// Assistant connections belong to the signed-in approver; only the
 	// instance switch is an admin/unbound-key setting.

@@ -44,7 +44,7 @@ func (s *Server) audit(r *http.Request, action, entityType, entityID, detail str
 			}
 		}
 	}
-	s.auditAs(userID, username, clientIP(r), action, entityType, entityID, detail)
+	s.auditAs(userID, username, s.clientIP(r), action, entityType, entityID, detail)
 }
 
 // auditAs records an action with an explicit actor (failed logins name

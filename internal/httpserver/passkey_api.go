@@ -197,7 +197,7 @@ func (s *Server) apiPasskeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// One generic rejection: a bad assertion, an expired ceremony and
 		// an unknown credential are indistinguishable to the caller.
-		s.auditAs(0, "", clientIP(r), audit.LoginFailed, "user", "", `{"via":"passkey"}`)
+		s.auditAs(0, "", s.clientIP(r), audit.LoginFailed, "user", "", `{"via":"passkey"}`)
 		writeAPIError(w, http.StatusUnauthorized, "invalid passkey")
 		return
 	}
@@ -229,7 +229,7 @@ func (s *Server) apiPasskeyLoginRecovery(w http.ResponseWriter, r *http.Request)
 		s.Logger.Error("passkey recovery lookup", "error", err)
 	}
 	if errors.Is(err, sql.ErrNoRows) || !s.Passkeys.UsePasskeyRecoveryCode(userID, input.Code) {
-		s.auditAs(0, input.Username, clientIP(r), audit.LoginFailed, "user", "", `{"via":"passkey_recovery_code"}`)
+		s.auditAs(0, input.Username, s.clientIP(r), audit.LoginFailed, "user", "", `{"via":"passkey_recovery_code"}`)
 		writeAPIError(w, http.StatusUnauthorized, "invalid recovery code")
 		return
 	}
@@ -251,7 +251,7 @@ func (s *Server) issuePasskeySession(w http.ResponseWriter, r *http.Request, use
 		detail += `,"credential":` + jsonString(credentialID)
 	}
 	detail += "}"
-	s.auditAs(userID, s.Auth.UsernameOf(userID), clientIP(r), audit.Login, "user", strconv.FormatInt(userID, 10), detail)
+	s.auditAs(userID, s.Auth.UsernameOf(userID), s.clientIP(r), audit.Login, "user", strconv.FormatInt(userID, 10), detail)
 	_ = s.Auth.TouchLastLogin(userID)
 	return nil
 }
