@@ -99,11 +99,11 @@ func (h *Handler) skippedEntries(itemType string, n int) {
 // Over-quota projects get 429 + Retry-After; the quota store alerts the
 // operator on fresh breaches. Only stored error events count toward
 // usage, so session/log/transaction-only traffic never trips a quota.
-func (h *Handler) checkQuota(w http.ResponseWriter, r *http.Request, project *projects.Project) bool {
+func (h *Handler) checkQuota(w http.ResponseWriter, r *http.Request, project *projects.Project, pending int) bool {
 	if h.Quotas == nil {
 		return true
 	}
-	dec := h.Quotas.Check(r.Context(), project.ID, project.Name, h.projectURL(project.ID))
+	dec := h.Quotas.CheckWithPending(r.Context(), project.ID, project.Name, h.projectURL(project.ID), pending)
 	if dec.Allowed {
 		return true
 	}
@@ -161,7 +161,13 @@ func (h *Handler) Envelope(w http.ResponseWriter, r *http.Request) {
 	// what the SDK sent even when local spike protection sheds the
 	// event (authentication and disabled projects still gate above).
 	h.forward(r, project.ID, body, true)
-	if !h.checkQuota(w, r, project) {
+	pendingEvents := 0
+	for _, item := range env.Items {
+		if item.Header.Type == "event" || item.Header.Type == "" {
+			pendingEvents++
+		}
+	}
+	if !h.checkQuota(w, r, project, pendingEvents) {
 		return
 	}
 
@@ -372,7 +378,7 @@ func (h *Handler) Store(w http.ResponseWriter, r *http.Request) {
 	// Forward before the quota check, as in Envelope: local shedding
 	// must not stop the relay copy from reaching the target.
 	h.forward(r, project.ID, body, false)
-	if !h.checkQuota(w, r, project) {
+	if !h.checkQuota(w, r, project, 1) {
 		return
 	}
 	ev, err := sentryprotocol.ParseEventPayload(body)

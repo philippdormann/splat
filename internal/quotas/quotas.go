@@ -166,30 +166,45 @@ func (s *Store) Usage(projectID int64) (hour, day int, err error) {
 	return hour, day, nil
 }
 
-// Check enforces the caps: over-quota projects are rejected. On a fresh
-// breach (nothing notified within BreachCooldown) it fires Notify once
-// and stamps breach_notified_at; recovery clears the stamp so the next
-// breach alerts again. Store errors fail open: quota must never drop
-// events by accident.
+// Check enforces the caps for a single incoming event; see
+// CheckWithPending for batches.
 func (s *Store) Check(ctx context.Context, projectID int64, projectName, projectURL string) Decision {
+	return s.CheckWithPending(ctx, projectID, projectName, projectURL, 1)
+}
+
+// CheckWithPending enforces the caps, counting pending events that are
+// about to be stored (an envelope can carry many) against the same
+// windows, so a single batch cannot overshoot the cap by its whole size.
+// On a fresh breach (nothing notified within BreachCooldown) it fires
+// Notify once and stamps breach_notified_at; recovery clears the stamp
+// so the next breach alerts again. Store errors fail open: quota must
+// never drop events by accident.
+func (s *Store) CheckWithPending(ctx context.Context, projectID int64, projectName, projectURL string, pending int) Decision {
 	hourly, daily, err := s.Effective(projectID)
 	if err != nil {
 		return Decision{Allowed: true}
+	}
+	if hourly == 0 && daily == 0 {
+		return Decision{Allowed: true}
+	}
+	if pending < 1 {
+		pending = 1
 	}
 	usedH, usedD, err := s.Usage(projectID)
 	if err != nil {
 		return Decision{Allowed: true}
 	}
-	if hourly > 0 && usedH >= hourly {
-		s.onBreach(ctx, projectID, projectName, projectURL, "hourly", usedH, hourly)
-		return Decision{Allowed: false, Window: "hourly", Used: usedH, Limit: hourly, RetryAfter: 300}
+	if hourly > 0 && (usedH >= hourly || usedH+pending > hourly) {
+		s.onBreach(ctx, projectID, projectName, projectURL, "hourly", usedH+pending, hourly)
+		return Decision{Allowed: false, Window: "hourly", Used: usedH + pending, Limit: hourly, RetryAfter: 300}
 	}
-	if daily > 0 && usedD >= daily {
-		s.onBreach(ctx, projectID, projectName, projectURL, "daily", usedD, daily)
-		return Decision{Allowed: false, Window: "daily", Used: usedD, Limit: daily, RetryAfter: 3600}
+	if daily > 0 && (usedD >= daily || usedD+pending > daily) {
+		s.onBreach(ctx, projectID, projectName, projectURL, "daily", usedD+pending, daily)
+		return Decision{Allowed: false, Window: "daily", Used: usedD + pending, Limit: daily, RetryAfter: 3600}
 	}
-	// Under quota: clear the breach stamp (recovery).
-	_, _ = s.db.Exec(`UPDATE project_quotas SET breach_notified_at = NULL WHERE project_id = ?`, projectID)
+	// Under quota: clear the breach stamp (recovery). Guarded so the
+	// common already-clear case is not a write transaction per request.
+	_, _ = s.db.Exec(`UPDATE project_quotas SET breach_notified_at = NULL WHERE project_id = ? AND breach_notified_at IS NOT NULL`, projectID)
 	return Decision{Allowed: true, Used: usedH, Limit: hourly}
 }
 

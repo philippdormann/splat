@@ -121,6 +121,21 @@ func TestUsageAndCheck(t *testing.T) {
 	}
 }
 
+func TestCheckWithPendingCountsBatch(t *testing.T) {
+	s := testStore(t)
+	issueID := seedProject(t, s, 3)
+	insertEvents(t, s, 3, issueID, 3, time.Now().UTC().Add(-time.Minute), "a")
+	if err := s.SetOverrides(3, intp(10), nil); err != nil {
+		t.Fatal(err)
+	}
+	if dec := s.CheckWithPending(context.Background(), 3, "p", "u", 7); !dec.Allowed {
+		t.Fatalf("batch landing exactly at the cap must pass: %+v", dec)
+	}
+	if dec := s.CheckWithPending(context.Background(), 3, "p", "u", 8); dec.Allowed {
+		t.Fatalf("batch overshooting the cap must be rejected: %+v", dec)
+	}
+}
+
 func TestBreachNotifyThrottling(t *testing.T) {
 	s := testStore(t)
 	var calls int
