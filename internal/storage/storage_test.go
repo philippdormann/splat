@@ -3,6 +3,8 @@ package storage
 import (
 	"context"
 	"fmt"
+	"io"
+	"log/slog"
 	"path/filepath"
 	"testing"
 	"time"
@@ -231,6 +233,53 @@ func TestRetentionSourceMapsAndCheckIns(t *testing.T) {
 	got := s.GetRetention().Defaults
 	if got.SourceMapsDays == nil || *got.SourceMapsDays != 30 || got.CheckInsDays == nil || *got.CheckInsDays != 30 {
 		t.Fatalf("saved defaults = %+v", got)
+	}
+}
+
+func TestRetentionTickRunsWhenDueAndReschedules(t *testing.T) {
+	db, err := database.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer db.Close()
+	s := NewStore(db, filepath.Join(t.TempDir(), "test.db"))
+	job := NewCleanupJob()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	// No schedule exists (operator never saved storage settings): inert.
+	s.runRetentionTick(db, job, logger)
+	if st := job.Status(); st.State != "idle" {
+		t.Fatalf("no schedule must stay idle, got %q", st.State)
+	}
+
+	// A due schedule (settings save pokes next_run_at) starts a run and
+	// reschedules a day out.
+	past := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)
+	if _, err := db.Exec(`INSERT INTO scheduler_state (key, next_run_at) VALUES ('storage_cleanup', ?)`, past); err != nil {
+		t.Fatal(err)
+	}
+	s.runRetentionTick(db, job, logger)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		st := job.Status()
+		if st.State == "done" || st.State == "error" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("retention run did not finish, state=%q", st.State)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	var nextAt string
+	if err := db.QueryRow(`SELECT next_run_at FROM scheduler_state WHERE key = 'storage_cleanup'`).Scan(&nextAt); err != nil {
+		t.Fatal(err)
+	}
+	next, err := time.Parse(time.RFC3339Nano, nextAt)
+	if err != nil {
+		t.Fatalf("next_run_at %q unparseable: %v", nextAt, err)
+	}
+	if until := time.Until(next); until < retentionInterval-time.Hour {
+		t.Fatalf("next run rescheduled too soon: %v", until)
 	}
 }
 

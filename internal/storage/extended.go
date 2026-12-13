@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -645,6 +647,82 @@ func (s *Store) StartRetention(db *database.DB, job *CleanupJob, rs RetentionSet
 		_, _ = db.Exec(`UPDATE scheduler_state SET last_finished_at = ?, last_status = 'ok', last_result_json = ?, last_error = NULL WHERE key = 'storage_cleanup'`, finished, string(blob))
 	}()
 	return job.Status(), nil
+}
+
+// retentionInterval is how often the scheduled storage retention runs
+// once it has been triggered (by saving settings, which pokes
+// next_run_at a minute out, or by a previous run rescheduling itself).
+const retentionInterval = 24 * time.Hour
+
+const retentionPollInterval = 30 * time.Second
+
+// RunRetentionWorker is the background loop behind the storage settings
+// page: it polls scheduler_state and runs the saved retention whenever
+// next_run_at comes due, then reschedules a day out. It is inert until a
+// schedule exists (no row / null next_run_at), so installs that never
+// saved storage settings keep their current behavior.
+func (s *Store) RunRetentionWorker(ctx context.Context, db *database.DB, job *CleanupJob, logger *slog.Logger) {
+	ticker := time.NewTicker(retentionPollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s.runRetentionTick(db, job, logger)
+		}
+	}
+}
+
+func (s *Store) runRetentionTick(db *database.DB, job *CleanupJob, logger *slog.Logger) {
+	due, err := s.retentionDue(db)
+	if err != nil {
+		logger.Warn("storage retention schedule check failed", "error", err)
+		return
+	}
+	if !due {
+		return
+	}
+	rs := s.GetRetention()
+	if !DeletesAnything(rs) {
+		s.scheduleRetention(db, time.Now().UTC().Add(retentionInterval))
+		return
+	}
+	if _, err := s.StartRetention(db, job, rs, nil); err != nil {
+		// A cleanup is already running; it picked up the schedule, and
+		// the next tick after it finishes will start this run's successor
+		// via the reschedule below.
+		logger.Debug("storage retention already running", "error", err)
+	}
+	s.scheduleRetention(db, time.Now().UTC().Add(retentionInterval))
+}
+
+func (s *Store) retentionDue(db *database.DB) (bool, error) {
+	var nextAt sql.NullString
+	err := db.QueryRow(`SELECT next_run_at FROM scheduler_state WHERE key = 'storage_cleanup'`).Scan(&nextAt)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !nextAt.Valid || nextAt.String == "" {
+		return false, nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, nextAt.String)
+	if err != nil {
+		// Settings saves write RFC3339Nano; tolerate a plain RFC3339 stamp.
+		t, err = time.Parse(time.RFC3339, nextAt.String)
+		if err != nil {
+			return false, nil
+		}
+	}
+	return !time.Now().UTC().Before(t), nil
+}
+
+func (s *Store) scheduleRetention(db *database.DB, at time.Time) {
+	_, _ = db.Exec(`INSERT INTO scheduler_state (key, next_run_at) VALUES ('storage_cleanup', ?)
+		ON CONFLICT(key) DO UPDATE SET next_run_at = excluded.next_run_at`, at.UTC().Format(time.RFC3339Nano))
 }
 
 func (s *Store) enforceRetention(ctx context.Context, rs RetentionSettings, projectID *int64, removed map[string]int64, job *CleanupJob) error {

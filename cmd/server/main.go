@@ -316,6 +316,9 @@ func main() {
 		}).Observe)
 	}
 
+	storageStore := storage.NewStore(db, dbPath)
+	cleanupJob := storage.NewCleanupJob()
+
 	srv, err := httpserver.New(&httpserver.Server{
 		Auth:          authStore,
 		Passkeys:      passkeyStore,
@@ -326,8 +329,8 @@ func main() {
 		Dashboard:     dashboard.NewStore(db),
 		Tracing:       tracing.NewStore(db),
 		Retention:     sweeper,
-		Storage:       storage.NewStore(db, dbPath),
-		Cleanup:       storage.NewCleanupJob(),
+		Storage:       storageStore,
+		Cleanup:       cleanupJob,
 		SourceMaps:    sourcemaps.NewStore(db),
 		Releases:      releases.NewStore(db),
 		Sessions:      sessions.NewStore(db),
@@ -375,6 +378,8 @@ func main() {
 	go runWorker(ctx, "notification worker", logger, func() { notif.RunWorker(ctx, 5*time.Second) })
 
 	go runWorker(ctx, "retention sweeper", logger, func() { sweeper.Run(ctx, cfg.RetentionSweep) })
+
+	go runWorker(ctx, "storage retention", logger, func() { storageStore.RunRetentionWorker(ctx, db, cleanupJob, logger) })
 
 	go runWorker(ctx, "autoresolve sweeper", logger, func() { autoResolver.Run(ctx, cfg.AutoResolveSweep) })
 	go runWorker(ctx, "forge closer", logger, func() { closer.Run(ctx, 30*time.Second) })
