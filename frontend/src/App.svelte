@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import {
     LayoutDashboard,
     TriangleAlert,
@@ -51,6 +51,35 @@
     prompt(): Promise<void>;
     readonly userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
   }
+
+  // Per-route document title: SPA navigation must announce the new page
+  // to tabs, screen readers, and history entries.
+  function routeTitle(p: string): string {
+    let t = "Not found";
+    if (p === "/") t = "Dashboard";
+    else if (p === "/issues") t = "Issues";
+    else if (p.startsWith("/issues/")) t = "Issue";
+    else if (p === "/triage") t = "Triage";
+    else if (p === "/login") t = "Sign in";
+    else if (p.startsWith("/invite/")) t = "Accept invite";
+    else if (p === "/projects") t = "Projects";
+    else if (p === "/projects/new") t = "New project";
+    else if (p.startsWith("/projects/")) {
+      if (p.includes("/releases/")) t = "Release";
+      else if (p.endsWith("/releases")) t = "Releases";
+      else if (p.endsWith("/logs")) t = "Logs";
+      else if (p.endsWith("/traces")) t = "Traces";
+      else if (p.includes("/traces/")) t = "Trace";
+      else if (p.endsWith("/performance")) t = "Performance";
+      else if (p.endsWith("/crons")) t = "Cron monitors";
+      else t = "Project";
+    } else if (p === "/settings") t = "Settings";
+    else if (p === "/security") t = "Security";
+    else if (p === "/preferences") t = "Preferences";
+    else if (p === "/assistants") t = "Assistants";
+    return `${t} · Splat`;
+  }
+  $: document.title = routeTitle(path);
 
   // Project context for the palette (releases group): /projects/:id…,
   // excluding /projects/new.
@@ -183,6 +212,7 @@
     window.addEventListener("popstate", () => {
       path = cleanPath(window.location.pathname);
       search = window.location.search;
+      focusMain();
     });
     try {
       applyMe(await api.me());
@@ -199,16 +229,26 @@
     window.removeEventListener("appinstalled", onAppInstalled);
   });
 
+  // Move keyboard/screen-reader focus to the new page on route change;
+  // without this, focus stays in the persistent sidebar and the next Tab
+  // continues from there instead of the page just opened.
+  async function focusMain() {
+    await tick();
+    document.getElementById("main-content")?.focus({ preventScroll: true });
+  }
+
   export function navigate(to: string) {
     const qi = to.indexOf("?");
     const rawPath = qi < 0 ? to : to.slice(0, qi);
     const searchPart = qi < 0 ? "" : to.slice(qi);
     const clean = cleanPath(rawPath);
+    const changed = clean !== path;
     window.history.pushState({}, "", clean + searchPart);
     path = clean;
     search = searchPart;
     sidebarOpen = false;
     window.scrollTo(0, 0);
+    if (changed) focusMain();
   }
 
   async function logout() {
@@ -304,12 +344,12 @@
     {#if sidebarOpen}
       <button aria-label="Close menu" class="fixed inset-0 z-10 bg-black/50 md:hidden" on:click={() => (sidebarOpen = false)}></button>
     {/if}
-    <aside inert={isMobile && !sidebarOpen} aria-hidden={isMobile && !sidebarOpen ? true : undefined} class={`fixed inset-y-0 left-0 z-20 flex w-60 flex-col overflow-hidden border-r border-zinc-800 bg-zinc-950 p-4 text-zinc-200 transition-transform md:sticky md:top-0 md:h-screen md:shrink-0 md:translate-x-0 ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}`}>
+    <aside id="app-sidebar" inert={isMobile && !sidebarOpen} aria-hidden={isMobile && !sidebarOpen ? true : undefined} class={`fixed inset-y-0 left-0 z-20 flex w-60 flex-col overflow-hidden border-r border-zinc-800 bg-zinc-950 p-4 text-zinc-200 transition-transform md:sticky md:top-0 md:h-screen md:shrink-0 md:translate-x-0 ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}`}>
       <div class="mb-4 flex shrink-0 items-center gap-2"><img src={logoUrl} alt="Splat" class="h-10 w-auto shrink-0 object-contain" /></div>
       <nav class="min-h-0 flex-1 space-y-1 overflow-y-auto">
-        <a href="/" class={navClass(path === "/")} on:click|preventDefault={() => navigate("/")}><LayoutDashboard class="h-4 w-4" /> Dashboard</a>
-        <a href="/issues" class={navClass(path.startsWith("/issues"))} on:click|preventDefault={() => navigate("/issues")}><TriangleAlert class="h-4 w-4" /> Issues</a>
-        <a href="/triage" class={navClass(path === "/triage")} on:click|preventDefault={() => navigate("/triage")}><ListChecks class="h-4 w-4" /> Triage</a>
+        <a href="/" aria-current={path === "/" ? "page" : undefined} class={navClass(path === "/")} on:click|preventDefault={() => navigate("/")}><LayoutDashboard class="h-4 w-4" /> Dashboard</a>
+        <a href="/issues" aria-current={path.startsWith("/issues") ? "page" : undefined} class={navClass(path.startsWith("/issues"))} on:click|preventDefault={() => navigate("/issues")}><TriangleAlert class="h-4 w-4" /> Issues</a>
+        <a href="/triage" aria-current={path === "/triage" ? "page" : undefined} class={navClass(path === "/triage")} on:click|preventDefault={() => navigate("/triage")}><ListChecks class="h-4 w-4" /> Triage</a>
         <DropdownMenu.Root>
           <DropdownMenu.Trigger
             class={path.startsWith("/projects") ? "bg-primary text-primary-foreground" : "text-zinc-400 hover:bg-white/10 hover:text-white"}
@@ -346,11 +386,11 @@
           </DropdownMenu.Content>
         </DropdownMenu.Root>
         {#if isAdmin}
-          <a href="/settings" class={navClass(path === "/settings")} on:click|preventDefault={() => navigate("/settings")}><Settings class="h-4 w-4" /> Settings</a>
+          <a href="/settings" aria-current={path === "/settings" ? "page" : undefined} class={navClass(path === "/settings")} on:click|preventDefault={() => navigate("/settings")}><Settings class="h-4 w-4" /> Settings</a>
         {/if}
-        <a href="/security" class={navClass(path === "/security")} on:click|preventDefault={() => navigate("/security")}><ShieldCheck class="h-4 w-4" /> Security</a>
-        <a href="/preferences" class={navClass(path === "/preferences")} on:click|preventDefault={() => navigate("/preferences")}><Clock class="h-4 w-4" /> Preferences</a>
-        <a href="/assistants" class={navClass(path === "/assistants")} on:click|preventDefault={() => navigate("/assistants")}><Bot class="h-4 w-4" /> Assistants</a>
+        <a href="/security" aria-current={path === "/security" ? "page" : undefined} class={navClass(path === "/security")} on:click|preventDefault={() => navigate("/security")}><ShieldCheck class="h-4 w-4" /> Security</a>
+        <a href="/preferences" aria-current={path === "/preferences" ? "page" : undefined} class={navClass(path === "/preferences")} on:click|preventDefault={() => navigate("/preferences")}><Clock class="h-4 w-4" /> Preferences</a>
+        <a href="/assistants" aria-current={path === "/assistants" ? "page" : undefined} class={navClass(path === "/assistants")} on:click|preventDefault={() => navigate("/assistants")}><Bot class="h-4 w-4" /> Assistants</a>
       </nav>
       <div class="mt-auto shrink-0 space-y-1 border-t border-zinc-800 pt-4">
         {#if installAvailable}
@@ -364,13 +404,13 @@
 
     <div class="flex min-w-0 flex-1 flex-col">
       <header class="flex items-center justify-between border-b border-border p-3">
-        <button class="rounded-md p-2 hover:bg-muted md:hidden" on:click={() => (sidebarOpen = !sidebarOpen)} aria-label="Menu"><Menu class="h-5 w-5" /></button>
+        <button class="rounded-md p-2 hover:bg-muted md:hidden" on:click={() => (sidebarOpen = !sidebarOpen)} aria-label="Menu" aria-expanded={sidebarOpen} aria-controls="app-sidebar"><Menu class="h-5 w-5" /></button>
         <button class="hidden items-center gap-2 rounded-md border border-input px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted md:flex" on:click={() => (paletteOpen = true)}>
           <span>Search or command…</span>
           <kbd class="rounded bg-muted px-1 font-mono">⌘K</kbd>
         </button>
       </header>
-      <main id="main-content" class="mx-auto w-full max-w-6xl flex-1 p-4 pb-24 md:p-6">
+      <main id="main-content" tabindex="-1" class="mx-auto w-full max-w-6xl flex-1 p-4 pb-24 outline-none md:p-6">
         {#key path + search}
         {#if path === "/"}
           <Dashboard {navigate} />

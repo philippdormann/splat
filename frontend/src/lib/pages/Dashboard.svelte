@@ -395,15 +395,15 @@
                       <LevelBadge level={i.level} />
                       <a class="truncate font-medium hover:underline" title={i.title} href={`/issues/${i.id}`} onclick={(e) => { e.preventDefault(); openIssue(i.id); }}>{i.title}</a>
                       {#if i.status !== "resolved"}
-                      <span class="hidden shrink-0 items-center gap-1 group-hover:flex focus-within:flex">
+                      <span class="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
                         <button
-                          class="rounded-md p-1.5 text-green-700 hover:bg-green-50 dark:text-green-400 dark:hover:bg-green-950"
+                          class="rounded-md p-2.5 text-green-700 hover:bg-green-50 dark:text-green-400 dark:hover:bg-green-950"
                           title="Resolve {i.title}"
                           aria-label="Resolve {i.title}"
                           onclick={(e) => { e.stopPropagation(); pendingQuick = { id: i.id, status: "resolved", title: i.title }; }}
                         ><Check class="size-4" /></button>
                         <button
-                          class="text-muted-foreground rounded-md p-1.5 hover:bg-muted hover:text-foreground"
+                          class="text-muted-foreground rounded-md p-2.5 hover:bg-muted hover:text-foreground"
                           title="Ignore {i.title}"
                           aria-label="Ignore {i.title}"
                           onclick={(e) => { e.stopPropagation(); pendingQuick = { id: i.id, status: "ignored", title: i.title }; }}

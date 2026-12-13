@@ -125,24 +125,36 @@
     deleteOpen = false;
     busy = true;
     // Optimistic removal for immediate feedback.
-    const backup = items;
+    const wasBulk = !pendingDelete;
     items = items.filter((p) => !ids.includes(p.id));
-    try {
-      for (const id of ids) {
+    pendingDelete = null;
+    const failed: number[] = [];
+    let firstError = "";
+    for (const id of ids) {
+      try {
         await api.deleteProject(id);
+      } catch (e) {
+        failed.push(id);
+        if (!firstError) firstError = e instanceof Error ? e.message : "Delete failed.";
       }
-      toast.success(ids.length === 1 ? "Project deleted." : `${ids.length} projects deleted.`);
-      if (!pendingDelete) selected = new Set();
-      pendingDelete = null;
-      await load();
-      if (items.length === 0 && page > 1) await load();
-    } catch (e) {
-      items = backup;
-      toast.error(e instanceof Error ? e.message : "Delete failed.");
-      await load();
-    } finally {
-      busy = false;
     }
+    const deletedCount = ids.length - failed.length;
+    if (failed.length === 0) {
+      toast.success(ids.length === 1 ? "Project deleted." : `${ids.length} projects deleted.`);
+      if (wasBulk) selected = new Set();
+    } else {
+      // Earlier deletes already happened server-side - report the split
+      // honestly instead of pretending a rollback restored them.
+      if (wasBulk) selected = new Set([...selected].filter((id) => failed.includes(id)));
+      toast.error(
+        deletedCount > 0
+          ? `${deletedCount} deleted, ${failed.length} failed: ${firstError}`
+          : firstError || "Delete failed.",
+      );
+    }
+    await load();
+    if (items.length === 0 && page > 1) await load();
+    busy = false;
   }
 
   onMount(() => {
@@ -319,7 +331,7 @@
   {/if}
 
   {#if busy}
-    <div class="pointer-events-none fixed inset-0 flex items-center justify-center bg-background/50">
+    <div class="fixed inset-0 flex items-center justify-center bg-background/50">
       <LoaderCircle class="size-8 animate-spin text-link" />
     </div>
   {/if}
