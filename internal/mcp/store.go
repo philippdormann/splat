@@ -339,6 +339,14 @@ func (s *Store) Delete(id, userID int64) error {
 	return nil
 }
 
+// DeleteAllForUser revokes every assistant connection of a user. Used by
+// admin credential-recovery resets so tokens minted before the reset do
+// not survive it.
+func (s *Store) DeleteAllForUser(userID int64) error {
+	_, err := s.db.Exec(`DELETE FROM mcp_connections WHERE user_id = ?`, userID)
+	return err
+}
+
 func (s *Store) TouchLastUsed(id int64) {
 	_, _ = s.db.Exec(`UPDATE mcp_connections SET last_used_at = ? WHERE id = ?`,
 		time.Now().UTC().Format(time.RFC3339), id)

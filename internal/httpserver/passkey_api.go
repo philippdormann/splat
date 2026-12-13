@@ -348,9 +348,10 @@ func (s *Server) apiUsersResetPasskeys(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	// A passkey reset revokes live sessions too: an attacker holding one
-	// must not keep access after the credential rescue.
-	_ = s.Auth.DeleteSessionsForUser(id)
+	// A passkey reset revokes live sessions and assistant connections
+	// too: an attacker holding either must not keep access after the
+	// credential rescue.
+	s.revokeSessionsAndAssistants(id)
 	s.audit(r, audit.PasskeysReset, "user", strconv.FormatInt(id, 10), "{}")
 	s.notifyPasskeyChange(id, passkeysReset)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})

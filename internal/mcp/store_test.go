@@ -81,6 +81,26 @@ func TestConnectionRoundTrip(t *testing.T) {
 	}
 }
 
+func TestDeleteAllForUserRevokesEveryConnection(t *testing.T) {
+	s, userID := testStore(t)
+	a, err := s.Create(userID, "A", []string{"read"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.Create(userID, "B", []string{"write"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteAllForUser(userID); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []Connection{a, b} {
+		if _, err := s.Validate(c.Token); err == nil {
+			t.Fatalf("connection %d still valid after DeleteAllForUser", c.ID)
+		}
+	}
+}
+
 func TestConnectionProjectScopes(t *testing.T) {
 	s, userID := testStore(t)
 	created, err := s.Create(userID, "Scoped", []string{"read"}, []int64{7, 8}, []ProjectScope{

@@ -263,6 +263,9 @@ func (s *Server) apiUsersReset2FA(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
+	// Recovery reset: sessions (and assistant tokens) granted before it
+	// must not survive - same rule as the passkey reset.
+	s.revokeSessionsAndAssistants(id)
 	s.audit(r, audit.TOTPReset, "user", strconv.FormatInt(id, 10), "{}")
 	s.Auth.Clear2FAFailures(id)
 	s.notify2FAChange(id, twoFAReset)

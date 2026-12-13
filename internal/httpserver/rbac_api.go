@@ -150,6 +150,17 @@ func (s *Server) apiUsersSetRole(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+// revokeSessionsAndAssistants ends every live session and assistant
+// connection for a user. Admin credential resets (password, TOTP,
+// passkeys) call it so access granted before the recovery does not
+// outlive the reset.
+func (s *Server) revokeSessionsAndAssistants(userID int64) {
+	_ = s.Auth.DeleteSessionsForUser(userID)
+	if s.MCP != nil {
+		_ = s.MCP.DeleteAllForUser(userID)
+	}
+}
+
 func (s *Server) apiUsersSetPassword(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
@@ -167,6 +178,11 @@ func (s *Server) apiUsersSetPassword(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// An admin password reset is an account-recovery action: sessions are
+	// revoked by SetPassword, and assistant tokens minted before the reset
+	// must not survive it either. Passkeys are deliberately untouched -
+	// they have their own admin reset.
+	s.revokeSessionsAndAssistants(id)
 	s.audit(r, audit.UserPassReset, "user", strconv.FormatInt(id, 10), "{}")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

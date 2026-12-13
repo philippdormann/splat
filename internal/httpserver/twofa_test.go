@@ -285,6 +285,10 @@ func Test2FADisableAndAdminReset(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("admin reset = %d %s", rec.Code, rec.Body.String())
 	}
+	// The recovery reset revokes sessions granted before it.
+	if rec := get(t, s, "/api/v1/2fa/status", cookie); rec.Code == http.StatusOK {
+		t.Fatal("session must be revoked after admin 2FA reset")
+	}
 	rec = postJSON(t, s, http.MethodPost, "/api/v1/login", "", `{"username":"erin","password":"password123"}`)
 	var body map[string]any
 	jsonBody(t, rec.Body.Bytes(), &body)
