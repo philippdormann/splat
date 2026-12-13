@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from "svelte";
   import { AreaChart } from "layerchart";
   import { Activity, HeartPulse, Timer, Trophy, Zap, CircleDot, Gauge, TriangleAlert } from "lucide-svelte";
   import { api, type ProjectOverview, type SessionSummary, type LatencySummary, type PerformanceSummary, type WebVitalsSummary, type FeedbackItem } from "$lib/api";
@@ -110,17 +109,24 @@
     crashed: { label: "Crashed", color: "#dc2626" },
   } satisfies Chart.ChartConfig;
 
+  // Sequence-guarded like the dashboard: the reactive statement also
+  // covers the initial load, and stale responses must not overwrite
+  // newer period data.
+  let loadSeq = 0;
   async function load() {
+    const seq = ++loadSeq;
+    const forPeriod = period;
     error = "";
     try {
       const [ov, sess, lat, pf, w, f] = await Promise.all([
-        api.projectOverview(projectId, period),
-        api.projectSessionSummary(projectId, period),
-        api.projectLatency(projectId, period),
-        api.projectPerformance(projectId, period),
-        api.projectWebVitals(projectId, period),
+        api.projectOverview(projectId, forPeriod),
+        api.projectSessionSummary(projectId, forPeriod),
+        api.projectLatency(projectId, forPeriod),
+        api.projectPerformance(projectId, forPeriod),
+        api.projectWebVitals(projectId, forPeriod),
         api.projectFeedback(projectId),
       ]);
+      if (seq !== loadSeq) return;
       data = ov;
       sessions = sess;
       latency = lat;
@@ -128,11 +134,11 @@
       wv = w;
       fbItems = f.items ?? [];
     } catch (e) {
+      if (seq !== loadSeq) return;
       error = e instanceof Error ? e.message : "Failed to load overview.";
     }
   }
 
-  onMount(load);
   $: if (period) load();
 </script>
 

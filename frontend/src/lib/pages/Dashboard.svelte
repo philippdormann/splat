@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from "svelte";
   import { AreaChart } from "layerchart";
   import { cn } from "$lib/utils";
   import {
@@ -123,11 +122,20 @@
     }
   }
 
+  // Sequence-guarded load: rapid range switches must settle on the
+  // last request, not whichever response arrives last. The reactive
+  // statement below also covers the initial load, so no onMount needed.
+  let loadSeq = 0;
   async function load() {
+    const seq = ++loadSeq;
+    const forRange = range;
     error = "";
     try {
-      data = await api.dashboard(range);
+      const result = await api.dashboard(forRange);
+      if (seq !== loadSeq) return;
+      data = result;
     } catch (e) {
+      if (seq !== loadSeq) return;
       error = e instanceof Error ? e.message : "Failed to load dashboard.";
     }
   }
@@ -137,7 +145,6 @@
     navigate(`/issues/${id}`);
   }
 
-  onMount(load);
   $: if (range) load();
 </script>
 
