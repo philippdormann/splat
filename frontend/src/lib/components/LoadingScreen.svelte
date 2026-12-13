@@ -19,7 +19,7 @@
         class="bg-primary/20 absolute top-1/2 left-1/2 h-12 w-48 -translate-x-1/2 -translate-y-1/2 animate-pulse rounded-full blur-2xl"
         aria-hidden="true"
       ></div>
-      <img src={logoUrl} alt="Splat" class="relative h-11 w-auto object-contain" />
+      <img src={logoUrl} alt="Splat" width="544" height="160" class="relative h-11 w-auto object-contain" />
     </div>
 
     <div class="flex items-center gap-2.5">

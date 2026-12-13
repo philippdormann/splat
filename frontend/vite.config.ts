@@ -14,7 +14,6 @@ export default defineConfig({
   build: {
     outDir: "../web/dist",
     emptyOutDir: true,
-    chunkSizeWarningLimit: 1024,
   },
   server: {
     port: 5173,

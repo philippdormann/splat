@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount, tick } from "svelte";
+  import { onDestroy, onMount, tick, type Component } from "svelte";
   import {
     LayoutDashboard,
     TriangleAlert,
@@ -28,21 +28,27 @@
   import { Toaster, toast } from "svelte-sonner";
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
   import Login from "$lib/pages/Login.svelte";
-  import Dashboard from "$lib/pages/Dashboard.svelte";
-  import Issues from "$lib/pages/Issues.svelte";
-  import TriageQueue from "$lib/pages/TriageQueue.svelte";
-  import IssueDetail from "$lib/pages/IssueDetail.svelte";
-  import Projects from "$lib/pages/Projects.svelte";
-  import ProjectDetail from "$lib/pages/ProjectDetail.svelte";
-  import ProjectNew from "$lib/pages/ProjectNew.svelte";
-  import Releases from "$lib/pages/Releases.svelte";
-  import ReleaseDetail from "$lib/pages/ReleaseDetail.svelte";
-  import TraceDetail from "$lib/pages/TraceDetail.svelte";
-  import SettingsPage from "$lib/pages/Settings.svelte";
-  import PreferencesPage from "$lib/pages/Preferences.svelte";
   import InvitePage from "$lib/pages/Invite.svelte";
-  import SecurityPage from "$lib/pages/Security.svelte";
-  import AssistantsPage from "$lib/pages/Assistants.svelte";
+  // Authenticated pages load lazily per route: the entry chunk (which
+  // every visitor incl. the unauthenticated login page downloads) must
+  // not carry Settings, charts and every project sub-page with it.
+  const pageLoaders = {
+    dashboard: () => import("$lib/pages/Dashboard.svelte"),
+    issues: () => import("$lib/pages/Issues.svelte"),
+    triage: () => import("$lib/pages/TriageQueue.svelte"),
+    issueDetail: () => import("$lib/pages/IssueDetail.svelte"),
+    projects: () => import("$lib/pages/Projects.svelte"),
+    projectNew: () => import("$lib/pages/ProjectNew.svelte"),
+    projectDetail: () => import("$lib/pages/ProjectDetail.svelte"),
+    releases: () => import("$lib/pages/Releases.svelte"),
+    releaseDetail: () => import("$lib/pages/ReleaseDetail.svelte"),
+    traceDetail: () => import("$lib/pages/TraceDetail.svelte"),
+    settings: () => import("$lib/pages/Settings.svelte"),
+    security: () => import("$lib/pages/Security.svelte"),
+    preferences: () => import("$lib/pages/Preferences.svelte"),
+    assistants: () => import("$lib/pages/Assistants.svelte"),
+  } as const;
+  type PageKey = keyof typeof pageLoaders;
   import CommandPalette from "$lib/components/CommandPalette.svelte";
   import ShortcutsHelp from "$lib/components/ShortcutsHelp.svelte";
 
@@ -237,6 +243,66 @@
     document.getElementById("main-content")?.focus({ preventScroll: true });
   }
 
+  // Route -> lazy page + props. This mirrors the exact branch order the
+  // template used when every page was a static import.
+  function resolvePage(p: string): { key: PageKey; props: Record<string, unknown> } | null {
+    if (p === "/") return { key: "dashboard", props: { navigate } };
+    if (p === "/issues") return { key: "issues", props: { navigate, urlSearch: search } };
+    if (p === "/triage") return { key: "triage", props: { navigate } };
+    if (p.startsWith("/issues/"))
+      return { key: "issueDetail", props: { id: p.slice("/issues/".length), navigate, urlSearch: search } };
+    if (p === "/projects") return { key: "projects", props: { navigate } };
+    if (p === "/projects/new") return { key: "projectNew", props: { navigate } };
+    if (p.startsWith("/projects/")) {
+      if (p.includes("/releases/")) {
+        const relParts = p.slice("/projects/".length).split("/releases/");
+        return {
+          key: "releaseDetail",
+          props: { id: relParts[0], release: decodeURIComponent(relParts[1] ?? ""), navigate },
+        };
+      }
+      if (p.endsWith("/releases"))
+        return { key: "releases", props: { id: p.slice("/projects/".length, -"/releases".length), navigate } };
+      if (p.endsWith("/logs"))
+        return { key: "projectDetail", props: { id: p.slice("/projects/".length, -"/logs".length), navigate, initialTab: "logs" } };
+      if (p.endsWith("/traces"))
+        return { key: "projectDetail", props: { id: p.slice("/projects/".length, -"/traces".length), navigate, initialTab: "traces" } };
+      if (p.endsWith("/performance"))
+        return { key: "projectDetail", props: { id: p.slice("/projects/".length, -"/performance".length), navigate, initialTab: "performance" } };
+      if (p.endsWith("/crons"))
+        return { key: "projectDetail", props: { id: p.slice("/projects/".length, -"/crons".length), navigate, initialTab: "crons" } };
+      if (p.includes("/traces/")) {
+        const parts = p.slice("/projects/".length).split("/traces/");
+        return { key: "traceDetail", props: { id: parts[0], traceId: decodeURIComponent(parts[1] ?? ""), navigate } };
+      }
+      return { key: "projectDetail", props: { id: p.slice("/projects/".length), navigate } };
+    }
+    if (p === "/settings") return { key: "settings", props: { navigate } };
+    if (p === "/security") return { key: "security", props: {} };
+    if (p === "/preferences") return { key: "preferences", props: {} };
+    if (p === "/assistants") return { key: "assistants", props: { navigate } };
+    return null;
+  }
+
+  let PageComp: Component<any> | null = null;
+  let loadedPath = "";
+  let pageProps: Record<string, unknown> = {};
+  $: {
+    const route = resolvePage(path);
+    if (route) {
+      pageProps = route.props;
+      const forPath = path;
+      pageLoaders[route.key]().then((m) => {
+        // A slower chunk for a previous route must not overwrite the
+        // page the user has since navigated to.
+        if (forPath === path) {
+          PageComp = m.default;
+          loadedPath = forPath;
+        }
+      });
+    }
+  }
+
   export function navigate(to: string) {
     const qi = to.indexOf("?");
     const rawPath = qi < 0 ? to : to.slice(0, qi);
@@ -345,7 +411,7 @@
       <button aria-label="Close menu" class="fixed inset-0 z-10 bg-black/50 md:hidden" on:click={() => (sidebarOpen = false)}></button>
     {/if}
     <aside id="app-sidebar" inert={isMobile && !sidebarOpen} aria-hidden={isMobile && !sidebarOpen ? true : undefined} class={`fixed inset-y-0 left-0 z-20 flex w-60 flex-col overflow-hidden border-r border-zinc-800 bg-zinc-950 p-4 text-zinc-200 transition-transform md:sticky md:top-0 md:h-screen md:shrink-0 md:translate-x-0 ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}`}>
-      <div class="mb-4 flex shrink-0 items-center gap-2"><img src={logoUrl} alt="Splat" class="h-10 w-auto shrink-0 object-contain" /></div>
+      <div class="mb-4 flex shrink-0 items-center gap-2"><img src={logoUrl} alt="Splat" width="544" height="160" class="h-10 w-auto shrink-0 object-contain" /></div>
       <nav class="min-h-0 flex-1 space-y-1 overflow-y-auto">
         <a href="/" aria-current={path === "/" ? "page" : undefined} class={navClass(path === "/")} on:click|preventDefault={() => navigate("/")}><LayoutDashboard class="h-4 w-4" /> Dashboard</a>
         <a href="/issues" aria-current={path.startsWith("/issues") ? "page" : undefined} class={navClass(path.startsWith("/issues"))} on:click|preventDefault={() => navigate("/issues")}><TriangleAlert class="h-4 w-4" /> Issues</a>
@@ -412,48 +478,15 @@
       </header>
       <main id="main-content" tabindex="-1" class="mx-auto w-full max-w-6xl flex-1 p-4 pb-24 outline-none md:p-6">
         {#key path + search}
-        {#if path === "/"}
-          <Dashboard {navigate} />
-        {:else if path === "/issues"}
-          <Issues {navigate} urlSearch={search} />
-        {:else if path === "/triage"}
-          <TriageQueue {navigate} />
-        {:else if path.startsWith("/issues/")}
-          <IssueDetail id={path.slice("/issues/".length)} {navigate} urlSearch={search} />
-        {:else if path === "/projects"}
-          <Projects {navigate} />
-        {:else if path === "/projects/new"}
-          <ProjectNew {navigate} />
-        {:else if path.startsWith("/projects/")}
-          {#if path.includes("/releases/")}
-            {@const relParts = path.slice("/projects/".length).split("/releases/")}
-            <ReleaseDetail id={relParts[0]} release={decodeURIComponent(relParts[1] ?? "")} {navigate} />
-          {:else if path.endsWith("/releases")}
-            <Releases id={path.slice("/projects/".length, -"/releases".length)} {navigate} />
-          {:else if path.endsWith("/logs")}
-            <ProjectDetail id={path.slice("/projects/".length, -"/logs".length)} {navigate} initialTab="logs" />
-          {:else if path.endsWith("/traces")}
-            <ProjectDetail id={path.slice("/projects/".length, -"/traces".length)} {navigate} initialTab="traces" />
-          {:else if path.endsWith("/performance")}
-            <ProjectDetail id={path.slice("/projects/".length, -"/performance".length)} {navigate} initialTab="performance" />
-          {:else if path.endsWith("/crons")}
-            <ProjectDetail id={path.slice("/projects/".length, -"/crons".length)} {navigate} initialTab="crons" />
-          {:else if path.includes("/traces/")}
-            {@const parts = path.slice("/projects/".length).split("/traces/")}
-            <TraceDetail id={parts[0]} traceId={decodeURIComponent(parts[1] ?? "")} {navigate} />
-          {:else}
-            <ProjectDetail id={path.slice("/projects/".length)} {navigate} />
-          {/if}
-        {:else if path === "/settings"}
-          <SettingsPage {navigate} />
-        {:else if path === "/security"}
-          <SecurityPage />
-        {:else if path === "/preferences"}
-          <PreferencesPage />
-        {:else if path === "/assistants"}
-          <AssistantsPage {navigate} />
+        {#if PageComp && loadedPath === path}
+          <svelte:component this={PageComp} {...pageProps} />
         {:else if path === "/login"}
           <p class="p-6 text-sm text-muted-foreground">Redirecting…</p>
+        {:else if resolvePage(path)}
+          <div role="status" class="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
+            <svg class="size-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" /><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" /></svg>
+            Loading page…
+          </div>
         {:else}
           <p class="text-sm">Not found. <a href="/" class="underline" on:click|preventDefault={() => navigate("/")}>Home</a></p>
         {/if}
