@@ -330,10 +330,23 @@ func (s *Store) ProjectStats(projectID int64) (ProjectStats, error) {
 }
 
 func (s *Store) DistinctEnvironments(projectID int64) ([]string, error) {
+	return s.DistinctEnvironmentsFor(projectID, nil)
+}
+
+// DistinctEnvironmentsFor is DistinctEnvironments with an optional caller
+// scope: a non-empty scope restricts the result to those projects (a
+// project-bound key or a member's grants). A single projectID still wins.
+func (s *Store) DistinctEnvironmentsFor(projectID int64, scope []int64) ([]string, error) {
 	var rows *sql.Rows
 	var err error
 	if projectID > 0 {
 		rows, err = s.db.Query(`SELECT DISTINCT environment FROM issues WHERE project_id = ? AND environment != '' ORDER BY 1`, projectID)
+	} else if scope != nil {
+		if len(scope) == 0 {
+			return []string{}, nil
+		}
+		clause, args := inClause("project_id", scope)
+		rows, err = s.db.Query(`SELECT DISTINCT environment FROM issues WHERE environment != ''`+clause+` ORDER BY 1`, args...)
 	} else {
 		rows, err = s.db.Query(`SELECT DISTINCT environment FROM issues WHERE environment != '' ORDER BY 1`)
 	}

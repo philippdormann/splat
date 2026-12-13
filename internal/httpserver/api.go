@@ -213,8 +213,8 @@ func (s *Server) apiDashboard(w http.ResponseWriter, r *http.Request) {
 	since, previousSince := rangeToSince(rangeValue)
 
 	// Member sessions see only granted projects; no grants means an empty
-	// dashboard rather than a leak. Admins and Bearer keys are unscoped
-	// here (keys keep their per-endpoint project binding elsewhere).
+	// dashboard rather than a leak. Admins and instance-wide Bearer keys
+	// are unscoped; a project-bound key sees only its own project.
 	var scope []int64
 	if ids, ok := s.accessScope(r); !ok {
 		scope = []int64{-1}
@@ -382,9 +382,12 @@ func (s *Server) apiIssuesList(w http.ResponseWriter, r *http.Request) {
 		totalPages = 1
 	}
 	allProjects, _ := s.Projects.List()
+	var envScope []int64
 	if ids, ok := s.accessScope(r); !ok {
 		allProjects = nil
+		envScope = []int64{}
 	} else if ids != nil {
+		envScope = ids
 		allowed := make(map[int64]bool, len(ids))
 		for _, id := range ids {
 			allowed[id] = true
@@ -401,7 +404,7 @@ func (s *Server) apiIssuesList(w http.ResponseWriter, r *http.Request) {
 	for _, p := range allProjects {
 		projJSON = append(projJSON, map[string]any{"id": p.ID, "name": p.Name})
 	}
-	envs, _ := s.Dashboard.DistinctEnvironments(f.ProjectID)
+	envs, _ := s.Dashboard.DistinctEnvironmentsFor(f.ProjectID, envScope)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"issues": rows, "total": total, "page": page, "totalPages": totalPages, "perPage": perPage,
 		"projects": projJSON, "environments": envs,

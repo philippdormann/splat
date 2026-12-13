@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -237,6 +238,62 @@ func TestRBACMemberScoping(t *testing.T) {
 		t.Fatalf("other role change = %d %s", rec.Code, rec.Body.String())
 	}
 	_ = tm
+}
+
+func TestBoundKeyDashboardScoping(t *testing.T) {
+	s, _, _, ps := fullTestServer(t)
+	p1, err := ps.Create("One", "one", "production", "python", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2, err := ps.Create("Two", "two", "production", "go", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if _, err := s.Issues.Upsert(context.Background(), p1.ID, "fp-a", "BugA", "E", "v", "", "error", "staging", "", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Issues.Upsert(context.Background(), p2.ID, "fp-b", "BugB", "E", "v", "", "error", "canary-secret", "", now); err != nil {
+		t.Fatal(err)
+	}
+	key, err := s.APIKeys.Create("bound", sql.NullInt64{Int64: p1.ID, Valid: true}, []string{"read"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+key.Secret)
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+	rec := do("/api/v1/dashboard?range=24h")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bound dashboard = %d %s", rec.Code, rec.Body.String())
+	}
+	var dash map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &dash); err != nil {
+		t.Fatal(err)
+	}
+	recent, _ := dash["recentIssues"].([]any)
+	for _, r := range recent {
+		row, _ := r.(map[string]any)
+		if row["projectName"] != "One" {
+			t.Fatalf("bound dashboard leaked other project: %v", recent)
+		}
+	}
+	rec = do("/api/v1/issues")
+	var ilist map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &ilist); err != nil {
+		t.Fatal(err)
+	}
+	envs, _ := ilist["environments"].([]any)
+	for _, e := range envs {
+		if e == "canary-secret" {
+			t.Fatalf("bound key issues leaked other environments: %v", envs)
+		}
+	}
 }
 
 func itoa(id int64) string { return strconv.FormatInt(id, 10) }

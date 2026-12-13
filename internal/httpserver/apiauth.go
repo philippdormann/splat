@@ -167,13 +167,17 @@ func (s *Server) canAccessProject(r *http.Request, id int64) bool {
 	return err == nil && ok
 }
 
-// accessScope returns the project ids a member session may touch, or nil
-// when the caller is unscoped (admin or Bearer key - keys scope themselves
-// per endpoint as before). The second return is false when a member has no
-// grants at all, letting list endpoints return empty instead of leaking.
+// accessScope returns the project ids the caller may touch, or nil when
+// the caller is unscoped (admin or instance-wide Bearer key). A
+// project-bound Bearer key is scoped to its project. The second return is
+// false when a member has no grants at all, letting list endpoints return
+// empty instead of leaking.
 func (s *Server) accessScope(r *http.Request) ([]int64, bool) {
 	a := s.authenticate(r)
 	if a.key != nil {
+		if a.key.ProjectID.Valid {
+			return []int64{a.key.ProjectID.Int64}, true
+		}
 		return nil, true
 	}
 	if a.mcp {
