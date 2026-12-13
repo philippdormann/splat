@@ -287,19 +287,50 @@
   let PageComp: Component<any> | null = null;
   let loadedPath = "";
   let pageProps: Record<string, unknown> = {};
+  let loadFailed = false;
+  function retryPageLoad() {
+    try {
+      sessionStorage.removeItem("splat-chunk-reload");
+    } catch {
+      /* storage unavailable */
+    }
+    window.location.reload();
+  }
   $: {
     const route = resolvePage(path);
     if (route) {
       pageProps = route.props;
+      loadFailed = false;
       const forPath = path;
-      pageLoaders[route.key]().then((m) => {
-        // A slower chunk for a previous route must not overwrite the
-        // page the user has since navigated to.
-        if (forPath === path) {
-          PageComp = m.default;
-          loadedPath = forPath;
-        }
-      });
+      pageLoaders[route.key]()
+        .then((m) => {
+          // A slower chunk for a previous route must not overwrite the
+          // page the user has since navigated to.
+          if (forPath === path) {
+            PageComp = m.default;
+            loadedPath = forPath;
+            try {
+              sessionStorage.removeItem("splat-chunk-reload");
+            } catch {
+              /* storage unavailable */
+            }
+          }
+        })
+        .catch(() => {
+          if (forPath !== path) return;
+          // A tab left open across a deploy requests chunk hashes that no
+          // longer exist. Reload once onto the current build; if the chunk
+          // still fails, show an error instead of spinning forever.
+          let retried = true;
+          try {
+            retried = sessionStorage.getItem("splat-chunk-reload") === "1";
+            if (!retried) sessionStorage.setItem("splat-chunk-reload", "1");
+          } catch {
+            /* keep retried=true: no reload loop without storage */
+          }
+          if (!retried) window.location.reload();
+          else loadFailed = true;
+        });
     }
   }
 
@@ -482,6 +513,11 @@
           <svelte:component this={PageComp} {...pageProps} />
         {:else if path === "/login"}
           <p class="p-6 text-sm text-muted-foreground">Redirecting…</p>
+        {:else if loadFailed}
+          <div class="flex flex-col items-center gap-3 py-16 text-center text-sm text-muted-foreground" role="alert">
+            <p>This page failed to load — the app was probably updated in another tab. Reload to get the latest version.</p>
+            <button class="rounded-md border border-input px-3 py-1.5 hover:bg-muted" on:click={retryPageLoad}>Reload</button>
+          </div>
         {:else if resolvePage(path)}
           <div role="status" class="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
             <svg class="size-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" /><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" /></svg>
