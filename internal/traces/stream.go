@@ -28,6 +28,7 @@ type pendingSegment struct {
 	newSpans []sentryprotocol.StreamedSpan // children not yet persisted
 	seen     map[string]struct{}           // every child span id observed
 	stored   bool
+	inflight bool // a DB write for this segment is running outside mu
 	last     time.Time
 }
 
@@ -44,16 +45,31 @@ func newSegmentAssembler(store *Store) *SegmentAssembler {
 	return &SegmentAssembler{store: store, pending: map[string]*pendingSegment{}}
 }
 
+// segWork is one segment's pending DB write, snapshotted under mu and
+// executed without it.
+type segWork struct {
+	seg      *pendingSegment
+	snapshot []sentryprotocol.StreamedSpan
+	eventID  string
+	insert   bool
+	count    int
+}
+
 // Apply groups spans by segment, inserts a transaction once its root has
 // arrived, and appends spans that finish later. It returns the number of
 // child spans persisted.
+//
+// The assembler mutex guards only in-memory state (dedupe, pending
+// spans): DB writes run outside it, one in flight per segment, so a slow
+// write for one project no longer blocks span assembly for every other.
+// A failed write keeps its spans pending for the next Apply, as before;
+// spans arriving during a write accumulate and go out with the next one.
 func (a *SegmentAssembler) Apply(projectID int64, defaultEnv string, spans []sentryprotocol.StreamedSpan) (int, error) {
 	if len(spans) == 0 {
 		return 0, nil
 	}
 
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	now := time.Now()
 	a.sweep(now)
 
@@ -68,8 +84,7 @@ func (a *SegmentAssembler) Apply(projectID int64, defaultEnv string, spans []sen
 	}
 	sort.Strings(keys)
 
-	stored := 0
-	var firstErr error
+	var work []segWork
 	for _, key := range keys {
 		seg := a.pending[key]
 		if seg == nil {
@@ -97,45 +112,64 @@ func (a *SegmentAssembler) Apply(projectID int64, defaultEnv string, spans []sen
 			seg.seen[span.SpanID] = struct{}{}
 			seg.newSpans = append(seg.newSpans, span)
 		}
-		if seg.root == nil || len(seg.newSpans) == 0 {
+		if seg.root == nil || len(seg.newSpans) == 0 || seg.inflight {
 			continue
 		}
+		seg.inflight = true
+		snapshot := append([]sentryprotocol.StreamedSpan(nil), seg.newSpans...)
+		work = append(work, segWork{
+			seg:      seg,
+			snapshot: snapshot,
+			eventID:  syntheticEventID(projectID, seg.root.TraceID, seg.root.SegmentID()),
+			insert:   !seg.stored,
+			count:    len(snapshot),
+		})
+	}
+	a.mu.Unlock()
 
-		eventID := syntheticEventID(projectID, seg.root.TraceID, seg.root.SegmentID())
-		if !seg.stored {
-			txn := segmentTransaction(defaultEnv, seg.root, seg.newSpans, eventID)
-			if err := a.store.Insert(projectID, defaultEnv, txn); err != nil {
-				if firstErr == nil {
-					firstErr = err
+	stored := 0
+	var firstErr error
+	for _, w := range work {
+		var err error
+		if w.insert {
+			txn := segmentTransaction(defaultEnv, w.seg.root, w.snapshot, w.eventID)
+			err = a.store.Insert(projectID, defaultEnv, txn)
+		} else {
+			// The root is already stored: these are late spans (LCP and
+			// other web vitals commonly finish after the segment).
+			// Extend the transaction to cover them so its duration
+			// matches the waterfall.
+			var end time.Time
+			children := make([]sentryprotocol.Span, 0, len(w.snapshot))
+			for _, span := range w.snapshot {
+				_, spanEnd := span.StartEnd()
+				if spanEnd.After(end) {
+					end = spanEnd
 				}
-				continue
+				children = append(children, span.AsSpan())
 			}
-			seg.stored = true
-			stored += len(seg.newSpans)
-			seg.newSpans = nil
-			continue
+			err = a.store.Append(projectID, w.eventID, end, children)
 		}
 
-		// The root is already stored: these are late spans (LCP and other
-		// web vitals commonly finish after the segment). Extend the
-		// transaction to cover them so its duration matches the waterfall.
-		var end time.Time
-		children := make([]sentryprotocol.Span, 0, len(seg.newSpans))
-		for _, span := range seg.newSpans {
-			_, spanEnd := span.StartEnd()
-			if spanEnd.After(end) {
-				end = spanEnd
+		a.mu.Lock()
+		w.seg.inflight = false
+		if err == nil {
+			if w.insert {
+				w.seg.stored = true
 			}
-			children = append(children, span.AsSpan())
-		}
-		if err := a.store.Append(projectID, eventID, end, children); err != nil {
-			if firstErr == nil {
-				firstErr = err
+			stored += w.count
+			// Drop exactly the spans this write persisted; newer arrivals
+			// appended during the write stay pending.
+			if len(w.seg.newSpans) >= w.count {
+				w.seg.newSpans = append([]sentryprotocol.StreamedSpan(nil), w.seg.newSpans[w.count:]...)
+			} else {
+				w.seg.newSpans = nil
 			}
-			continue
 		}
-		stored += len(children)
-		seg.newSpans = nil
+		a.mu.Unlock()
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
 	}
 	return stored, firstErr
 }
