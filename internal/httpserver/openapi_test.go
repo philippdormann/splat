@@ -3,6 +3,8 @@ package httpserver
 import (
 	"encoding/json"
 	"net/http/httptest"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -175,6 +177,100 @@ func TestOpenAPICoversRoutes(t *testing.T) {
 		if _, ok := ops[tc.method]; !ok {
 			t.Errorf("openapi.json path %s missing method %s", tc.path, tc.method)
 		}
+	}
+}
+
+// TestOpenAPIMatchesMux is the bidirectional counterpart of the pinned
+// list above: every API route the mux serves must be in the spec, and
+// every spec operation must correspond to a served route. net/http does
+// not expose mux patterns, so registrations are extracted from source:
+// literal "METHOD /path" patterns, the org-release route table in
+// orgreleases_api.go, and methodless Handle literals ("/mcp") which
+// satisfy any method in the reverse direction. Non-API routes (SPA
+// shell, static assets) are out of scope for the forward direction.
+func TestOpenAPIMatchesMux(t *testing.T) {
+	var doc struct {
+		Paths map[string]map[string]any `json:"paths"`
+	}
+	if err := json.Unmarshal(openAPIDoc, &doc); err != nil {
+		t.Fatalf("openapi.json does not parse: %v", err)
+	}
+	norm := func(p string) string {
+		p = strings.TrimSuffix(p, "/")
+		var b strings.Builder
+		for {
+			i := strings.Index(p, "{")
+			if i < 0 {
+				b.WriteString(p)
+				break
+			}
+			j := strings.Index(p[i:], "}")
+			b.WriteString(p[:i] + "{}")
+			p = p[i+j+1:]
+		}
+		return b.String()
+	}
+	type opKey struct{ method, path string }
+	served := map[opKey]bool{}
+	servedPaths := map[string]bool{}
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	patRe := regexp.MustCompile(`"(GET|POST|PUT|PATCH|DELETE|HEAD) (/[^"]*)"`)
+	anyPathRe := regexp.MustCompile(`\.Handle(?:Func)?\("(/[^"]*)"`)
+	orgBaseRe := regexp.MustCompile(`base := "(/api/0/organizations/\{org\}/releases)"`)
+	orgRowRe := regexp.MustCompile(`\{http\.Method(Get|Post|Put|Delete|Patch), "([^"]*)"`)
+	orgPathRe := regexp.MustCompile(`\{\s*"(/api/0/organizations/\{org\}/[^"]*)"`)
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range patRe.FindAllStringSubmatch(string(src), -1) {
+			served[opKey{strings.ToLower(m[1]), norm(m[2])}] = true
+		}
+		for _, m := range anyPathRe.FindAllStringSubmatch(string(src), -1) {
+			servedPaths[norm(m[1])] = true
+		}
+		if base := orgBaseRe.FindStringSubmatch(string(src)); base != nil {
+			for _, m := range orgRowRe.FindAllStringSubmatch(string(src), -1) {
+				served[opKey{strings.ToLower(m[1]), norm(base[1] + m[2])}] = true
+			}
+		}
+		for _, m := range orgPathRe.FindAllStringSubmatch(string(src), -1) {
+			served[opKey{"post", norm(m[1])}] = true
+		}
+	}
+	if len(served) < 100 {
+		t.Fatalf("route extraction found only %d routes; test is likely broken", len(served))
+	}
+	spec := map[opKey]bool{}
+	for path, ops := range doc.Paths {
+		for method := range ops {
+			if method == "parameters" {
+				continue
+			}
+			spec[opKey{strings.ToLower(method), norm(path)}] = true
+		}
+	}
+	for o := range served {
+		if !strings.HasPrefix(o.path, "/api/") && o.path != "/mcp" {
+			continue
+		}
+		if !spec[o] {
+			t.Errorf("route %s %s is served but missing from openapi.json", o.method, o.path)
+		}
+	}
+	for o := range spec {
+		if served[o] || servedPaths[o.path] {
+			continue
+		}
+		t.Errorf("openapi.json documents %s %s but no route serves it", o.method, o.path)
 	}
 }
 
