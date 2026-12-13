@@ -27,6 +27,10 @@ jobs:
           bun-version: 1.4.5
       - run: cd frontend && bun install --frozen-lockfile && bun run check && bun test && bun run build
       - run: go test -race ./...
+      # Short fuzz runs over the DSN-facing parsers (seed corpus runs as
+      # unit tests above; this exercises mutations against them).
+      - run: go test ./internal/sentryprotocol/ -run '^$' -fuzz=FuzzParseEnvelope -fuzztime=30s
+      - run: go test ./internal/sentryprotocol/ -run '^$' -fuzz=FuzzParseEventPayload -fuzztime=30s
       - run: go vet ./...
       - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - run: cd frontend && bun audit --ignore GHSA-fc5q-39xc-vjpf
