@@ -121,9 +121,11 @@ func (s *Store) PerformanceBetween(projectID int64, from, to time.Time, filter T
 		out.FailureRate = float64(out.Failures) / float64(out.Count)
 	}
 
-	// Per-name.
+	// Per-name. Capped: transaction names can be high-cardinality (IDs in
+	// routes), and the dashboard renders only the top few - an unbounded
+	// GROUP BY would serialize thousands of rows twice per page load.
 	rows, err := s.db.Query(`SELECT name, COUNT(*), COALESCE(SUM(`+failureCase+`),0) FROM transactions
-		WHERE project_id = ? AND timestamp >= ? AND timestamp < ?`+clause+` GROUP BY name ORDER BY COUNT(*) DESC`, baseArgs...)
+		WHERE project_id = ? AND timestamp >= ? AND timestamp < ?`+clause+` GROUP BY name ORDER BY COUNT(*) DESC LIMIT 50`, baseArgs...)
 	if err != nil {
 		return out, err
 	}

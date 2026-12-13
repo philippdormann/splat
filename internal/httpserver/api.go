@@ -501,7 +501,7 @@ func (s *Server) apiIssueDetail(w http.ResponseWriter, r *http.Request) {
 	traceID := traceIDFromContexts(contexts)
 	traceTmpl, _ := s.Tracing.GetURLTemplate()
 
-	eventsList, _ := s.Events.ListByIssue(issue.ID, 100, 0)
+	eventsList, _ := s.Events.ListByIssueMeta(issue.ID, 100, 0)
 	latestTraceID, exampleTraceIDs := issueTraceIDs(issue, eventsList, traceID)
 	if traceID == "" {
 		traceID = latestTraceID
@@ -569,21 +569,21 @@ func (s *Server) apiIssueDetail(w http.ResponseWriter, r *http.Request) {
 		}(),
 		"events": evJSON,
 		"latestEventId": func() any {
-			if latest, err := s.Events.Latest(issue.ID); err == nil {
-				return latest.EventID
+			if id, err := s.Events.LatestID(issue.ID); err == nil {
+				return id
 			}
 			return nil
 		}(),
 		"currentEventId": event.EventID,
 		"prevEventId": func() any {
-			if prev, err := s.Events.Neighbor(issue.ID, event.Timestamp, "prev"); err == nil {
-				return prev.EventID
+			if id, err := s.Events.NeighborID(issue.ID, event.Timestamp, "prev"); err == nil {
+				return id
 			}
 			return nil
 		}(),
 		"nextEventId": func() any {
-			if next, err := s.Events.Neighbor(issue.ID, event.Timestamp, "next"); err == nil {
-				return next.EventID
+			if id, err := s.Events.NeighborID(issue.ID, event.Timestamp, "next"); err == nil {
+				return id
 			}
 			return nil
 		}(),

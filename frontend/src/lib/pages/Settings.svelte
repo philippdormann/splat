@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { api, type SettingsData, type StorageUsage, type AlertRule, type AlertRuleInput, type APIKey, type Integration, type IntegrationInput, type RoutingOverride, type User, type Team, type SecurityPolicy, type AuditLogEntry, type QuotaDefaults, type SSOSettings, type Invitation, type RetentionSettings, type RetentionResponse, type StorageSummary, type ProjectStorage, type StorageAge, type CleanupStatus, type CompactionInfo, type ForgeTemplate, type MCPSettings } from "$lib/api";
   import * as CardUI from "$lib/components/ui/card/index.js";
   import * as Alert from "$lib/components/ui/alert/index.js";
@@ -282,7 +282,7 @@
         try {
           cleanup = await api.compact();
           toast.success("Compaction started in the background.");
-          pollCleanup();
+          pollCleanup(true);
         } catch (e) {
           toast.error(e instanceof Error ? e.message : "Could not start compaction.");
         } finally {
@@ -781,10 +781,29 @@
     }
   }
 
-  async function pollCleanup() {
-    try { cleanup = await api.cleanupStatus(); } catch { /* keep last */ }
-    if (cleanup?.state === "running") setTimeout(pollCleanup, 2000);
-    else if (retention) loadStorageFigures();
+  // Cleanup polling must die with the page: an unmanaged timer chain
+  // kept firing every 2s against the destroyed component forever when
+  // a job wedged, and stacked up across visits. Back off while running
+  // and skip fetches on hidden tabs.
+  let cleanupTimer: ReturnType<typeof setTimeout>;
+  let cleanupDelay = 2000;
+  let pageDestroyed = false;
+  onDestroy(() => {
+    pageDestroyed = true;
+    clearTimeout(cleanupTimer);
+  });
+
+  async function pollCleanup(fresh = false) {
+    if (fresh) cleanupDelay = 2000;
+    if (pageDestroyed) return;
+    if (!document.hidden) {
+      try { cleanup = await api.cleanupStatus(); } catch { /* keep last */ }
+    }
+    if (pageDestroyed) return;
+    if (cleanup?.state === "running") {
+      cleanupTimer = setTimeout(() => pollCleanup(), cleanupDelay);
+      cleanupDelay = Math.min(Math.round(cleanupDelay * 1.5), 15000);
+    } else if (retention) loadStorageFigures();
   }
 
   async function runRetentionNow() {
@@ -792,7 +811,7 @@
     try {
       cleanup = await api.runRetention();
       toast.success("Cleanup started in the background.");
-      pollCleanup();
+      pollCleanup(true);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not start cleanup.");
     } finally {

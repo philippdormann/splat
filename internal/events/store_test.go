@@ -44,6 +44,41 @@ func insertEvent(t *testing.T, store *Store, projectID, issueID int64, eventID s
 	}
 }
 
+func TestListByIssueMetaAndIDs(t *testing.T) {
+	db, projectID, issueID := setup(t)
+	store := NewStore(db)
+	now := time.Now().UTC().Truncate(time.Second)
+	insertEvent(t, store, projectID, issueID, "e1", now, "first")
+	insertEvent(t, store, projectID, issueID, "e2", now.Add(time.Second), "second")
+	insertEvent(t, store, projectID, issueID, "e3", now.Add(2*time.Second), "third")
+
+	meta, err := store.ListByIssueMeta(issueID, 100, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(meta) != 3 || meta[0].EventID != "e3" || meta[0].Message != "third" || !meta[0].Timestamp.Equal(now.Add(2*time.Second)) {
+		t.Fatalf("meta = %+v", meta)
+	}
+	if meta[0].StacktraceJSON != "" {
+		t.Fatal("meta must not load blob columns")
+	}
+	latest, err := store.LatestID(issueID)
+	if err != nil || latest != "e3" {
+		t.Fatalf("LatestID = %q, %v", latest, err)
+	}
+	prev, err := store.NeighborID(issueID, now.Add(2*time.Second), "prev")
+	if err != nil || prev != "e2" {
+		t.Fatalf("NeighborID prev = %q, %v", prev, err)
+	}
+	next, err := store.NeighborID(issueID, now, "next")
+	if err != nil || next != "e2" {
+		t.Fatalf("NeighborID next = %q, %v", next, err)
+	}
+	if _, err := store.LatestID(issueID + 999); err == nil {
+		t.Fatal("LatestID for unknown issue must fail")
+	}
+}
+
 func TestSearchFullText(t *testing.T) {
 	db, projectID, issueID := setup(t)
 	store := NewStore(db)

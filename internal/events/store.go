@@ -134,6 +134,57 @@ func (s *Store) Neighbor(issueID int64, ts time.Time, dir string) (*Event, error
 	return e, err
 }
 
+// ListByIssueMeta is ListByIssue reduced to the columns list/navigation
+// views render (id, timestamp, message) plus contexts_json for trace-id
+// extraction. The full-row variant deserializes every JSON blob per row
+// for callers that never look at them.
+func (s *Store) ListByIssueMeta(issueID int64, limit, offset int) ([]*Event, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.db.Query(`SELECT event_id, timestamp, message, contexts_json FROM events WHERE issue_id = ? ORDER BY timestamp DESC LIMIT ? OFFSET ?`, issueID, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*Event{}
+	for rows.Next() {
+		var e Event
+		var ts string
+		if err := rows.Scan(&e.EventID, &ts, &e.Message, &e.ContextsJSON); err != nil {
+			return nil, err
+		}
+		e.Timestamp, _ = time.Parse(time.RFC3339Nano, ts)
+		out = append(out, &e)
+	}
+	return out, rows.Err()
+}
+
+// LatestID returns only the most recent event's id for an issue.
+func (s *Store) LatestID(issueID int64) (string, error) {
+	var id string
+	err := s.db.QueryRow(`SELECT event_id FROM events WHERE issue_id = ? ORDER BY timestamp DESC LIMIT 1`, issueID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return id, err
+}
+
+// NeighborID returns only the neighboring event's id (see Neighbor).
+func (s *Store) NeighborID(issueID int64, ts time.Time, dir string) (string, error) {
+	op, order := "<", "DESC"
+	if dir == "next" {
+		op, order = ">", "ASC"
+	}
+	query := fmt.Sprintf(`SELECT event_id FROM events WHERE issue_id = ? AND timestamp %s ? ORDER BY timestamp %s LIMIT 1`, op, order)
+	var id string
+	err := s.db.QueryRow(query, issueID, ts.UTC().Format(time.RFC3339Nano)).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return id, err
+}
+
 type SearchFilter struct {
 	ProjectID   int64
 	Environment string
