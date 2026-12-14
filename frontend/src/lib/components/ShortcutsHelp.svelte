@@ -24,6 +24,15 @@
       ],
     },
     {
+      heading: "Issues list",
+      keys: [
+        { combo: "J / ↓", desc: "Next issue row" },
+        { combo: "K / ↑", desc: "Previous issue row" },
+        { combo: "X or Space", desc: "Toggle the active row's checkbox" },
+        { combo: "Enter", desc: "Open the active issue" },
+      ],
+    },
+    {
       heading: "Context",
       keys: [
         { combo: "⌘K …", desc: "Page actions (resolve, mute, …) appear at the top of the palette when relevant" },

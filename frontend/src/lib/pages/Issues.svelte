@@ -65,6 +65,9 @@
   // always goes through the normal click/change path).
   let paintValue: boolean | null = null;
   let suppressPaintClick = false;
+  // Keyboard navigation cursor row (j/k/arrows); the row's checkbox holds
+  // DOM focus while navigating so Space toggles it natively.
+  let activeIndex: number | null = null;
   let error = "";
   let newCount = 0;
   let listChanged = false;
@@ -129,6 +132,7 @@
     // the Shift+click anchor — ranges must not span reloads.
     anchorId = null;
     paintValue = null;
+    activeIndex = null;
     try {
       data = await api.issues(params());
     } catch (e) {
@@ -321,6 +325,7 @@
       selected = applyCheckboxState(selected, id, targetChecked);
       anchorId = id;
     }
+    syncActive(id);
     // Keep the drag from starting a text selection or native toggle.
     e.preventDefault();
   }
@@ -334,7 +339,57 @@
     paintValue = null;
   }
 
+  function syncActive(id: number) {
+    if (!data) return;
+    const idx = data.issues.findIndex((i) => i.id === id);
+    if (idx >= 0) activeIndex = idx;
+  }
+
+  function focusRowCheckbox(idx: number) {
+    if (!data || data.issues.length === 0) return;
+    activeIndex = Math.max(0, Math.min(idx, data.issues.length - 1));
+    document
+      .querySelector<HTMLInputElement>(`[data-issue-checkbox="${data.issues[activeIndex].id}"]`)
+      ?.focus();
+  }
+
+  // j/k/arrows move between rows, x toggles the active row's checkbox,
+  // Enter opens it. Inert while typing in a field or while a dialog is up;
+  // the row checkbox itself counts as list focus, not as typing.
+  function onListKeydown(e: KeyboardEvent) {
+    if (!data || data.issues.length === 0) return;
+    if (pendingBulk !== null || pendingQuick !== null || showMerge) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const t = e.target;
+    const onCheckbox = t instanceof HTMLInputElement && t.type === "checkbox";
+    if (!onCheckbox && t instanceof HTMLElement && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) return;
+
+    const key = e.key.toLowerCase();
+    if (key === "j" || e.key === "ArrowDown") {
+      e.preventDefault();
+      focusRowCheckbox((activeIndex ?? -1) + 1);
+    } else if (key === "k" || e.key === "ArrowUp") {
+      e.preventDefault();
+      focusRowCheckbox((activeIndex ?? 0) - 1);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      focusRowCheckbox(0);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      focusRowCheckbox(data.issues.length - 1);
+    } else if (key === "x" && activeIndex !== null) {
+      e.preventDefault();
+      document
+        .querySelector<HTMLInputElement>(`[data-issue-checkbox="${data.issues[activeIndex].id}"]`)
+        ?.click();
+    } else if (e.key === "Enter" && onCheckbox && activeIndex !== null) {
+      e.preventDefault();
+      openIssue(data.issues[activeIndex].id);
+    }
+  }
+
   function toggle(id: number, checked: boolean, shiftKey: boolean) {
+    syncActive(id);
     const result = toggleCheckboxSelection({
       selected,
       visibleIds: data ? data.issues.map((i) => i.id) : [],
@@ -432,7 +487,7 @@
   onDestroy(() => clearInterval(pollTimer));
 </script>
 
-<svelte:window on:pointerup={paintEnd} on:pointercancel={paintEnd} />
+<svelte:window on:pointerup={paintEnd} on:pointercancel={paintEnd} on:keydown={onListKeydown} />
 
 <div class="w-full space-y-4">
   <div class="flex flex-wrap items-end justify-between gap-3">
@@ -595,13 +650,15 @@
           </Table.Row>
         </Table.Header>
         <Table.Body>
-          {#each data.issues as i}
-            <Table.Row class="group cursor-pointer" onclick={(e: MouseEvent) => rowClick(e, i.id)}>
+          {#each data.issues as i, idx}
+            <Table.Row class={idx === activeIndex ? "group bg-muted/70 cursor-pointer" : "group cursor-pointer"} onclick={(e: MouseEvent) => rowClick(e, i.id)}>
               <Table.Cell>
                 <input
                   type="checkbox"
                   class="accent-primary size-4"
+                  data-issue-checkbox={i.id}
                   checked={selected.has(i.id)}
+                  on:focus={() => (activeIndex = idx)}
                   aria-label="Select {i.title}"
                   title="Shift+click or drag across checkboxes to select a range"
                   on:pointerdown={(e) => paintStart(e, i.id)}
