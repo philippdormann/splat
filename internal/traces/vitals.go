@@ -18,12 +18,12 @@ func nullFloat(v float64) any {
 
 // WebVitalsSummary aggregates p75 of each Core Web Vital over a window.
 type WebVitalsSummary struct {
-	LCP  float64 `json:"lcpP75"`
-	INP  float64 `json:"inpP75"`
-	CLS  float64 `json:"clsP75"`
-	FCP  float64 `json:"fcpP75"`
-	TTFB float64 `json:"ttfbP75"`
-	Count int64  `json:"count"`
+	LCP   float64 `json:"lcpP75"`
+	INP   float64 `json:"inpP75"`
+	CLS   float64 `json:"clsP75"`
+	FCP   float64 `json:"fcpP75"`
+	TTFB  float64 `json:"ttfbP75"`
+	Count int64   `json:"count"`
 }
 
 // WebVitals computes p75 of each vital from stored transactions that reported
