@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { Check, ChevronRight, EyeOff, TriangleAlert } from "lucide-svelte";
+  import { Check, ChevronRight, EyeOff, Link2, TriangleAlert } from "lucide-svelte";
   import { api, type IssuesData } from "$lib/api";
   import { loadPersisted, savePersisted, isString } from "$lib/persisted";
   import { queryParam, replaceQuery } from "$lib/urlquery";
   import { stashQueue } from "$lib/queue";
   import { toggleCheckboxSelection } from "$lib/selection";
   import { isPlainPrimaryClick, openPathInNewTab } from "$lib/links";
+  import { copyText } from "$lib/clipboard";
   import * as Card from "$lib/components/ui/card/index.js";
   import * as Alert from "$lib/components/ui/alert/index.js";
   import * as Empty from "$lib/components/ui/empty/index.js";
@@ -175,6 +176,14 @@
   function openIssue(id: number) {
     stashCurrentList();
     navigate(`/issues/${id}`);
+  }
+
+  async function copyIssueLink(id: number) {
+    if (await copyText(`${window.location.origin}/issues/${id}`)) {
+      toast.success("Link copied to clipboard.");
+    } else {
+      toast.error("Copy failed — open the issue and copy the URL from the address bar.");
+    }
   }
 
   // Title is a real link: plain clicks route in-page, modified/middle
@@ -570,8 +579,14 @@
                       </span>
                     </span>
                   </a>
-                  {#if i.status !== "resolved"}
                   <span class="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
+                    <button
+                      class="text-muted-foreground rounded-md p-2.5 hover:bg-muted hover:text-foreground"
+                      title="Copy link to {i.title}"
+                      aria-label="Copy link to {i.title}"
+                      on:click={() => void copyIssueLink(i.id)}
+                    ><Link2 class="size-4" /></button>
+                    {#if i.status !== "resolved"}
                     <button
                       class="rounded-md p-2.5 text-green-700 hover:bg-green-50 dark:text-green-400 dark:hover:bg-green-950"
                       title="Resolve {i.title}"
@@ -584,8 +599,8 @@
                       aria-label="Ignore {i.title}"
                       on:click={() => (pendingQuick = { id: i.id, status: "ignored", title: i.title })}
                     ><EyeOff class="size-4" /></button>
+                    {/if}
                   </span>
-                  {/if}
                 </span>
               </Table.Cell>
               <Table.Cell class="hidden lg:table-cell">
