@@ -326,6 +326,7 @@
   }
 
   $: allVisibleSelected = !!data && data.issues.length > 0 && data.issues.every((i) => selected.has(i.id));
+  $: someVisibleSelected = !!data && data.issues.some((i) => selected.has(i.id));
 
   // Windowed page buttons: 1 … p-2 p-1 p p+1 p+2 … last.
   $: pageItems = ((): (number | string)[] => {
@@ -499,6 +500,7 @@
                 type="checkbox"
                 class="accent-primary size-4"
                 checked={allVisibleSelected}
+                indeterminate={someVisibleSelected && !allVisibleSelected}
                 aria-label="Select all issues on this page"
                 on:change={(e) => toggleAll(e.currentTarget.checked)}
               />
