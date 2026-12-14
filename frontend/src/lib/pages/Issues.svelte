@@ -6,6 +6,7 @@
   import { queryParam, replaceQuery } from "$lib/urlquery";
   import { stashQueue } from "$lib/queue";
   import { toggleCheckboxSelection } from "$lib/selection";
+  import { isPlainPrimaryClick } from "$lib/links";
   import * as Card from "$lib/components/ui/card/index.js";
   import * as Alert from "$lib/components/ui/alert/index.js";
   import * as Empty from "$lib/components/ui/empty/index.js";
@@ -166,9 +167,23 @@
     }
   }
 
-  function openIssue(id: number) {
+  function stashCurrentList() {
     syncURL();
     if (data) stashQueue(data.issues.map((i) => i.id));
+  }
+
+  function openIssue(id: number) {
+    stashCurrentList();
+    navigate(`/issues/${id}`);
+  }
+
+  // Title is a real link: plain clicks route in-page, modified/middle
+  // clicks fall through to the browser (new tab). Stash the queue either
+  // way so prev/next works in the new tab too.
+  function titleClick(e: MouseEvent, id: number) {
+    stashCurrentList();
+    if (!isPlainPrimaryClick(e)) return;
+    e.preventDefault();
     navigate(`/issues/${id}`);
   }
 
@@ -528,7 +543,7 @@
               </Table.Cell>
               <Table.Cell class="overflow-hidden">
                 <span class="flex min-w-0 items-center gap-2">
-                  <button class="flex min-w-0 flex-1 items-center gap-2 text-left" on:click={() => openIssue(i.id)}>
+                  <a href={`/issues/${i.id}`} class="flex min-w-0 flex-1 items-center gap-2 text-left" on:click={(e) => titleClick(e, i.id)}>
                     <LevelBadge level={i.level} />
                     <span class="min-w-0">
                       <span class="block truncate font-medium hover:underline" title={i.title}>{i.title}</span>
@@ -539,7 +554,7 @@
                         <span>open <DateTime iso={i.firstSeen} relative /></span>
                       </span>
                     </span>
-                  </button>
+                  </a>
                   {#if i.status !== "resolved"}
                   <span class="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
                     <button

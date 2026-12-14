@@ -19,6 +19,7 @@
   import { api, type DashboardData } from "$lib/api";
   import { loadPersisted, savePersisted, isStringIn } from "$lib/persisted";
   import { queryParam, replaceQuery } from "$lib/urlquery";
+  import { isPlainPrimaryClick, openPathInNewTab } from "$lib/links";
   import * as Card from "$lib/components/ui/card/index.js";
   import * as Tabs from "$lib/components/ui/tabs/index.js";
   import * as Alert from "$lib/components/ui/alert/index.js";
@@ -143,6 +144,11 @@
   function openIssue(id: number) {
     if (data) stashQueue(data.recentIssues.map((i) => i.id));
     navigate(`/issues/${id}`);
+  }
+
+  function issueRowClick(e: MouseEvent, id: number) {
+    if (!isPlainPrimaryClick(e)) openPathInNewTab(`/issues/${id}`);
+    else openIssue(id);
   }
 
   $: if (range) load();
@@ -396,11 +402,11 @@
             </Table.Header>
             <Table.Body>
               {#each data.recentIssues as i}
-                <Table.Row class="group cursor-pointer" onclick={() => openIssue(i.id)}>
+                <Table.Row class="group cursor-pointer" onclick={(e: MouseEvent) => issueRowClick(e, i.id)}>
                   <Table.Cell class="overflow-hidden">
                     <span class="flex min-w-0 items-center gap-2">
                       <LevelBadge level={i.level} />
-                      <a class="truncate font-medium hover:underline" title={i.title} href={`/issues/${i.id}`} onclick={(e) => { e.preventDefault(); openIssue(i.id); }}>{i.title}</a>
+                      <a class="truncate font-medium hover:underline" title={i.title} href={`/issues/${i.id}`} onclick={(e) => { e.stopPropagation(); if (isPlainPrimaryClick(e)) { e.preventDefault(); openIssue(i.id); } }}>{i.title}</a>
                       {#if i.status !== "resolved"}
                       <span class="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
                         <button

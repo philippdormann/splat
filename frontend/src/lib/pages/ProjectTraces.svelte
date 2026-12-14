@@ -13,6 +13,7 @@
   import { queryParam, replaceQuery } from "$lib/urlquery";
   import { normalizePerformancePeriod } from "$lib/period";
   import { formatDuration as fmtDuration } from "$lib/time";
+  import { isPlainPrimaryClick } from "$lib/links";
 
   export let projectId: string;
   export let navigate: (path: string) => void;
@@ -78,10 +79,10 @@
     <Card.Content>
       <div class="divide-y divide-border rounded-md border border-border text-sm">
         {#each nplus.items as e}
-          <button class="flex w-full flex-wrap items-center gap-x-3 gap-y-1 p-2 text-left hover:bg-muted" on:click={() => navigate(`/projects/${projectId}/traces/${encodeURIComponent(e.traceId)}`)}>
+          <a href={`/projects/${projectId}/traces/${encodeURIComponent(e.traceId)}`} class="flex w-full flex-wrap items-center gap-x-3 gap-y-1 p-2 text-left hover:bg-muted" on:click={(ev) => { if (isPlainPrimaryClick(ev)) { ev.preventDefault(); navigate(`/projects/${projectId}/traces/${encodeURIComponent(e.traceId)}`); } }}>
             <span class="min-w-0 flex-1 truncate font-medium">{e.transactionName || "(unlabeled transaction)"}</span>
             <span class="font-mono text-xs text-muted-foreground">{e.op} · {e.description} × {e.count}</span>
-          </button>
+          </a>
         {/each}
       </div>
     </Card.Content>
@@ -129,12 +130,12 @@
     {:else}
       <div class="divide-y divide-border rounded-md border border-border text-sm">
         {#each data.items as t}
-          <button class="flex w-full flex-wrap items-center gap-x-3 gap-y-1 p-2 text-left hover:bg-muted" on:click={() => navigate(`/projects/${projectId}/traces/${encodeURIComponent(t.traceId)}`)}>
+          <a href={`/projects/${projectId}/traces/${encodeURIComponent(t.traceId)}`} class="flex w-full flex-wrap items-center gap-x-3 gap-y-1 p-2 text-left hover:bg-muted" on:click={(ev) => { if (isPlainPrimaryClick(ev)) { ev.preventDefault(); navigate(`/projects/${projectId}/traces/${encodeURIComponent(t.traceId)}`); } }}>
             <span class="min-w-0 flex-1 truncate font-medium">{t.name || "(unlabeled transaction)"}</span>
             <span class="font-mono text-xs text-muted-foreground tabular-nums">{t.spanCount} spans · {fmtDuration(t.durationMs)}</span>
             {#if t.status}<span class="font-mono text-xs text-muted-foreground">{t.status}</span>{/if}
             <span class="font-mono text-xs text-muted-foreground"><DateTime iso={t.end} /></span>
-          </button>
+          </a>
         {/each}
       </div>
       <TablePagination

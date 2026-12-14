@@ -11,6 +11,7 @@
   import DateTime from "$lib/components/DateTime.svelte";
   import { TriangleAlert, ScrollText } from "lucide-svelte";
   import SavedViews from "$lib/components/SavedViews.svelte";
+  import { isPlainPrimaryClick } from "$lib/links";
 
   export let projectId: string;
   export let navigate: (path: string) => void;
@@ -152,7 +153,7 @@
               </div>
             {/if}
             {#if e.traceId}
-              <button class="shrink-0 text-link hover:underline" on:click={() => navigate(`/projects/${projectId}/traces/${encodeURIComponent(e.traceId)}`)} title="Open trace">trace:{e.traceId.slice(0, 8)}</button>
+              <a href={`/projects/${projectId}/traces/${encodeURIComponent(e.traceId)}`} class="shrink-0 text-link hover:underline" on:click={(ev) => { if (isPlainPrimaryClick(ev)) { ev.preventDefault(); navigate(`/projects/${projectId}/traces/${encodeURIComponent(e.traceId)}`); } }} title="Open trace">trace:{e.traceId.slice(0, 8)}</a>
             {/if}
           </div>
         {/each}

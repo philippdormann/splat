@@ -11,6 +11,7 @@
   import Breadcrumb from "$lib/components/Breadcrumb.svelte";
   import DateTime from "$lib/components/DateTime.svelte";
   import { tier } from "$lib/release";
+  import { isPlainPrimaryClick, openPathInNewTab } from "$lib/links";
 
   export let id: string;
   export let release: string;
@@ -162,11 +163,11 @@
             </Table.Header>
             <Table.Body>
               {#each data.newIssues as i}
-                <Table.Row class="cursor-pointer" onclick={() => navigate(`/issues/${i.id}`)}>
+                <Table.Row class="cursor-pointer" onclick={(e: MouseEvent) => { if (isPlainPrimaryClick(e)) navigate(`/issues/${i.id}`); else openPathInNewTab(`/issues/${i.id}`); }}>
                   <Table.Cell class="overflow-hidden">
                     <span class="flex min-w-0 items-center gap-2">
                       <LevelBadge level={i.level} />
-                      <a class="truncate font-medium hover:underline" title={i.title} href={`/issues/${i.id}`} on:click|preventDefault={() => navigate(`/issues/${i.id}`)}>{i.title}</a>
+                      <a class="truncate font-medium hover:underline" title={i.title} href={`/issues/${i.id}`} on:click={(e) => { e.stopPropagation(); if (isPlainPrimaryClick(e)) { e.preventDefault(); navigate(`/issues/${i.id}`); } }}>{i.title}</a>
                     </span>
                   </Table.Cell>
                   <Table.Cell>

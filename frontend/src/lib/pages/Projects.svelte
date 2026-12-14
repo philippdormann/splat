@@ -16,6 +16,7 @@
   import { toast } from "svelte-sonner";
   import { loadPersisted, savePersisted, isString, isStringIn } from "$lib/persisted";
   import { toggleCheckboxSelection } from "$lib/selection";
+  import { isPlainPrimaryClick } from "$lib/links";
   import { now, formatRelative } from "$lib/time";
   import { FolderOpen, Plus, Trash2, MoreVertical, Search, TriangleAlert, LoaderCircle, ArrowUpDown } from "lucide-svelte";
 
@@ -285,10 +286,14 @@
             </span>
             <span role="cell" class="shrink-0"><ProjectLogo logo={p.logo ?? ""} platform={p.platform ?? ""} size={28} /></span>
             <div role="cell" class="min-w-0 flex-[3]">
-              <button on:click={() => navigate(`/projects/${p.id}`)} class="block min-w-0 text-left transition-colors group-hover:text-link">
+              <a
+                href={`/projects/${p.id}`}
+                class="block min-w-0 text-left transition-colors group-hover:text-link"
+                on:click={(e) => { if (isPlainPrimaryClick(e)) { e.preventDefault(); navigate(`/projects/${p.id}`); } }}
+              >
                 <div class="truncate text-base font-semibold">{p.name}</div>
                 <div class="truncate font-mono text-xs text-muted-foreground">{p.slug}</div>
-              </button>
+              </a>
             </div>
             <div role="cell" class="hidden w-20 shrink-0 text-right sm:block">
               {#if p.stats}
