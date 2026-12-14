@@ -13,6 +13,18 @@ export interface CheckboxToggleResult {
   anchorId: number | null;
 }
 
+/** Return a new set with one row's checked state applied (no anchor logic). */
+export function applyCheckboxState(
+  selected: ReadonlySet<number>,
+  id: number,
+  checked: boolean,
+): Set<number> {
+  const next = new Set(selected);
+  if (checked) next.add(id);
+  else next.delete(id);
+  return next;
+}
+
 export function toggleCheckboxSelection(options: {
   selected: ReadonlySet<number>;
   visibleIds: readonly number[];

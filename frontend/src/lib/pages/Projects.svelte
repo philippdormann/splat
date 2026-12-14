@@ -15,7 +15,7 @@
   import TablePagination from "$lib/components/TablePagination.svelte";
   import { toast } from "svelte-sonner";
   import { loadPersisted, savePersisted, isString, isStringIn } from "$lib/persisted";
-  import { toggleCheckboxSelection } from "$lib/selection";
+  import { toggleCheckboxSelection, applyCheckboxState } from "$lib/selection";
   import { isPlainPrimaryClick } from "$lib/links";
   import { now, formatRelative } from "$lib/time";
   import { FolderOpen, Plus, Trash2, MoreVertical, Search, TriangleAlert, LoaderCircle, ArrowUpDown } from "lucide-svelte";
@@ -54,6 +54,11 @@
   // Shift state captured on the way down to the row checkbox, whose
   // onCheckedChange callback carries no event of its own.
   let rowShiftKey = false;
+  // Drag-paint state (see Issues list): pointerdown applies manually and
+  // the following click is stopped in capture before it reaches the
+  // checkbox button; keyboard activation (detail 0) is untouched.
+  let paintValue: boolean | null = null;
+  let suppressPaintClick = false;
   let pendingDelete: ProjectListItem | null = null;
   let deleteOpen = false;
 
@@ -82,6 +87,7 @@
       const ids = new Set(items.map((p) => p.id));
       selected = new Set([...selected].filter((id) => ids.has(id)));
       anchorId = null;
+      paintValue = null;
     } catch (e) {
       error = e instanceof Error ? e.message : "Failed to load projects.";
     } finally {
@@ -98,6 +104,38 @@
     anchorId = null;
     if (checked) selected = new Set(items.map((p) => p.id));
     else selected = new Set();
+  }
+
+  function paintStart(e: PointerEvent, id: number) {
+    if (e.button !== 0 || (e.pointerType !== "mouse" && e.pointerType !== "pen")) return;
+    const targetChecked = !selected.has(id);
+    paintValue = targetChecked;
+    suppressPaintClick = true;
+    if (e.shiftKey) {
+      const result = toggleCheckboxSelection({
+        selected,
+        visibleIds: items.map((p) => p.id),
+        anchorId,
+        targetId: id,
+        checked: targetChecked,
+        shiftKey: true,
+      });
+      selected = result.selected;
+      anchorId = result.anchorId;
+    } else {
+      selected = applyCheckboxState(selected, id, targetChecked);
+      anchorId = id;
+    }
+    e.preventDefault();
+  }
+
+  function paintEnter(id: number) {
+    if (paintValue === null) return;
+    if (selected.has(id) !== paintValue) selected = applyCheckboxState(selected, id, paintValue);
+  }
+
+  function paintEnd() {
+    paintValue = null;
   }
 
   function toggleOne(id: number, checked: boolean) {
@@ -178,6 +216,8 @@
     api.platforms().then((list) => (platforms = list)).catch(() => {});
   });
 </script>
+
+<svelte:window on:pointerup={paintEnd} on:pointercancel={paintEnd} />
 
 <div class="flex h-full w-full flex-col space-y-4">
   <div class="flex flex-wrap items-end justify-between gap-3">
@@ -269,19 +309,24 @@
         <span role="columnheader" class="hidden w-28 shrink-0 text-right xl:block">Created</span>
         <span class="w-8"></span>
       </div>
-      <div role="rowgroup">
+      <div role="rowgroup" class={paintValue !== null ? "select-none" : ""}>
         {#each items as p (p.id)}
           {@const h = healthOf(p)}
           {@const d = p.stats ? deltaText(p.stats.events.current, p.stats.events.previous) : null}
           <div role="row" class="group flex items-center gap-4 border-b px-4 py-4 transition-colors last:border-b-0 hover:bg-muted/30">
-            <!-- Capture-only Shift tracking for the checkbox inside; the span itself is not interactive. -->
+            <!-- Capture-only Shift/paint tracking for the checkbox inside; the span itself is not interactive. -->
             <!-- svelte-ignore a11y_click_events_have_key_events a11y_interactive_supports_focus -->
-            <span role="cell" on:click|capture={(e) => (rowShiftKey = e.shiftKey)}>
+            <span
+              role="cell"
+              on:pointerdown|capture={(e) => paintStart(e, p.id)}
+              on:pointerenter={() => paintEnter(p.id)}
+              on:click|capture={(e) => { if (suppressPaintClick && e.detail > 0) { suppressPaintClick = false; e.preventDefault(); e.stopPropagation(); return; } rowShiftKey = e.shiftKey; }}
+            >
               <Checkbox
                 checked={selected.has(p.id)}
                 onCheckedChange={(c: boolean | "indeterminate") => toggleOne(p.id, c === true)}
                 aria-label={`Select ${p.name}`}
-                title="Shift+click to select the range"
+                title="Shift+click or drag across checkboxes to select a range"
               />
             </span>
             <span role="cell" class="shrink-0"><ProjectLogo logo={p.logo ?? ""} platform={p.platform ?? ""} size={28} /></span>

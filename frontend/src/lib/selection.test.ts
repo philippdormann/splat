@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { toggleCheckboxSelection } from "./selection";
+import { applyCheckboxState, toggleCheckboxSelection } from "./selection";
 
 const ids = [1, 2, 3, 4, 5];
 
@@ -116,6 +116,13 @@ describe("toggleCheckboxSelection", () => {
     });
     expect([...result.selected]).toEqual([]);
     expect(result.anchorId).toBe(3);
+  });
+
+  it("applyCheckboxState adds/removes without mutating the input", () => {
+    const input = new Set([1, 2]);
+    expect([...applyCheckboxState(input, 3, true)].sort((a, b) => a - b)).toEqual([1, 2, 3]);
+    expect([...applyCheckboxState(input, 1, false)]).toEqual([2]);
+    expect([...input]).toEqual([1, 2]);
   });
 
   it("does not mutate the input set", () => {

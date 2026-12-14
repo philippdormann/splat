@@ -5,7 +5,7 @@
   import { loadPersisted, savePersisted, isString } from "$lib/persisted";
   import { queryParam, replaceQuery } from "$lib/urlquery";
   import { stashQueue } from "$lib/queue";
-  import { toggleCheckboxSelection } from "$lib/selection";
+  import { toggleCheckboxSelection, applyCheckboxState } from "$lib/selection";
   import { isPlainPrimaryClick, openPathInNewTab } from "$lib/links";
   import { copyText } from "$lib/clipboard";
   import * as Card from "$lib/components/ui/card/index.js";
@@ -58,6 +58,13 @@
   // Shift state of the click that preceded the current change event
   // (change events themselves don't carry shiftKey).
   let rowShiftKey = false;
+  // Drag-paint state: while the pointer is held down after pressing a
+  // checkbox, entering further checkboxes applies paintValue to them.
+  // The initial press applies manually and its native click is suppressed
+  // (mouse clicks have detail > 0; keyboard activation has detail 0 and
+  // always goes through the normal click/change path).
+  let paintValue: boolean | null = null;
+  let suppressPaintClick = false;
   let error = "";
   let newCount = 0;
   let listChanged = false;
@@ -121,6 +128,7 @@
     // A fresh list (filter/page change, post-action reload) invalidates
     // the Shift+click anchor — ranges must not span reloads.
     anchorId = null;
+    paintValue = null;
     try {
       data = await api.issues(params());
     } catch (e) {
@@ -293,6 +301,39 @@
     muted: "They keep counting events but never reopen and never notify, until unmuted.",
   };
 
+  function paintStart(e: PointerEvent, id: number) {
+    if (e.button !== 0 || (e.pointerType !== "mouse" && e.pointerType !== "pen")) return;
+    const targetChecked = !selected.has(id);
+    paintValue = targetChecked;
+    suppressPaintClick = true;
+    if (e.shiftKey) {
+      const result = toggleCheckboxSelection({
+        selected,
+        visibleIds: data ? data.issues.map((i) => i.id) : [],
+        anchorId,
+        targetId: id,
+        checked: targetChecked,
+        shiftKey: true,
+      });
+      selected = result.selected;
+      anchorId = result.anchorId;
+    } else {
+      selected = applyCheckboxState(selected, id, targetChecked);
+      anchorId = id;
+    }
+    // Keep the drag from starting a text selection or native toggle.
+    e.preventDefault();
+  }
+
+  function paintEnter(id: number) {
+    if (paintValue === null) return;
+    if (selected.has(id) !== paintValue) selected = applyCheckboxState(selected, id, paintValue);
+  }
+
+  function paintEnd() {
+    paintValue = null;
+  }
+
   function toggle(id: number, checked: boolean, shiftKey: boolean) {
     const result = toggleCheckboxSelection({
       selected,
@@ -390,6 +431,8 @@
   });
   onDestroy(() => clearInterval(pollTimer));
 </script>
+
+<svelte:window on:pointerup={paintEnd} on:pointercancel={paintEnd} />
 
 <div class="w-full space-y-4">
   <div class="flex flex-wrap items-end justify-between gap-3">
@@ -531,7 +574,7 @@
         </Empty.Root>
       </Card.Content>
     {:else}
-      <Table.Root class="table-fixed">
+      <Table.Root class={paintValue !== null ? "table-fixed select-none" : "table-fixed"}>
         <Table.Header>
           <Table.Row class="hover:bg-transparent">
             <Table.Head scope="col" class="w-10">
@@ -560,8 +603,10 @@
                   class="accent-primary size-4"
                   checked={selected.has(i.id)}
                   aria-label="Select {i.title}"
-                  title="Shift+click to select the range"
-                  on:click={(e) => (rowShiftKey = e.shiftKey)}
+                  title="Shift+click or drag across checkboxes to select a range"
+                  on:pointerdown={(e) => paintStart(e, i.id)}
+                  on:pointerenter={() => paintEnter(i.id)}
+                  on:click={(e) => { if (suppressPaintClick && e.detail > 0) { suppressPaintClick = false; e.preventDefault(); return; } rowShiftKey = e.shiftKey; }}
                   on:change={(e) => toggle(i.id, e.currentTarget.checked, rowShiftKey)}
                 />
               </Table.Cell>
