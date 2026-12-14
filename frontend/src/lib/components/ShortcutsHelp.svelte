@@ -33,6 +33,17 @@
       ],
     },
     {
+      heading: "Triage queue",
+      keys: [
+        { combo: "R", desc: "Resolve & next" },
+        { combo: "E", desc: "Ignore" },
+        { combo: "M", desc: "Mute" },
+        { combo: "S", desc: "Skip" },
+        { combo: "O", desc: "Open full detail" },
+        { combo: "U", desc: "Undo last triage action" },
+      ],
+    },
+    {
       heading: "Context",
       keys: [
         { combo: "⌘K …", desc: "Page actions (resolve, mute, …) appear at the top of the palette when relevant" },

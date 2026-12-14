@@ -28,6 +28,9 @@
   let error = "";
   let busy = false;
   let done = 0;
+  // Most recent action, restorable via the toast's Undo button or the u key.
+  let lastUndo: { id: number; prevStatus: string; item: Row; idx: number } | null = null;
+  let undoTimer: ReturnType<typeof setTimeout> | null = null;
 
   async function loadPage(p: number) {
     const params = new URLSearchParams({ status: "unresolved", page: String(p) });
@@ -54,7 +57,12 @@
     busy = true;
     try {
       await api.setIssueStatus(cur.id, status);
-      toast.success(`${label} “${cur.title}”.`);
+      if (undoTimer) clearTimeout(undoTimer);
+      lastUndo = { id: cur.id, prevStatus: cur.status, item: cur, idx };
+      undoTimer = setTimeout(() => (lastUndo = null), 8000);
+      toast.success(`${label} “${cur.title}”.`, {
+        action: { label: "Undo", onClick: () => { void undoLast(); } },
+      });
       done += 1;
       items = items.filter((i) => i.id !== cur.id);
       await showCurrent();
@@ -63,6 +71,49 @@
     } finally {
       busy = false;
     }
+  }
+
+  async function undoLast() {
+    if (!lastUndo || busy) return;
+    const undo = lastUndo;
+    lastUndo = null;
+    if (undoTimer) clearTimeout(undoTimer);
+    busy = true;
+    try {
+      await api.setIssueStatus(undo.id, undo.prevStatus);
+      if (!items.some((i) => i.id === undo.id)) {
+        const at = Math.min(undo.idx, items.length);
+        items = [...items.slice(0, at), { ...undo.item, status: undo.prevStatus }, ...items.slice(at)];
+      }
+      idx = Math.max(0, items.findIndex((i) => i.id === undo.id));
+      done = Math.max(0, done - 1);
+      detail = null;
+      await showCurrent();
+      toast.success(`Restored “${undo.item.title}”.`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to restore the issue.");
+    } finally {
+      busy = false;
+    }
+  }
+
+  // r/e/m act on the current issue, s skips, o opens full detail, u undoes
+  // the last action (also after the queue cleared). Inert while typing.
+  function onTriageKeydown(e: KeyboardEvent) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const t = e.target;
+    if (t instanceof HTMLElement && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) return;
+    const key = e.key.toLowerCase();
+    if (key === "u") {
+      void undoLast();
+      return;
+    }
+    if (!detail || busy) return;
+    if (key === "r") { e.preventDefault(); void act("resolved", "Resolved"); }
+    else if (key === "e") { e.preventDefault(); void act("ignored", "Ignored"); }
+    else if (key === "m") { e.preventDefault(); void act("muted", "Muted"); }
+    else if (key === "s") { e.preventDefault(); void skip(); }
+    else if (key === "o") { e.preventDefault(); openFull(); }
   }
 
   async function skip() {
@@ -99,7 +150,10 @@
     setContextActions([]);
   }
 
-  onDestroy(clearContextActions);
+  onDestroy(() => {
+    clearContextActions();
+    if (undoTimer) clearTimeout(undoTimer);
+  });
 
   onMount(async () => {
     try {
@@ -112,6 +166,8 @@
     }
   });
 </script>
+
+<svelte:window on:keydown={onTriageKeydown} />
 
 <div class="w-full space-y-4">
   <div>
@@ -166,11 +222,11 @@
     </Card.Root>
 
     <div class="flex flex-wrap items-center gap-2">
-      <Button size="sm" class="bg-green-700 hover:bg-green-800 dark:bg-green-700 dark:hover:bg-green-800" disabled={busy} on:click={() => act("resolved", "Resolved")}><Check class="h-4 w-4" /> Resolve & next</Button>
-      <Button size="sm" variant="outline" disabled={busy} on:click={() => act("ignored", "Ignored")}><EyeOff class="h-4 w-4" /> Ignore</Button>
-      <Button size="sm" variant="outline" disabled={busy} title="Mute forever — open full detail for timed or count-based mutes" on:click={() => act("muted", "Muted")}><BellOff class="h-4 w-4" /> Mute<span class="sr-only"> forever; open full detail for timed or count-based mutes</span></Button>
-      <Button size="sm" variant="outline" disabled={busy} on:click={skip}><SkipForward class="h-4 w-4" /> Skip</Button>
-      {#if cur}<Button size="sm" variant="ghost" on:click={openFull}><ExternalLink class="h-4 w-4" /> Full detail</Button>{/if}
+      <Button size="sm" class="bg-green-700 hover:bg-green-800 dark:bg-green-700 dark:hover:bg-green-800" disabled={busy} on:click={() => act("resolved", "Resolved")}><Check class="h-4 w-4" /> Resolve & next <kbd class="rounded bg-white/20 px-1 font-mono text-[10px]">R</kbd></Button>
+      <Button size="sm" variant="outline" disabled={busy} on:click={() => act("ignored", "Ignored")}><EyeOff class="h-4 w-4" /> Ignore <kbd class="rounded bg-muted px-1 font-mono text-[10px]">E</kbd></Button>
+      <Button size="sm" variant="outline" disabled={busy} title="Mute forever — open full detail for timed or count-based mutes" on:click={() => act("muted", "Muted")}><BellOff class="h-4 w-4" /> Mute <kbd class="rounded bg-muted px-1 font-mono text-[10px]">M</kbd><span class="sr-only"> forever; open full detail for timed or count-based mutes</span></Button>
+      <Button size="sm" variant="outline" disabled={busy} on:click={skip}><SkipForward class="h-4 w-4" /> Skip <kbd class="rounded bg-muted px-1 font-mono text-[10px]">S</kbd></Button>
+      {#if cur}<Button size="sm" variant="ghost" on:click={openFull}><ExternalLink class="h-4 w-4" /> Full detail <kbd class="rounded bg-muted px-1 font-mono text-[10px]">O</kbd></Button>{/if}
     </div>
   {/if}
 </div>
