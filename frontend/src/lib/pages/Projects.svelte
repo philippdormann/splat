@@ -15,6 +15,7 @@
   import TablePagination from "$lib/components/TablePagination.svelte";
   import { toast } from "svelte-sonner";
   import { loadPersisted, savePersisted, isString, isStringIn } from "$lib/persisted";
+  import { toggleCheckboxSelection } from "$lib/selection";
   import { now, formatRelative } from "$lib/time";
   import { FolderOpen, Plus, Trash2, MoreVertical, Search, TriangleAlert, LoaderCircle, ArrowUpDown } from "lucide-svelte";
 
@@ -47,6 +48,11 @@
   let error = "";
   let busy = false;
   let selected: Set<number> = new Set();
+  // Last plain-clicked row: Shift+click extends the selection from here.
+  let anchorId: number | null = null;
+  // Shift state captured on the way down to the row checkbox, whose
+  // onCheckedChange callback carries no event of its own.
+  let rowShiftKey = false;
   let pendingDelete: ProjectListItem | null = null;
   let deleteOpen = false;
 
@@ -74,6 +80,7 @@
       // Drop selections for rows no longer on screen.
       const ids = new Set(items.map((p) => p.id));
       selected = new Set([...selected].filter((id) => ids.has(id)));
+      anchorId = null;
     } catch (e) {
       error = e instanceof Error ? e.message : "Failed to load projects.";
     } finally {
@@ -87,15 +94,23 @@
   }
 
   function toggleAll(checked: boolean) {
+    anchorId = null;
     if (checked) selected = new Set(items.map((p) => p.id));
     else selected = new Set();
   }
 
   function toggleOne(id: number, checked: boolean) {
-    const next = new Set(selected);
-    if (checked) next.add(id);
-    else next.delete(id);
-    selected = next;
+    const result = toggleCheckboxSelection({
+      selected,
+      visibleIds: items.map((p) => p.id),
+      anchorId,
+      targetId: id,
+      checked,
+      shiftKey: rowShiftKey,
+    });
+    rowShiftKey = false;
+    selected = result.selected;
+    anchorId = result.anchorId;
   }
 
   type Health = "critical" | "rising" | "quiet";
@@ -258,11 +273,14 @@
           {@const h = healthOf(p)}
           {@const d = p.stats ? deltaText(p.stats.events.current, p.stats.events.previous) : null}
           <div role="row" class="group flex items-center gap-4 border-b px-4 py-4 transition-colors last:border-b-0 hover:bg-muted/30">
-            <span role="cell">
+            <!-- Capture-only Shift tracking for the checkbox inside; the span itself is not interactive. -->
+            <!-- svelte-ignore a11y_click_events_have_key_events a11y_interactive_supports_focus -->
+            <span role="cell" on:click|capture={(e) => (rowShiftKey = e.shiftKey)}>
               <Checkbox
                 checked={selected.has(p.id)}
                 onCheckedChange={(c: boolean | "indeterminate") => toggleOne(p.id, c === true)}
                 aria-label={`Select ${p.name}`}
+                title="Shift+click to select the range"
               />
             </span>
             <span role="cell" class="shrink-0"><ProjectLogo logo={p.logo ?? ""} platform={p.platform ?? ""} size={28} /></span>

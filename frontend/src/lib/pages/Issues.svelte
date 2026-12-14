@@ -5,6 +5,7 @@
   import { loadPersisted, savePersisted, isString } from "$lib/persisted";
   import { queryParam, replaceQuery } from "$lib/urlquery";
   import { stashQueue } from "$lib/queue";
+  import { toggleCheckboxSelection } from "$lib/selection";
   import * as Card from "$lib/components/ui/card/index.js";
   import * as Alert from "$lib/components/ui/alert/index.js";
   import * as Empty from "$lib/components/ui/empty/index.js";
@@ -50,6 +51,11 @@
     : loadPersisted<number>("splat.issues.perPage", 50, (v): v is number => typeof v === "number" && [25, 50, 100].includes(v));
   $: savePersisted("splat.issues.perPage", perPage);
   let selected = new Set<number>();
+  // Last plain-clicked row: Shift+click extends the selection from here.
+  let anchorId: number | null = null;
+  // Shift state of the click that preceded the current change event
+  // (change events themselves don't carry shiftKey).
+  let rowShiftKey = false;
   let error = "";
   let newCount = 0;
   let listChanged = false;
@@ -110,6 +116,9 @@
   async function load() {
     newCount = 0;
     listChanged = false;
+    // A fresh list (filter/page change, post-action reload) invalidates
+    // the Shift+click anchor — ranges must not span reloads.
+    anchorId = null;
     try {
       data = await api.issues(params());
     } catch (e) {
@@ -245,11 +254,18 @@
     muted: "They keep counting events but never reopen and never notify, until unmuted.",
   };
 
-  function toggle(id: number, checked: boolean) {
-    const s = new Set(selected);
-    if (checked) s.add(id);
-    else s.delete(id);
-    selected = s;
+  function toggle(id: number, checked: boolean, shiftKey: boolean) {
+    const result = toggleCheckboxSelection({
+      selected,
+      visibleIds: data ? data.issues.map((i) => i.id) : [],
+      anchorId,
+      targetId: id,
+      checked,
+      shiftKey,
+    });
+    rowShiftKey = false;
+    selected = result.selected;
+    anchorId = result.anchorId;
   }
 
   function openMerge() {
@@ -301,6 +317,7 @@
 
   function toggleAll(checked: boolean) {
     if (!data) return;
+    anchorId = null;
     if (checked) {
       selected = new Set(data.issues.map((i) => i.id));
     } else {
@@ -502,7 +519,9 @@
                   class="accent-primary size-4"
                   checked={selected.has(i.id)}
                   aria-label="Select {i.title}"
-                  on:change={(e) => toggle(i.id, e.currentTarget.checked)}
+                  title="Shift+click to select the range"
+                  on:click={(e) => (rowShiftKey = e.shiftKey)}
+                  on:change={(e) => toggle(i.id, e.currentTarget.checked, rowShiftKey)}
                 />
               </Table.Cell>
               <Table.Cell class="overflow-hidden">
