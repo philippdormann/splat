@@ -6,7 +6,7 @@
   import { queryParam, replaceQuery } from "$lib/urlquery";
   import { stashQueue } from "$lib/queue";
   import { toggleCheckboxSelection } from "$lib/selection";
-  import { isPlainPrimaryClick } from "$lib/links";
+  import { isPlainPrimaryClick, openPathInNewTab } from "$lib/links";
   import * as Card from "$lib/components/ui/card/index.js";
   import * as Alert from "$lib/components/ui/alert/index.js";
   import * as Empty from "$lib/components/ui/empty/index.js";
@@ -185,6 +185,21 @@
     if (!isPlainPrimaryClick(e)) return;
     e.preventDefault();
     navigate(`/issues/${id}`);
+  }
+
+  // Clicking anywhere else on the row opens the issue too — unless the
+  // click landed on an interactive element (handled above/below), is a
+  // text selection, or is a modified click (new tab).
+  function rowClick(e: MouseEvent, id: number) {
+    const t = e.target;
+    if (t instanceof HTMLElement && t.closest("button, a, input, select, textarea")) return;
+    if (window.getSelection()?.toString()) return;
+    if (!isPlainPrimaryClick(e)) {
+      stashCurrentList();
+      openPathInNewTab(`/issues/${id}`);
+      return;
+    }
+    openIssue(id);
   }
 
   function search() {
@@ -529,7 +544,7 @@
         </Table.Header>
         <Table.Body>
           {#each data.issues as i}
-            <Table.Row class="group">
+            <Table.Row class="group cursor-pointer" onclick={(e: MouseEvent) => rowClick(e, i.id)}>
               <Table.Cell>
                 <input
                   type="checkbox"
