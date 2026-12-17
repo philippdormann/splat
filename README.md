@@ -130,7 +130,10 @@ command.
 - **Logs and traces from the same SDKs** - structured log records (`log`
   items) are stored per project with level/search/trace/attribute filters,
   and transaction items become browsable traces with span waterfalls (the
-  trace list filters by transaction name and release), so the
+  trace list searches by transaction name or trace ID and filters by
+  environment, release, status, minimum duration and sort, with an
+  optional 1D timeline view that plots one bar per trace on a single time
+  axis), so the
   `trace_id` on an issue opens the real local trace (plus logs in that
   trace) instead of only linking out. Releases roll up events, sessions,
   and transactions alike.
@@ -835,8 +838,10 @@ All filters run **after** access scoping, so admins, project-bound API keys and
 team/member grants keep exactly the same visibility as the unfiltered list.
 
 **Capped list totals.** The transaction and span list endpoints
-(`GET /api/v1/projects/{id}/traces` - filterable by `?name=` and
-`?release=` - and `GET /api/v1/projects/{id}/spans`, the latter also by
+(`GET /api/v1/projects/{id}/traces` - filterable by `?name=`, `?q=`
+(name or trace ID substring), `?environment=`, `?release=`,
+`?status=ok|failed`, `?min_duration_ms=` and `?sort=newest|oldest|longest|shortest|spans` -
+and `GET /api/v1/projects/{id}/spans`, the latter also by
 `?trace_id=`) take `limit`/`offset` and return `items`, `total_count`,
 and `total_capped`. Counting every match on a large span or transaction
 table is too slow, so `total_count` stops at **1000**: past that it is

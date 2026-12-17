@@ -346,11 +346,31 @@ export const api = {
     return req<LogEntry[]>(`/api/v1/projects/${id}/logs${suffix}`);
   },
 
-  projectTraces: (id: number | string, params?: { limit?: number; offset?: number; period?: string }) => {
+  projectTraces: (id: number | string, params?: {
+    limit?: number;
+    offset?: number;
+    period?: string;
+    q?: string;
+    environment?: string | string[];
+    release?: string;
+    status?: string;
+    minDurationMs?: number;
+    sort?: string;
+  }) => {
     const qs = new URLSearchParams();
     if (params?.limit) qs.set("limit", String(params.limit));
     if (params?.offset) qs.set("offset", String(params.offset));
     if (params?.period) qs.set("period", params.period);
+    if (params?.q) qs.set("q", params.q);
+    if (Array.isArray(params?.environment)) {
+      for (const env of params.environment) if (env) qs.append("environment", env);
+    } else if (params?.environment) {
+      qs.set("environment", params.environment);
+    }
+    if (params?.release) qs.set("release", params.release);
+    if (params?.status) qs.set("status", params.status);
+    if (params?.minDurationMs) qs.set("min_duration_ms", String(params.minDurationMs));
+    if (params?.sort) qs.set("sort", params.sort);
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return req<CappedList<TraceTransaction>>(`/api/v1/projects/${id}/traces${suffix}`);
   },
