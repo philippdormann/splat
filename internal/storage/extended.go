@@ -26,6 +26,9 @@ type RetentionWindows struct {
 	SourceMapsDays *int `json:"source_maps_days"`
 	// CheckInsDays ages raw cron check-ins; defaults to 90 days.
 	CheckInsDays *int `json:"check_ins_days"`
+	// MetricsDays ages trace_metric samples and their rollups;
+	// defaults to 90 days.
+	MetricsDays *int `json:"metrics_days"`
 }
 
 type ProjectOverride struct {
@@ -62,6 +65,7 @@ type ProjectStorage struct {
 	EventsCount       int64   `json:"events_count"`
 	TransactionsCount int64   `json:"transactions_count"`
 	LogsCount         int64   `json:"logs_count"`
+	MetricsCount      int64   `json:"metrics_count"`
 	Share             float64 `json:"share"`
 	Custom            bool    `json:"custom"`
 }
@@ -71,6 +75,7 @@ type StorageSummary struct {
 	EventsRows       int64 `json:"events_rows"`
 	TransactionsRows int64 `json:"transactions_rows"`
 	LogsRows         int64 `json:"logs_rows"`
+	MetricsRows      int64 `json:"metrics_rows"`
 	SourceMapFiles   int64 `json:"source_maps_files"`
 	SourceMapBytes   int64 `json:"source_maps_bytes"`
 	FreesEstimate    int64 `json:"frees_estimate"`
@@ -82,6 +87,7 @@ type AgeBucket struct {
 	Logs         int64 `json:"logs"`
 	SourceMaps   int64 `json:"source_maps"`
 	CheckIns     int64 `json:"check_ins"`
+	Metrics      int64 `json:"metrics"`
 }
 
 type StorageAge struct {
@@ -124,8 +130,9 @@ func (s *Store) GetRetention() RetentionSettings {
 		LogsDays:         s.settingRetentionDefault("retention_default_logs", 90),
 		SourceMapsDays:   s.settingRetentionDefault("retention_default_source_maps", -1),
 		CheckInsDays:     s.settingRetentionDefault("retention_default_check_ins", 90),
+		MetricsDays:      s.settingRetentionDefault("retention_default_metrics", 90),
 	}
-	rows, err := s.db.Query(`SELECT project_id, events_days, transactions_days, logs_days, source_maps_days, check_ins_days FROM project_retention_overrides`)
+	rows, err := s.db.Query(`SELECT project_id, events_days, transactions_days, logs_days, source_maps_days, check_ins_days, metrics_days FROM project_retention_overrides`)
 	if err != nil {
 		return RetentionSettings{Defaults: def, Overrides: []ProjectOverride{}}
 	}
@@ -133,8 +140,8 @@ func (s *Store) GetRetention() RetentionSettings {
 	overrides := []ProjectOverride{}
 	for rows.Next() {
 		var o ProjectOverride
-		var e, t, l, sm, ci sql.NullInt64
-		if err := rows.Scan(&o.ProjectID, &e, &t, &l, &sm, &ci); err != nil {
+		var e, t, l, sm, ci, md sql.NullInt64
+		if err := rows.Scan(&o.ProjectID, &e, &t, &l, &sm, &ci, &md); err != nil {
 			continue
 		}
 		if e.Valid {
@@ -156,6 +163,10 @@ func (s *Store) GetRetention() RetentionSettings {
 		if ci.Valid {
 			v := int(ci.Int64)
 			o.CheckInsDays = &v
+		}
+		if md.Valid {
+			v := int(md.Int64)
+			o.MetricsDays = &v
 		}
 		overrides = append(overrides, o)
 	}
@@ -193,11 +204,14 @@ func (s *Store) SaveRetention(rs RetentionSettings) error {
 	if err := save("retention_default_check_ins", rs.Defaults.CheckInsDays); err != nil {
 		return err
 	}
+	if err := save("retention_default_metrics", rs.Defaults.MetricsDays); err != nil {
+		return err
+	}
 	if _, err := s.db.Exec(`DELETE FROM project_retention_overrides`); err != nil {
 		return err
 	}
 	for _, o := range rs.Overrides {
-		var e, t, l, sm, ci any
+		var e, t, l, sm, ci, md any
 		if o.EventsDays != nil {
 			e = *o.EventsDays
 		}
@@ -213,7 +227,10 @@ func (s *Store) SaveRetention(rs RetentionSettings) error {
 		if o.CheckInsDays != nil {
 			ci = *o.CheckInsDays
 		}
-		if _, err := s.db.Exec(`INSERT INTO project_retention_overrides (project_id, events_days, transactions_days, logs_days, source_maps_days, check_ins_days) VALUES (?, ?, ?, ?, ?, ?)`, o.ProjectID, e, t, l, sm, ci); err != nil {
+		if o.MetricsDays != nil {
+			md = *o.MetricsDays
+		}
+		if _, err := s.db.Exec(`INSERT INTO project_retention_overrides (project_id, events_days, transactions_days, logs_days, source_maps_days, check_ins_days, metrics_days) VALUES (?, ?, ?, ?, ?, ?, ?)`, o.ProjectID, e, t, l, sm, ci, md); err != nil {
 			return err
 		}
 	}
@@ -239,6 +256,7 @@ func windowsFor(rs RetentionSettings, projectID int64) RetentionWindows {
 				LogsDays:         coalesceOverride(rs.Defaults.LogsDays, o.LogsDays),
 				SourceMapsDays:   coalesceOverride(rs.Defaults.SourceMapsDays, o.SourceMapsDays),
 				CheckInsDays:     coalesceOverride(rs.Defaults.CheckInsDays, o.CheckInsDays),
+				MetricsDays:      coalesceOverride(rs.Defaults.MetricsDays, o.MetricsDays),
 			}
 		}
 	}
@@ -280,14 +298,14 @@ func effectiveWindow(def, over *int, _ bool) *int { return pickWindow(def, over,
 
 // DeletesAnything reports whether any project ever loses data.
 func DeletesAnything(rs RetentionSettings) bool {
-	kinds := []*int{rs.Defaults.EventsDays, rs.Defaults.TransactionsDays, rs.Defaults.LogsDays, rs.Defaults.SourceMapsDays, rs.Defaults.CheckInsDays}
+	kinds := []*int{rs.Defaults.EventsDays, rs.Defaults.TransactionsDays, rs.Defaults.LogsDays, rs.Defaults.SourceMapsDays, rs.Defaults.CheckInsDays, rs.Defaults.MetricsDays}
 	for _, k := range kinds {
 		if k != nil {
 			return true
 		}
 	}
 	for _, o := range rs.Overrides {
-		for _, k := range []*int{o.EventsDays, o.TransactionsDays, o.LogsDays, o.SourceMapsDays, o.CheckInsDays} {
+		for _, k := range []*int{o.EventsDays, o.TransactionsDays, o.LogsDays, o.SourceMapsDays, o.CheckInsDays, o.MetricsDays} {
 			if k != nil {
 				return true
 			}
@@ -323,6 +341,8 @@ func (s *Store) Summary(ctx context.Context) (StorageSummary, error) {
 			out.TransactionsRows = t.Rows
 		case "logs":
 			out.LogsRows = t.Rows
+		case "trace_metrics":
+			out.MetricsRows = t.Rows
 		}
 	}
 	var files sql.NullInt64
@@ -359,7 +379,7 @@ func (s *Store) Projects(ctx context.Context) ([]ProjectStorage, error) {
 	rows.Close()
 	rs := s.GetRetention()
 	totalRows := int64(0)
-	type counts struct{ e, t, l int64 }
+	type counts struct{ e, t, l, m int64 }
 	byID := map[int64]*counts{}
 	var smBytesByProject = map[int64]int64{}
 	smRows, _ := s.db.QueryContext(ctx, `SELECT project_id, COALESCE(SUM(size_bytes),0) FROM source_maps GROUP BY project_id`)
@@ -381,12 +401,13 @@ func (s *Store) Projects(ctx context.Context) ([]ProjectStorage, error) {
 		e := countWhere(ctx, s.db, "events", "project_id = ?", p.id)
 		t := countWhere(ctx, s.db, "transactions", "project_id = ?", p.id)
 		l := countWhere(ctx, s.db, "logs", "project_id = ?", p.id)
-		byID[p.id] = &counts{e: e, t: t, l: l}
-		totalRows += e + t + l
+		m := countWhere(ctx, s.db, "trace_metrics", "project_id = ?", p.id)
+		byID[p.id] = &counts{e: e, t: t, l: l, m: m}
+		totalRows += e + t + l + m
 	}
 	for _, p := range projs {
 		c := byID[p.id]
-		rows := c.e + c.t + c.l
+		rows := c.e + c.t + c.l + c.m
 		var share float64
 		var b int64
 		if totalRows > 0 {
@@ -403,7 +424,7 @@ func (s *Store) Projects(ctx context.Context) ([]ProjectStorage, error) {
 			EventsBytes:       int64(float64(b) * frac(c.e, rows)),
 			TransactionsBytes: int64(float64(b) * frac(c.t, rows)),
 			LogsBytes:         int64(float64(b) * frac(c.l, rows)),
-			EventsCount:       c.e, TransactionsCount: c.t, LogsCount: c.l,
+			EventsCount:       c.e, TransactionsCount: c.t, LogsCount: c.l, MetricsCount: c.m,
 			Share: share, Custom: custom,
 		})
 	}
@@ -447,6 +468,7 @@ func (s *Store) Age(ctx context.Context) (StorageAge, error) {
 		b.Logs = s.countRange(ctx, "logs", lower, upper)
 		b.SourceMaps = s.countRangeExpr(ctx, "source_maps", "COALESCE(NULLIF(last_used_at,''), created_at)", lower, upper)
 		b.CheckIns = s.countRangeExpr(ctx, "monitor_checkins", "received_at", lower, upper)
+		b.Metrics = s.countRange(ctx, "trace_metrics", lower, upper)
 		age.Buckets = append(age.Buckets, b)
 	}
 	return age, nil
@@ -531,13 +553,17 @@ func (s *Store) previewCount(ctx context.Context, rs RetentionSettings, projectI
 			cutoff := now.AddDate(0, 0, -*w.CheckInsDays).Format(time.RFC3339Nano)
 			total += s.countCheckInsBefore(ctx, pid, cutoff)
 		}
+		if w.MetricsDays != nil {
+			cutoff := now.AddDate(0, 0, -*w.MetricsDays).Format(time.RFC3339Nano)
+			total += countWhere(ctx, s.db, "trace_metrics", "project_id = ? AND timestamp < ?", pid, cutoff)
+		}
 	}
 	return total
 }
 
 // Preview returns per-kind row counts a retention enforcement would remove.
 func (s *Store) Preview(ctx context.Context, rs RetentionSettings, projectID *int64) map[string]int64 {
-	out := map[string]int64{"events": 0, "transactions": 0, "logs": 0, "source_maps": 0, "check_ins": 0}
+	out := map[string]int64{"events": 0, "transactions": 0, "logs": 0, "source_maps": 0, "check_ins": 0, "metrics": 0}
 	projs := []int64{}
 	if projectID != nil {
 		projs = []int64{*projectID}
@@ -576,6 +602,10 @@ func (s *Store) Preview(ctx context.Context, rs RetentionSettings, projectID *in
 		if w.CheckInsDays != nil {
 			cutoff := now.AddDate(0, 0, -*w.CheckInsDays).Format(time.RFC3339Nano)
 			out["check_ins"] += s.countCheckInsBefore(ctx, pid, cutoff)
+		}
+		if w.MetricsDays != nil {
+			cutoff := now.AddDate(0, 0, -*w.MetricsDays).Format(time.RFC3339Nano)
+			out["metrics"] += countWhere(ctx, s.db, "trace_metrics", "project_id = ? AND timestamp < ?", pid, cutoff)
 		}
 	}
 	return out
@@ -628,7 +658,7 @@ func (s *Store) StartRetention(db *database.DB, job *CleanupJob, rs RetentionSet
 		ON CONFLICT(key) DO UPDATE SET last_started_at = excluded.last_started_at, last_status = 'running', last_finished_at = NULL, last_error = NULL`, now)
 	go func() {
 		ctx := context.Background()
-		removed := map[string]int64{"events": 0, "transactions": 0, "logs": 0, "source_maps": 0, "check_ins": 0}
+		removed := map[string]int64{"events": 0, "transactions": 0, "logs": 0, "source_maps": 0, "check_ins": 0, "metrics": 0}
 		err := s.enforceRetention(ctx, rs, projectID, removed, job)
 		// Give pages deleted by this cleanup back to disk even if the
 		// sweep stopped early; a failed release must not hide a delete error.
@@ -786,6 +816,16 @@ func (s *Store) enforceRetention(ctx context.Context, rs RetentionSettings, proj
 			if n, err := s.deleteBatches(ctx, `DELETE FROM monitor_checkins WHERE id IN (SELECT id FROM monitor_checkins WHERE monitor_id IN (SELECT id FROM monitors WHERE project_id = ?) AND received_at < ? LIMIT 500)`, pid, cutoff); err == nil && n > 0 {
 				removed["check_ins"] += n
 			}
+		}
+		if w.MetricsDays != nil {
+			cutoff := now.AddDate(0, 0, -*w.MetricsDays).Format(time.RFC3339Nano)
+			if n, err := s.deleteBatches(ctx, `DELETE FROM trace_metrics WHERE id IN (SELECT id FROM trace_metrics WHERE project_id = ? AND timestamp < ? LIMIT 500)`, pid, cutoff); err == nil && n > 0 {
+				removed["metrics"] += n
+			}
+			// Rollup hours at or before the cutoff only covered deleted
+			// samples; drop them so they never outlive their samples.
+			hourCutoff := now.AddDate(0, 0, -*w.MetricsDays).UTC().Truncate(24 * time.Hour).Format(time.RFC3339Nano)
+			_, _ = s.deleteBatches(ctx, `DELETE FROM trace_metric_rollups WHERE (project_id, bucket) IN (SELECT project_id, bucket FROM trace_metric_rollups WHERE project_id = ? AND bucket < ? LIMIT 500)`, pid, hourCutoff)
 		}
 	}
 	return nil

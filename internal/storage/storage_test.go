@@ -236,6 +236,63 @@ func TestRetentionSourceMapsAndCheckIns(t *testing.T) {
 	}
 }
 
+func TestRetentionMetricsWindow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	db, err := database.Open(path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	p, err := projects.NewStore(db).Create("P", "p", "production", "", 90)
+	if err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	s := NewStore(db, path)
+	days := func(d int) *int { return &d }
+	rs := RetentionSettings{Defaults: RetentionWindows{MetricsDays: days(30)}}
+	if err := s.SaveRetention(rs); err != nil {
+		t.Fatalf("save retention: %v", err)
+	}
+	old := time.Now().UTC().AddDate(0, 0, -60)
+	recent := time.Now().UTC().AddDate(0, 0, -1)
+	for _, tc := range []struct {
+		name string
+		ts   time.Time
+	}{{"old.metric", old}, {"new.metric", recent}} {
+		if _, err := db.Exec(`INSERT INTO trace_metrics (project_id, name, metric_type, value, timestamp, received_at)
+			VALUES (?, ?, 'counter', 1, ?, ?)`, p.ID, tc.name, tc.ts.Format(time.RFC3339Nano), tc.ts.Format(time.RFC3339Nano)); err != nil {
+			t.Fatalf("insert sample: %v", err)
+		}
+		if _, err := db.Exec(`INSERT INTO trace_metric_rollups (project_id, name, metric_type, bucket, samples, weight_sum, value_sum, min_value, max_value, last_at)
+			VALUES (?, ?, 'counter', ?, 1, 1, 1, 1, 1, ?)`, p.ID, tc.name, tc.ts.Format("2006-01-02T15:04:05Z"), tc.ts.Format(time.RFC3339Nano)); err != nil {
+			t.Fatalf("insert rollup: %v", err)
+		}
+	}
+	preview := s.Preview(ctx, s.GetRetention(), nil)
+	if preview["metrics"] != 1 {
+		t.Fatalf("preview metrics = %d, want 1 (%v)", preview["metrics"], preview)
+	}
+	removed := map[string]int64{"metrics": 0}
+	if err := s.enforceRetention(ctx, s.GetRetention(), nil, removed, NewCleanupJob()); err != nil {
+		t.Fatalf("enforce: %v", err)
+	}
+	if removed["metrics"] != 1 {
+		t.Fatalf("removed metrics = %d, want 1", removed["metrics"])
+	}
+	var samples, rollups int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM trace_metrics WHERE project_id = ?`, p.ID).Scan(&samples); err != nil || samples != 1 {
+		t.Fatalf("samples left = %d err=%v, want exactly the recent one", samples, err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM trace_metric_rollups WHERE project_id = ?`, p.ID).Scan(&rollups); err != nil || rollups != 1 {
+		t.Fatalf("rollups left = %d err=%v, want 1", rollups, err)
+	}
+	got := s.GetRetention().Defaults
+	if got.MetricsDays == nil || *got.MetricsDays != 30 {
+		t.Fatalf("saved metrics default = %+v", got.MetricsDays)
+	}
+}
+
 func TestRetentionTickRunsWhenDueAndReschedules(t *testing.T) {
 	db, err := database.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {

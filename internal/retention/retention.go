@@ -125,6 +125,21 @@ func (s *Sweeper) SweepNow(ctx context.Context) (deleted int64, byProject map[in
 			deleted += n
 			byProject[p.id] += n
 		}
+		if n, err := s.deleteBatches(ctx, `DELETE FROM trace_metrics WHERE id IN (
+				SELECT id FROM trace_metrics WHERE project_id = ? AND timestamp < ? LIMIT ?
+			)`, p.id, cutoff, batchSize); err != nil {
+			s.logger.Error("retention: delete trace metrics", "error", err, "project_id", p.id)
+		} else if n > 0 {
+			deleted += n
+			byProject[p.id] += n
+		}
+		// Rollup hours covering only deleted samples go with them.
+		hourCutoff := cutoffTime.Truncate(time.Hour).Format("2006-01-02T15:04:05Z")
+		if _, err := s.deleteBatches(ctx, `DELETE FROM trace_metric_rollups WHERE (project_id, bucket) IN (
+				SELECT project_id, bucket FROM trace_metric_rollups WHERE project_id = ? AND bucket < ? LIMIT ?
+			)`, p.id, hourCutoff, batchSize); err != nil {
+			s.logger.Error("retention: delete metric rollups", "error", err, "project_id", p.id)
+		}
 		// Query rollups summarize the spans just deleted; sweep them with
 		// the same cutoff so they never outlive their traces.
 		if err := traceStore.SweepQueryRollups(p.id, cutoffTime); err != nil {

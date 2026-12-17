@@ -27,6 +27,7 @@ var reportedTables = []string{
 	"notification_rules",
 	"integrations",
 	"notification_rule_integrations",
+	"trace_metrics",
 	"source_maps",
 	"api_keys",
 }
