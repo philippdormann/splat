@@ -5,11 +5,13 @@
 // Reference: https://develop.sentry.dev/sdk/envelopes/
 // Reference: https://develop.sentry.dev/sdk/store/
 //
-// Unsupported on purpose: attachments, client reports, replays, profiles,
-// metrics. These item types are parsed enough to skip over safely but
-// their payloads are discarded. Sessions ("session"/"sessions" items) ARE
-// stored - see internal/sessions - for release-health aggregation, and
-// v2 "span" items are reassembled into transactions - see internal/traces.
+// Unsupported on purpose: attachments, client reports, replays, profiles.
+// These item types are parsed enough to skip over safely but their
+// payloads are discarded. Sessions ("session"/"sessions" items) ARE
+// stored - see internal/sessions - for release-health aggregation, v2
+// "span" items are reassembled into transactions - see internal/traces -
+// and "trace_metric" items are stored as application metrics - see
+// internal/tracemetrics.
 package sentryprotocol
 
 import (
