@@ -21,6 +21,7 @@
   export let navigate: (path: string) => void;
 
   const periods = [
+    { value: "1d", label: "1D" },
     { value: "7d", label: "7D" },
     { value: "30d", label: "30D" },
     { value: "90d", label: "Last 90 days" },
@@ -273,7 +274,7 @@
         <Tabs.Root bind:value={view}>
           <Tabs.List aria-label="Trace view">
             <Tabs.Trigger value="list">List</Tabs.Trigger>
-            <Tabs.Trigger value="1d">1D</Tabs.Trigger>
+            <Tabs.Trigger value="1d">Timeline</Tabs.Trigger>
           </Tabs.List>
         </Tabs.Root>
         <Tabs.Root bind:value={period}>

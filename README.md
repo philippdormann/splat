@@ -546,7 +546,7 @@ Charts use shadcn-svelte chart components over layerchart, lucide-svelte icons. 
 ## Performance view
 
 Project → Performance has **Overview** and **Queries** tabs, both with a
-trailing 7/30/90-day period. Overview compares transaction count and failure
+trailing 1/7/30/90-day period. Overview compares transaction count and failure
 rate against the immediately preceding window of the same length and breaks
 the busiest endpoints down into database time, outgoing HTTP time and
 everything else. Overlapping spans are merged per category, so a DB call
@@ -853,7 +853,7 @@ project list totals are unchanged.
 **Performance reads.** `GET /api/v1/projects/{id}/performance` returns the
 current window plus a `previous` object for the equal-length preceding
 window. `GET /api/v1/projects/{id}/queries` lists shapes with
-`?period=7d|30d|90d&sort=total|runs|avg|slowest` and the same capped-list
+`?period=1d|7d|30d|90d&sort=total|runs|avg|slowest` and the same capped-list
 paging; `GET /api/v1/projects/{id}/queries/{hash}` returns the trend,
 endpoints and slowest calls; `GET /api/v1/projects/{id}/endpoints` returns
 the time breakdown. Query rollups are stored in UTC day buckets, so the

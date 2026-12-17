@@ -144,6 +144,8 @@ func performancePeriod(r *http.Request) (string, time.Time) {
 	period := r.URL.Query().Get("period")
 	days := 90
 	switch period {
+	case "1d":
+		days = 1
 	case "7d":
 		days = 7
 	case "30d":

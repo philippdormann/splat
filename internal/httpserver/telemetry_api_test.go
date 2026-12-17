@@ -299,6 +299,8 @@ func TestOverviewPeriod90Days(t *testing.T) {
 		days   int
 	}{
 		{"", "24h", 1},
+		// 1d is the performance-periods name for the same 24h window.
+		{"?period=1d", "1d", 1},
 		{"?period=90d", "90d", 90},
 		{"?period=all", "90d", 90},
 	} {
@@ -322,6 +324,7 @@ func TestPerformancePeriod(t *testing.T) {
 		days   int
 	}{
 		{"", "90d", 90},
+		{"?period=1d", "1d", 1},
 		{"?period=7d", "7d", 7},
 		{"?period=30d", "30d", 30},
 		{"?period=90d", "90d", 90},

@@ -1578,6 +1578,10 @@ func overviewPeriod(r *http.Request) (string, time.Time) {
 	period := r.URL.Query().Get("period")
 	since := time.Now().Add(-24 * time.Hour)
 	switch period {
+	case "1d":
+		// Same 24h window as the historical default below; named so
+		// the echoed period matches the performance-period presets.
+		period = "1d"
 	case "7d":
 		since = time.Now().Add(-7 * 24 * time.Hour)
 	case "30d":
