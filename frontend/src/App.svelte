@@ -77,6 +77,7 @@
       else if (p.endsWith("/traces")) t = "Traces";
       else if (p.includes("/traces/")) t = "Trace";
       else if (p.endsWith("/performance")) t = "Performance";
+      else if (p.endsWith("/metrics")) t = "Metrics";
       else if (p.endsWith("/crons")) t = "Cron monitors";
       else t = "Project";
     } else if (p === "/settings") t = "Settings";
@@ -269,6 +270,8 @@
         return { key: "projectDetail", props: { id: p.slice("/projects/".length, -"/traces".length), navigate, initialTab: "traces" } };
       if (p.endsWith("/performance"))
         return { key: "projectDetail", props: { id: p.slice("/projects/".length, -"/performance".length), navigate, initialTab: "performance" } };
+      if (p.endsWith("/metrics"))
+        return { key: "projectDetail", props: { id: p.slice("/projects/".length, -"/metrics".length), navigate, initialTab: "metrics" } };
       if (p.endsWith("/crons"))
         return { key: "projectDetail", props: { id: p.slice("/projects/".length, -"/crons".length), navigate, initialTab: "crons" } };
       if (p.includes("/traces/")) {

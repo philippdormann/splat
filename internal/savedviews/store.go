@@ -19,6 +19,7 @@ import (
 const (
 	ScopeIssues = "issues"
 	ScopeLogs   = "logs"
+	ScopeMetrics = "metrics"
 
 	maxNameLen       = 80
 	maxFiltersLength = 8 << 10
@@ -26,13 +27,13 @@ const (
 
 var (
 	ErrNotFound     = errors.New("saved view not found")
-	ErrInvalidScope = errors.New("scope must be issues or logs")
+	ErrInvalidScope = errors.New("scope must be issues, logs or metrics")
 	ErrInvalidName  = errors.New("name must be 1-80 characters")
 	ErrFiltersLarge = errors.New("filters too large")
 )
 
 // View is one saved preset. ProjectID is 0 for list-wide views (Issues) and
-// the owning project for Logs views. Filters is a flat map of query params.
+// the owning project for Logs and Metrics views. Filters is a flat map of query params.
 type View struct {
 	ID        int64
 	UserID    int64
@@ -47,7 +48,7 @@ type View struct {
 	UpdatedAt time.Time
 }
 
-func ValidScope(scope string) bool { return scope == ScopeIssues || scope == ScopeLogs }
+func ValidScope(scope string) bool { return scope == ScopeIssues || scope == ScopeLogs || scope == ScopeMetrics }
 
 type Store struct{ db *database.DB }
 

@@ -62,6 +62,28 @@ function perfSuffix(opts?: PerfParams): string {
   return s ? `&${s}` : "";
 }
 
+function metricSuffix(params?: MetricQueryParams): string {
+  if (!params) return "";
+  const qs = new URLSearchParams();
+  if (params.period) qs.set("period", params.period);
+  if (params.environment) qs.set("environment", params.environment);
+  if (params.name) qs.set("name", params.name);
+  if (params.type) qs.set("type", params.type);
+  if (params.unit !== undefined) qs.set("unit", params.unit);
+  if (params.anyUnit) qs.set("any_unit", "true");
+  if (params.aggregate) {
+    const agg = Array.isArray(params.aggregate) ? params.aggregate.join(",") : params.aggregate;
+    if (agg) qs.set("aggregate", agg);
+  }
+  if (params.groupBy) qs.set("group_by", params.groupBy);
+  if (params.attributes) qs.set("attributes", params.attributes);
+  if (params.sort) qs.set("sort", params.sort);
+  if (params.limit) qs.set("limit", String(params.limit));
+  if (params.offset) qs.set("offset", String(params.offset));
+  const s = qs.toString();
+  return s ? `?${s}` : "";
+}
+
 export const api = {
   me: () => req<MeResponse>("/api/v1/me"),
   saveMe: (input: { clock24h: boolean | null }) =>
@@ -426,6 +448,47 @@ export const api = {
   projectWebVitals: (id: number | string, period: string) =>
     req<WebVitalsSummary>(`/api/v1/projects/${id}/web-vitals?period=${encodeURIComponent(period)}`),
 
+  projectMetrics: (id: number | string, params?: MetricQueryParams) =>
+    req<{ period: string; items: MetricSummary[] }>(`/api/v1/projects/${id}/metrics${metricSuffix(params)}`),
+
+  projectMetricsOverview: (id: number | string, params?: MetricQueryParams) =>
+    req<MetricsOverview>(`/api/v1/projects/${id}/metrics/overview${metricSuffix(params)}`),
+
+  projectMetricTimeseries: (id: number | string, params: MetricQueryParams) =>
+    req<MetricTimeseries>(`/api/v1/projects/${id}/metrics/timeseries${metricSuffix(params)}`),
+
+  projectMetricAggregates: (id: number | string, params: MetricQueryParams) =>
+    req<MetricAggregates>(`/api/v1/projects/${id}/metrics/aggregates${metricSuffix(params)}`),
+
+  projectMetricSamples: (id: number | string, params: MetricQueryParams) =>
+    req<MetricSampleList>(`/api/v1/projects/${id}/metrics/samples${metricSuffix(params)}`),
+
+  projectMetricSample: (id: number | string, sampleId: number | string) =>
+    req<MetricSampleDetail>(`/api/v1/projects/${id}/metrics/samples/${sampleId}`),
+
+  projectMetricAttributes: (id: number | string, params: MetricQueryParams) =>
+    req<{ attributes: { key: string; count: number }[]; environments: string[] }>(
+      `/api/v1/projects/${id}/metrics/attributes${metricSuffix(params)}`,
+    ),
+
+  projectMetricMonitors: (id: number | string) =>
+    req<MetricMonitor[]>(`/api/v1/projects/${id}/metric-monitors`),
+
+  createMetricMonitor: (id: number | string, input: MetricMonitorInput) =>
+    req<MetricMonitor>(`/api/v1/projects/${id}/metric-monitors`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  updateMetricMonitor: (id: number | string, monitorId: number, input: MetricMonitorInput) =>
+    req<MetricMonitor>(`/api/v1/projects/${id}/metric-monitors/${monitorId}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+
+  deleteMetricMonitor: (id: number | string, monitorId: number) =>
+    req<{ ok: boolean }>(`/api/v1/projects/${id}/metric-monitors/${monitorId}`, { method: "DELETE" }),
+
   projectFeedback: (id: number | string) =>
     req<{ items: FeedbackItem[] }>(`/api/v1/projects/${id}/feedback`),
 
@@ -768,7 +831,7 @@ export interface IssuesData {
   environments: string[];
 }
 
-export type SavedViewScope = "issues" | "logs";
+export type SavedViewScope = "issues" | "logs" | "metrics";
 
 export interface SavedView {
   id: number;
@@ -1182,11 +1245,12 @@ interface RetentionWindows {
   logs_days: number | null;
   source_maps_days: number | null;
   check_ins_days: number | null;
+  metrics_days: number | null;
 }
 
 export interface RetentionSettings {
   defaults: RetentionWindows;
-  overrides: { project_id: number; events_days: number | null; transactions_days: number | null; logs_days: number | null; source_maps_days: number | null; check_ins_days: number | null }[];
+  overrides: { project_id: number; events_days: number | null; transactions_days: number | null; logs_days: number | null; source_maps_days: number | null; check_ins_days: number | null; metrics_days: number | null }[];
 }
 
 interface RetentionRun {
@@ -1208,6 +1272,7 @@ export interface StorageSummary {
   events_rows: number;
   transactions_rows: number;
   logs_rows: number;
+  metrics_rows: number;
   source_maps: { file_count: number; total_bytes: number };
   frees_estimate: number;
 }
@@ -1222,13 +1287,14 @@ export interface ProjectStorage {
   events_count: number;
   transactions_count: number;
   logs_count: number;
+  metrics_count: number;
   share: number;
   custom: boolean;
 }
 
 export interface StorageAge {
   bounds: number[];
-  buckets: { events: number; transactions: number; logs: number }[];
+  buckets: { events: number; transactions: number; logs: number; metrics?: number }[];
 }
 
 export interface CleanupStatus {
@@ -1453,6 +1519,170 @@ export interface TraceDetail {
   transactions: TraceTransaction[];
   spans: TraceSpan[];
   logs: LogEntry[];
+  metrics?: MetricSample[];
+}
+
+// --- application metrics (trace_metric) ---
+
+export type MetricType = "counter" | "gauge" | "distribution";
+
+export interface MetricSummary {
+  name: string;
+  type: MetricType;
+  unit: string;
+  count: number;
+  lastSeen: string;
+  lastValue: number | null;
+  sparkline: number[];
+}
+
+export interface MetricsWindowStats {
+  metrics: number;
+  samples: number;
+  samplesPerMinute: number;
+  lastSeen: string | null;
+}
+
+export interface MetricsOverview {
+  period: string;
+  intervalSeconds: number;
+  current: MetricsWindowStats;
+  previous: MetricsWindowStats;
+  series: { bucket: string; counter: number; gauge: number; distribution: number }[];
+  trends: { name: string; type: MetricType; unit: string; counts: number[] }[];
+  trendsTruncated: boolean;
+  environments: string[];
+}
+
+export interface MetricPoint {
+  bucket: string;
+  value: number | null;
+}
+
+export interface MetricSeries {
+  aggregate: string;
+  group: string | null;
+  points: MetricPoint[];
+}
+
+export interface MetricTimeseries {
+  period: string;
+  name: string;
+  type: MetricType;
+  unit: string;
+  anyUnit: boolean;
+  intervalSeconds: number;
+  buckets: string[];
+  series: MetricSeries[];
+  sampled: boolean;
+  groupTruncated: boolean;
+}
+
+export interface MetricAggregateRow {
+  group: string | null;
+  values: Record<string, number | null>;
+}
+
+export interface MetricAggregates {
+  rows: MetricAggregateRow[];
+  sampled: boolean;
+}
+
+export interface MetricSample {
+  id: number;
+  projectId: number;
+  name: string;
+  type: MetricType;
+  unit: string;
+  value: number;
+  weight: number;
+  traceId: string;
+  spanId: string;
+  environment: string;
+  release: string;
+  attributes: Record<string, unknown>;
+  timestamp: string;
+}
+
+export type MetricSampleList = CappedList<MetricSample>;
+
+export interface MetricTraceError {
+  eventId: string;
+  issueId: number;
+  title: string;
+  level: string;
+  environment: string;
+  timestamp: string;
+}
+
+export interface MetricSampleDetail {
+  sample: MetricSample;
+  trace: {
+    traceId: string;
+    errors: MetricTraceError[];
+    errorCount?: number;
+    errorCountCapped?: boolean;
+    logs: LogEntry[];
+    logCount?: number;
+    transactions: TraceTransaction[];
+    spans: TraceSpan[];
+    spanCount?: number;
+    metrics: MetricSample[];
+    metricCount?: number;
+  };
+}
+
+export interface MetricMonitor {
+  id: number;
+  projectId: number;
+  name: string;
+  metricName: string;
+  metricType: MetricType;
+  unit: string;
+  anyUnit: boolean;
+  aggregate: string;
+  query: string;
+  environment: string;
+  groupBy: string;
+  windowMinutes: number;
+  comparison: "above" | "below";
+  threshold: number;
+  status: "ok" | "alerting";
+  lastValue: number | null;
+  lastEvaluatedAt: string | null;
+  issueId: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MetricMonitorInput {
+  name: string;
+  metricName: string;
+  metricType: MetricType;
+  unit: string;
+  anyUnit: boolean;
+  aggregate: string;
+  query: string;
+  environment: string;
+  groupBy: string;
+  windowMinutes: number;
+  comparison: "above" | "below";
+  threshold: number;
+}
+
+export interface MetricQueryParams {
+  period?: string;
+  environment?: string;
+  name?: string;
+  type?: MetricType | string;
+  unit?: string;
+  anyUnit?: boolean;
+  aggregate?: string | string[];
+  groupBy?: string;
+  attributes?: string;
+  sort?: string;
+  limit?: number;
+  offset?: number;
 }
 
 // A paged trace list. total_count stops at 1000; when total_capped is true

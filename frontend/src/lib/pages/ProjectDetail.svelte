@@ -21,7 +21,8 @@
   import ProjectTraces from "$lib/pages/ProjectTraces.svelte";
   import ProjectPerformance from "$lib/pages/ProjectPerformance.svelte";
   import ProjectCrons from "$lib/pages/ProjectCrons.svelte";
-  import { Copy, RefreshCw, Trash2, Upload, Check, Rocket, FlaskConical, LayoutDashboard, Terminal, SlidersHorizontal, Users, ScrollText, Activity, GitBranch, TriangleAlert, Bell, Timer, Gauge } from "lucide-svelte";
+  import ProjectMetrics from "$lib/pages/ProjectMetrics.svelte";
+  import { Copy, RefreshCw, Trash2, Upload, Check, Rocket, FlaskConical, LayoutDashboard, Terminal, SlidersHorizontal, Users, ScrollText, Activity, GitBranch, TriangleAlert, Bell, Timer, Gauge, ChartLine } from "lucide-svelte";
 
   export let id: string;
   export let navigate: (path: string) => void;
@@ -82,6 +83,7 @@
     { id: "logs", label: "Logs", icon: ScrollText },
     { id: "traces", label: "Traces", icon: Activity },
     { id: "performance", label: "Performance", icon: Gauge },
+    { id: "metrics", label: "Metrics", icon: ChartLine },
     { id: "crons", label: "Crons", icon: Timer },
     { id: "repository", label: "Repository", icon: GitBranch },
     { id: "access", label: "Access", icon: Users, adminOnly: true },
@@ -872,6 +874,8 @@
     <ProjectTraces projectId={id} {navigate} />
         {:else if ptab === "performance"}
     <ProjectPerformance projectId={id} {navigate} />
+        {:else if ptab === "metrics"}
+    <ProjectMetrics projectId={id} {navigate} {isAdmin} />
         {:else if ptab === "crons"}
     <ProjectCrons projectId={id} {navigate} />
         {:else if ptab === "repository"}

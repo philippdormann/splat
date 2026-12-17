@@ -42,17 +42,18 @@ func savedViewJSON(v *savedviews.View, userID int64) map[string]any {
 }
 
 // savedViewsTarget validates the scope/project pair of a request. Issues
-// views are list-wide (project_id 0); Logs views belong to one project and
+// views are list-wide (project_id 0); Logs and Metrics views belong to
+// one project and
 // need project access, otherwise a shared view could expose another
 // project's saved searches.
 func (s *Server) savedViewsTarget(w http.ResponseWriter, r *http.Request, scope string, projectID int64) (int64, bool) {
 	if !savedviews.ValidScope(scope) {
-		writeAPIError(w, http.StatusBadRequest, "scope must be issues or logs")
+		writeAPIError(w, http.StatusBadRequest, "scope must be issues, logs or metrics")
 		return 0, false
 	}
-	if scope == savedviews.ScopeLogs {
+	if scope == savedviews.ScopeLogs || scope == savedviews.ScopeMetrics {
 		if projectID <= 0 {
-			writeAPIError(w, http.StatusBadRequest, "projectId is required for logs views")
+			writeAPIError(w, http.StatusBadRequest, "projectId is required for logs and metrics views")
 			return 0, false
 		}
 		if !s.canAccessProject(r, projectID) {
@@ -62,14 +63,14 @@ func (s *Server) savedViewsTarget(w http.ResponseWriter, r *http.Request, scope 
 		return projectID, true
 	}
 	if projectID != 0 {
-		writeAPIError(w, http.StatusBadRequest, "projectId is only valid for logs views")
+		writeAPIError(w, http.StatusBadRequest, "projectId is only valid for logs and metrics views")
 		return 0, false
 	}
 	return 0, true
 }
 
 func (s *Server) canAccessSavedView(r *http.Request, v *savedviews.View) bool {
-	if v.Scope == savedviews.ScopeLogs {
+	if v.Scope == savedviews.ScopeLogs || v.Scope == savedviews.ScopeMetrics {
 		return s.canAccessProject(r, v.ProjectID)
 	}
 	return true

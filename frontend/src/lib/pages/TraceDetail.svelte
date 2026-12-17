@@ -160,6 +160,26 @@
       </Card.Content>
     </Card.Root>
 
+    {#if data.metrics?.length}
+      <Card.Root class="gap-0">
+        <Card.Header>
+          <Card.Title>Metrics in this trace ({data.metrics.length})</Card.Title>
+        </Card.Header>
+        <Card.Content>
+        <div class="divide-y divide-border rounded-md border border-border text-sm">
+          {#each data.metrics as m}
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 p-2">
+              <span class="min-w-0 flex-1 truncate font-mono text-xs font-medium">{m.name}</span>
+              <span class="font-mono text-xs text-muted-foreground">{m.type}{#if m.unit} · {m.unit}{/if}</span>
+              <span class="font-mono text-xs tabular-nums">{m.value}</span>
+              <span class="text-xs text-muted-foreground"><DateTime iso={m.timestamp} /></span>
+            </div>
+          {/each}
+        </div>
+        </Card.Content>
+      </Card.Root>
+    {/if}
+
     {#if data.logs.length}
       <Card.Root class="gap-0">
         <Card.Header>

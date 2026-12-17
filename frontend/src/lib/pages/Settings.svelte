@@ -79,7 +79,7 @@
   let retentionBusy = false;
   let retentionPreview: Record<string, number> | null = null;
   let editingProject: { id: number; name: string } | null = null;
-  let projectRetention: { events_days: number | null | undefined; transactions_days: number | null | undefined; logs_days: number | null | undefined; source_maps_days: number | null | undefined; check_ins_days: number | null | undefined } = { events_days: undefined, transactions_days: undefined, logs_days: undefined, source_maps_days: undefined, check_ins_days: undefined };
+  let projectRetention: { events_days: number | null | undefined; transactions_days: number | null | undefined; logs_days: number | null | undefined; source_maps_days: number | null | undefined; check_ins_days: number | null | undefined; metrics_days: number | null | undefined } = { events_days: undefined, transactions_days: undefined, logs_days: undefined, source_maps_days: undefined, check_ins_days: undefined, metrics_days: undefined };
   let security: SecurityPolicy = { require2fa: false };
   let mcp: MCPSettings = { enabled: false, endpoint: "" };
   let quotaDefaults: QuotaDefaults = { defaultHourly: 5000, defaultDaily: 50000 };
@@ -833,6 +833,7 @@
           logs_days: projectRetention.logs_days === undefined ? retention.settings.defaults.logs_days : projectRetention.logs_days,
           source_maps_days: projectRetention.source_maps_days === undefined ? retention.settings.defaults.source_maps_days : projectRetention.source_maps_days,
           check_ins_days: projectRetention.check_ins_days === undefined ? retention.settings.defaults.check_ins_days : projectRetention.check_ins_days,
+          metrics_days: projectRetention.metrics_days === undefined ? retention.settings.defaults.metrics_days : projectRetention.metrics_days,
         };
         if (idx >= 0) retention.settings.overrides[idx] = row;
         else retention.settings.overrides.push(row);
@@ -874,6 +875,7 @@
         logs_days: o ? o.logs_days : retention.settings.defaults.logs_days,
         source_maps_days: o ? o.source_maps_days : retention.settings.defaults.source_maps_days,
         check_ins_days: o ? o.check_ins_days : retention.settings.defaults.check_ins_days,
+        metrics_days: o ? o.metrics_days : retention.settings.defaults.metrics_days,
       };
     }
     retentionDefaultsSnapshot = retention ? JSON.stringify(retention.settings.defaults) : "";
@@ -1771,14 +1773,15 @@
           <div><p class="text-xs font-bold uppercase tracking-widest text-muted-foreground">Total</p>
           <p class="mt-1 text-3xl font-bold">{formatBytes(storageSummary.bytes)}</p></div>
           <div class="flex h-3 w-full gap-0.5 overflow-hidden rounded-full bg-muted" role="img" aria-label={`Storage breakdown: ${storageSummary.events_rows.toLocaleString()} events, ${storageSummary.transactions_rows.toLocaleString()} transactions, ${storageSummary.logs_rows.toLocaleString()} logs, ${storageSummary.source_maps.file_count.toLocaleString()} source maps`}>
-            {#each [{ k: "events", v: storageSummary.events_rows, c: "bg-chart-1" }, { k: "transactions", v: storageSummary.transactions_rows, c: "bg-chart-2" }, { k: "logs", v: storageSummary.logs_rows, c: "bg-chart-3" }, { k: "sourceMaps", v: storageSummary.source_maps.file_count, c: "bg-chart-4" }] as s}
-              {#if s.v > 0}<div class={s.c} style={`width: ${(s.v / Math.max(1, storageSummary.events_rows + storageSummary.transactions_rows + storageSummary.logs_rows + storageSummary.source_maps.file_count)) * 100}%`}></div>{/if}
+            {#each [{ k: "events", v: storageSummary.events_rows, c: "bg-chart-1" }, { k: "transactions", v: storageSummary.transactions_rows, c: "bg-chart-2" }, { k: "logs", v: storageSummary.logs_rows, c: "bg-chart-3" }, { k: "sourceMaps", v: storageSummary.source_maps.file_count, c: "bg-chart-4" }, { k: "metrics", v: storageSummary.metrics_rows ?? 0, c: "bg-chart-5" }] as s}
+              {#if s.v > 0}<div class={s.c} style={`width: ${(s.v / Math.max(1, storageSummary.events_rows + storageSummary.transactions_rows + storageSummary.logs_rows + storageSummary.source_maps.file_count + (storageSummary.metrics_rows ?? 0))) * 100}%`}></div>{/if}
             {/each}
           </div>
           <dl class="grid grid-cols-2 gap-4 lg:grid-cols-4">
             <div><dt class="text-sm text-muted-foreground">Events</dt><dd class="text-base font-semibold tabular-nums">{formatBytes(Math.round(storageSummary.bytes * (storageSummary.events_rows / Math.max(1, storageSummary.events_rows + storageSummary.transactions_rows + storageSummary.logs_rows))))}</dd><dd class="text-xs text-muted-foreground">{formatNum(storageSummary.events_rows)} rows</dd></div>
             <div><dt class="text-sm text-muted-foreground">Transactions</dt><dd class="text-base font-semibold tabular-nums">{formatBytes(Math.round(storageSummary.bytes * (storageSummary.transactions_rows / Math.max(1, storageSummary.events_rows + storageSummary.transactions_rows + storageSummary.logs_rows))))}</dd><dd class="text-xs text-muted-foreground">{formatNum(storageSummary.transactions_rows)} rows</dd></div>
             <div><dt class="text-sm text-muted-foreground">Logs</dt><dd class="text-base font-semibold tabular-nums">{formatBytes(Math.round(storageSummary.bytes * (storageSummary.logs_rows / Math.max(1, storageSummary.events_rows + storageSummary.transactions_rows + storageSummary.logs_rows))))}</dd><dd class="text-xs text-muted-foreground">{formatNum(storageSummary.logs_rows)} rows</dd></div>
+            <div><dt class="text-sm text-muted-foreground">Metrics</dt><dd class="text-base font-semibold tabular-nums">{formatBytes(Math.round(storageSummary.bytes * (storageSummary.metrics_rows ?? 0) / Math.max(1, storageSummary.events_rows + storageSummary.transactions_rows + storageSummary.logs_rows + (storageSummary.metrics_rows ?? 0))))}</dd><dd class="text-xs text-muted-foreground">{formatNum(storageSummary.metrics_rows ?? 0)} rows</dd></div>
             <div><dt class="text-sm text-muted-foreground">Source maps</dt><dd class="text-base font-semibold tabular-nums">{formatBytes(storageSummary.source_maps.total_bytes)}</dd><dd class="text-xs text-muted-foreground">{storageSummary.source_maps.file_count} files</dd></div>
           </dl>
           <div class="border-t pt-3 text-sm">
@@ -1860,13 +1863,13 @@
           <div class="space-y-3">
             {#if retention}
               {#if !editingProject}
-                {#each [{ k: "events_days", label: "Events" }, { k: "transactions_days", label: "Transactions" }, { k: "logs_days", label: "Logs" }, { k: "source_maps_days", label: "Source maps (by last use)" }, { k: "check_ins_days", label: "Cron check-ins" }] as row (row.k)}
+                {#each [{ k: "events_days", label: "Events" }, { k: "transactions_days", label: "Transactions" }, { k: "logs_days", label: "Logs" }, { k: "source_maps_days", label: "Source maps (by last use)" }, { k: "check_ins_days", label: "Cron check-ins" }, { k: "metrics_days", label: "Metrics" }] as row (row.k)}
                   {@const key = row.k as keyof typeof retention.settings.defaults}
                   <div class="space-y-1"><label class="text-xs" for={`retention-default-${row.k}`}>{row.label} keep (days, empty = forever)</label>
                   <Input id={`retention-default-${row.k}`} type="number" min="1" placeholder="forever" value={retention.settings.defaults[key] ?? ""} on:input={(e) => setDefaultDays(key, (e.target as HTMLInputElement).value)} /></div>
                 {/each}
               {:else}
-                {#each [{ k: "events_days", label: "Events" }, { k: "transactions_days", label: "Transactions" }, { k: "logs_days", label: "Logs" }, { k: "source_maps_days", label: "Source maps (by last use)" }, { k: "check_ins_days", label: "Cron check-ins" }] as row (row.k)}
+                {#each [{ k: "events_days", label: "Events" }, { k: "transactions_days", label: "Transactions" }, { k: "logs_days", label: "Logs" }, { k: "source_maps_days", label: "Source maps (by last use)" }, { k: "check_ins_days", label: "Cron check-ins" }, { k: "metrics_days", label: "Metrics" }] as row (row.k)}
                   {@const key = row.k as keyof typeof projectRetention}
                   <div class="space-y-1"><label class="text-xs" for={`retention-project-${row.k}`}>{row.label} keep (days, empty = forever)</label>
                   <Input id={`retention-project-${row.k}`} type="number" min="1" placeholder="inherit" value={projectRetention[key] ?? ""} on:input={(e) => setProjectDays(key, (e.target as HTMLInputElement).value)} /></div>
