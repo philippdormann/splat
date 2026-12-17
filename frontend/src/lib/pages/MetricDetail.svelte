@@ -404,7 +404,7 @@
       />
       <span class="text-muted-foreground">Same syntax as Logs; applies to the chart and samples.</span>
     </label>
-    {#if hasFilters() || selectedAggs.join() !== defaultAggregates(identity.type).join()}
+    {#if hasFilters() || [...selectedAggs].sort().join() !== [...defaultAggregates(identity.type)].sort().join()}
       <Button type="button" size="sm" variant="outline" on:click={clearFilters}><X class="mr-1 size-3" /> Clear filters</Button>
     {/if}
   </form>
@@ -545,7 +545,7 @@
                 on:click={() => void expandSample(smp)}
               >
                 {#if expandedId === smp.id}<ChevronDown class="size-4 shrink-0" />{:else}<ChevronRight class="size-4 shrink-0" />{/if}
-                <span class="font-mono font-semibold tabular-nums">{formatMetricValue(smp.value)}{#if identity.unit} {identity.unit}{/if}</span>
+                <span class="font-mono font-semibold tabular-nums">{formatMetricValue(smp.value)}{#if identity.unit}&nbsp;{identity.unit}{/if}</span>
                 <span class="text-xs text-muted-foreground"><DateTime iso={smp.timestamp} /></span>
                 {#if smp.environment}<span class="text-xs text-muted-foreground">{smp.environment}</span>{/if}
                 <span class="flex flex-wrap gap-1">
@@ -578,7 +578,7 @@
                       <div class="grid gap-3 md:grid-cols-2">
                         <div class="space-y-1">
                           <p class="font-semibold">Sample</p>
-                          <p>Value <span class="font-mono tabular-nums">{formatMetricValue(d.sample.value)}</span>{#if identity.unit} {identity.unit}{/if}</p>
+                          <p>Value <span class="font-mono tabular-nums">{formatMetricValue(d.sample.value)}</span>{#if identity.unit}&nbsp;{identity.unit}{/if}</p>
                           <p>Time <DateTime iso={d.sample.timestamp} /></p>
                           {#if d.sample.environment}<p>Environment {d.sample.environment}</p>{/if}
                           {#if d.sample.release}<p>Release <span class="font-mono">{d.sample.release}</span></p>{/if}
@@ -618,7 +618,7 @@
                               <p>
                                 Other metrics here:
                                 {#each d.trace.metrics.filter((o) => o.id !== d.sample.id).slice(0, 4) as o}
-                                  <span class="font-mono">{o.name}={formatMetricValue(o.value)}</span>
+                                  <span class="mr-2 font-mono">{o.name}={formatMetricValue(o.value)}</span>
                                 {/each}
                               </p>
                             {/if}

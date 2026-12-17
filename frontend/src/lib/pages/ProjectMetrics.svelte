@@ -361,7 +361,7 @@
                   {#if m.unit}<span class="font-mono text-xs text-muted-foreground">{m.unit}</span>{/if}
                   <span class="w-24 shrink-0"><TrendSparkline trend={m.sparkline} label={`${m.name} activity`} /></span>
                   <span class="w-28 shrink-0 text-right font-mono text-xs tabular-nums">
-                    {formatMetricValue(m.lastValue)}{#if m.unit} {m.unit}{/if}
+                    {formatMetricValue(m.lastValue)}{#if m.unit}&nbsp;{m.unit}{/if}
                     <span class="block text-muted-foreground">{m.count.toLocaleString()} samples</span>
                   </span>
                   <span class="w-28 shrink-0 text-right text-xs text-muted-foreground"><DateTime iso={m.lastSeen} relative /></span>

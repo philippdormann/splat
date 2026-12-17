@@ -66,6 +66,11 @@ next run, and per-environment status (a missed run links its issue).
 
 ![Splat cron monitors](docs/screenshot-crons.png)
 
+**Metrics** — application metrics per project: overview against the previous
+window, samples by type, sparklines and last values, plus metric monitors.
+
+![Splat metrics](docs/screenshot-metrics.png)
+
 **New project** — pick a platform from the catalog, get a DSN with setup snippets.
 
 ![Splat new project](docs/screenshot-new-project.png)
