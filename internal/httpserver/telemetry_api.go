@@ -676,8 +676,18 @@ func (s *Server) apiProjectTraceDetail(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// Metrics recorded inside this trace ride along too, so a trace
+	// shows its counters/gauges/distributions next to spans and logs.
+	metricList := []map[string]any{}
+	if s.TraceMetrics != nil {
+		if samples, err := s.TraceMetrics.SamplesByTrace(id, traceID, 200); err == nil {
+			for _, smp := range samples {
+				metricList = append(metricList, sampleJSON(smp))
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"traceId": traceID, "transactions": txnJSON, "spans": spanJSON, "logs": logList,
+		"traceId": traceID, "transactions": txnJSON, "spans": spanJSON, "logs": logList, "metrics": metricList,
 		// summary duplicates the span walk server-side (db counts by
 		// op+description, the >=3 repeated subset, per-procedure splits)
 		// so MCP callers need not count ~120 raw spans themselves.

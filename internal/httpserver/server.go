@@ -316,6 +316,18 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/v1/projects/{id}/crons/{monitorId}", s.requireScope(s.apiProjectCronsDelete))
 	s.mux.HandleFunc("POST /api/v1/projects/{id}/crons/{monitorId}/mute", s.requireScope(s.apiProjectCronsMute))
 	s.mux.HandleFunc("GET /api/v1/projects/{id}/crons/{monitorId}/checkins", s.requireScope(s.apiProjectCronsCheckins))
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/metrics", s.requireScope(s.apiProjectMetricsList))
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/metrics/overview", s.requireScope(s.apiProjectMetricsOverview))
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/metrics/timeseries", s.requireScope(s.apiProjectMetricsTimeseries))
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/metrics/aggregates", s.requireScope(s.apiProjectMetricsAggregates))
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/metrics/samples", s.requireScope(s.apiProjectMetricsSamples))
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/metrics/attributes", s.requireScope(s.apiProjectMetricsAttributes))
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/metrics/samples/{sampleId}", s.requireScope(s.apiProjectMetricSample))
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/metric-monitors", s.requireScope(s.apiProjectMetricMonitorsList))
+	s.mux.HandleFunc("POST /api/v1/projects/{id}/metric-monitors", s.requireInstance(s.apiProjectMetricMonitorsCreate))
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/metric-monitors/{monitorId}", s.requireScope(s.apiProjectMetricMonitorGet))
+	s.mux.HandleFunc("PUT /api/v1/projects/{id}/metric-monitors/{monitorId}", s.requireInstance(s.apiProjectMetricMonitorUpdate))
+	s.mux.HandleFunc("DELETE /api/v1/projects/{id}/metric-monitors/{monitorId}", s.requireInstance(s.apiProjectMetricMonitorDelete))
 	s.mux.HandleFunc("POST /api/v1/projects/{id}/test-event", s.requireScope(s.apiProjectTestEvent))
 
 	s.mux.HandleFunc("GET /api/v1/settings", s.requireInstance(s.apiSettings))
@@ -438,7 +450,7 @@ func (s *Server) routes() {
 		"GET /projects", "GET /projects/new", "GET /projects/{id}",
 		"GET /projects/{id}/releases", "GET /projects/{id}/releases/{release}",
 		"GET /projects/{id}/logs", "GET /projects/{id}/traces", "GET /projects/{id}/traces/{traceId}",
-		"GET /projects/{id}/performance",
+		"GET /projects/{id}/performance", "GET /projects/{id}/metrics",
 		"GET /settings", "GET /security", "GET /preferences", "GET /assistants", "GET /invite/{token}",
 		"GET /projects/{id}/crons",
 	} {

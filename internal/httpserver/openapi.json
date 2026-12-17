@@ -3487,6 +3487,615 @@
         "responses": { "200": { "description": "Mute updated." } }
       }
     },
+      "/api/v1/projects/{id}/metrics": {
+        "get": {
+          "summary": "List a project's metrics in the window (project access required)",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "integer"
+              }
+            },
+            {
+              "name": "period",
+              "in": "query",
+              "description": "Window preset (default 24h, longest 90d).",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "environment",
+              "in": "query",
+              "description": "Environment filter. Repeat or comma-separate for several.",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Metrics with type, unit, sample count, last value, last seen and a sparkline."
+            }
+          }
+        }
+      },
+      "/api/v1/projects/{id}/metrics/overview": {
+        "get": {
+          "summary": "Metrics overview figures against the previous window (project access required)",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "integer"
+              }
+            },
+            {
+              "name": "period",
+              "in": "query",
+              "description": "Window preset (default 24h, longest 90d).",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "environment",
+              "in": "query",
+              "description": "Environment filter. Repeat or comma-separate for several.",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Current/previous figures, samples per bucket by type, and per-metric trends."
+            }
+          }
+        }
+      },
+      "/api/v1/projects/{id}/metrics/timeseries": {
+        "get": {
+          "summary": "One metric's bucketed aggregates over time (project access required)",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "integer"
+              }
+            },
+            {
+              "name": "name",
+              "in": "query",
+              "required": true,
+              "description": "Metric name (normalized: letters, digits, _ and .).",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "type",
+              "in": "query",
+              "required": true,
+              "description": "counter, gauge or distribution.",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "unit",
+              "in": "query",
+              "description": "Exact unit (empty = samples sent without one). Omit (or any_unit=true) for any unit.",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "any_unit",
+              "in": "query",
+              "description": "Match every unit instead of one exact unit.",
+              "schema": {
+                "type": "boolean"
+              }
+            },
+            {
+              "name": "aggregate",
+              "in": "query",
+              "description": "Aggregate name, or comma-separated list. Counter: sum, per_second, per_minute. Gauge: avg, last, min, max, sum, count, rates. Distribution: p50, p75, p90, p95, p99, avg, sum, min, max, count, rates.",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "group_by",
+              "in": "query",
+              "description": "Attribute key to split series/rows by (top groups by sample count; samples without it form their own null group).",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "attributes",
+              "in": "query",
+              "description": "Log-style attribute filter: key:value, key>=num, key:lo..hi, key:a,b or key:[a,b]. Repeat/combine for more conditions.",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "environment",
+              "in": "query",
+              "description": "Environment filter. Repeat or comma-separate for several.",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "period",
+              "in": "query",
+              "description": "Window: 1h, 6h, 12h, 24h/1d, 7d, 14d, 30d or 90d (default 24h).",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Series per aggregate and group; empty buckets read 0 for sum/count/rates and null otherwise."
+            }
+          }
+        }
+      },
+      "/api/v1/projects/{id}/metrics/aggregates": {
+        "get": {
+          "summary": "One metric's aggregates over the whole window (project access required)",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "integer"
+              }
+            },
+            {
+              "name": "name",
+              "in": "query",
+              "required": true,
+              "description": "Metric name (normalized: letters, digits, _ and .).",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "type",
+              "in": "query",
+              "required": true,
+              "description": "counter, gauge or distribution.",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "unit",
+              "in": "query",
+              "description": "Exact unit (empty = samples sent without one). Omit (or any_unit=true) for any unit.",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "any_unit",
+              "in": "query",
+              "description": "Match every unit instead of one exact unit.",
+              "schema": {
+                "type": "boolean"
+              }
+            },
+            {
+              "name": "aggregate",
+              "in": "query",
+              "description": "Aggregate name, or comma-separated list. Counter: sum, per_second, per_minute. Gauge: avg, last, min, max, sum, count, rates. Distribution: p50, p75, p90, p95, p99, avg, sum, min, max, count, rates.",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "group_by",
+              "in": "query",
+              "description": "Attribute key to split series/rows by (top groups by sample count; samples without it form their own null group).",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "attributes",
+              "in": "query",
+              "description": "Log-style attribute filter: key:value, key>=num, key:lo..hi, key:a,b or key:[a,b]. Repeat/combine for more conditions.",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "environment",
+              "in": "query",
+              "description": "Environment filter. Repeat or comma-separate for several.",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "period",
+              "in": "query",
+              "description": "Window: 1h, 6h, 12h, 24h/1d, 7d, 14d, 30d or 90d (default 24h).",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "One row per group with a value per requested aggregate."
+            }
+          }
+        }
+      },
+      "/api/v1/projects/{id}/metrics/samples": {
+        "get": {
+          "summary": "One metric's samples (project access required)",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "integer"
+              }
+            },
+            {
+              "name": "name",
+              "in": "query",
+              "required": true,
+              "description": "Metric name (normalized: letters, digits, _ and .).",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "type",
+              "in": "query",
+              "required": true,
+              "description": "counter, gauge or distribution.",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "unit",
+              "in": "query",
+              "description": "Exact unit (empty = samples sent without one). Omit (or any_unit=true) for any unit.",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "any_unit",
+              "in": "query",
+              "description": "Match every unit instead of one exact unit.",
+              "schema": {
+                "type": "boolean"
+              }
+            },
+            {
+              "name": "aggregate",
+              "in": "query",
+              "description": "Aggregate name, or comma-separated list. Counter: sum, per_second, per_minute. Gauge: avg, last, min, max, sum, count, rates. Distribution: p50, p75, p90, p95, p99, avg, sum, min, max, count, rates.",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "group_by",
+              "in": "query",
+              "description": "Attribute key to split series/rows by (top groups by sample count; samples without it form their own null group).",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "attributes",
+              "in": "query",
+              "description": "Log-style attribute filter: key:value, key>=num, key:lo..hi, key:a,b or key:[a,b]. Repeat/combine for more conditions.",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "environment",
+              "in": "query",
+              "description": "Environment filter. Repeat or comma-separate for several.",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "period",
+              "in": "query",
+              "description": "Window: 1h, 6h, 12h, 24h/1d, 7d, 14d, 30d or 90d (default 24h).",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "sort",
+              "in": "query",
+              "description": "timestamp (oldest), -timestamp (newest, default), value (smallest) or -value (largest).",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "limit",
+              "in": "query",
+              "description": "Page size (default 50, max 200).",
+              "schema": {
+                "type": "integer"
+              }
+            },
+            {
+              "name": "offset",
+              "in": "query",
+              "description": "Page offset.",
+              "schema": {
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Samples with capped total_count (1000) and total_capped."
+            }
+          }
+        }
+      },
+      "/api/v1/projects/{id}/metrics/samples/{sampleId}": {
+        "get": {
+          "summary": "One metric sample with its trace context (project access required)",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "integer"
+              }
+            },
+            {
+              "name": "sampleId",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "The sample plus same-trace errors, logs, spans/transactions and other metric samples."
+            }
+          }
+        }
+      },
+      "/api/v1/projects/{id}/metrics/attributes": {
+        "get": {
+          "summary": "A metric's attribute keys and environments (project access required)",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "integer"
+              }
+            },
+            {
+              "name": "name",
+              "in": "query",
+              "required": true,
+              "description": "Metric name.",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "type",
+              "in": "query",
+              "required": true,
+              "description": "counter, gauge or distribution.",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "unit",
+              "in": "query",
+              "description": "Exact unit; omit for any unit.",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "any_unit",
+              "in": "query",
+              "description": "Match every unit.",
+              "schema": {
+                "type": "boolean"
+              }
+            },
+            {
+              "name": "period",
+              "in": "query",
+              "description": "Window preset (default 24h).",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Attribute keys with counts from the newest samples, and distinct environments."
+            }
+          }
+        }
+      },
+      "/api/v1/projects/{id}/metric-monitors": {
+        "get": {
+          "summary": "List metric monitors (project access required)",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Metric monitors with status and last read value."
+            }
+          }
+        },
+        "post": {
+          "summary": "Create a metric monitor (instance admin required)",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "201": {
+              "description": "Created monitor."
+            },
+            "400": {
+              "description": "Invalid monitor."
+            }
+          },
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/v1/projects/{id}/metric-monitors/{monitorId}": {
+        "get": {
+          "summary": "One metric monitor (project access required)",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "integer"
+              }
+            },
+            {
+              "name": "monitorId",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "The monitor."
+            }
+          }
+        },
+        "put": {
+          "summary": "Update a metric monitor (instance admin required)",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "integer"
+              }
+            },
+            {
+              "name": "monitorId",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Updated monitor. Changing the rule resets it and resolves its open issue."
+            }
+          },
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "delete": {
+          "summary": "Delete a metric monitor (instance admin required)",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "integer"
+              }
+            },
+            {
+              "name": "monitorId",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Deleted; its open issue is resolved."
+            }
+          }
+        }
+      },
     "/api/v1/projects/{id}/crons/{monitorId}/checkins": {
       "get": {
         "summary": "Recent check-ins for a monitor (90-day retention)",

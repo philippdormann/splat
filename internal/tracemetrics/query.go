@@ -739,6 +739,18 @@ func bucketArgs(exprArgs, whereArgs []any) []any {
 	return append(out, exprArgs...)
 }
 
+// bucketUpperBound is the exclusive rollup-bucket upper bound for a
+// window ending at until: the partial hour containing until counts
+// (its samples are all <= until when until is "now"), while an
+// hour-aligned until excludes the hour starting at it.
+func bucketUpperBound(until time.Time) string {
+	tr := until.Truncate(time.Hour)
+	if tr.Equal(until) {
+		return formatBucket(until)
+	}
+	return formatBucket(tr.Add(time.Hour))
+}
+
 func envFilter(envs []string) (string, []any) {
 	if len(envs) == 0 {
 		return "", nil
@@ -787,15 +799,16 @@ func (s *Store) List(projectID int64, since, until time.Time, envs []string) ([]
 
 	// Last value per metric (the group's newest sample) and sparklines
 	// from the rollups.
-	sparkInterval := until.Sub(since) / 24
+	sparkSince := since.Truncate(time.Hour)
+	sparkInterval := until.Sub(sparkSince) / 24
 	if sparkInterval < time.Hour {
 		sparkInterval = time.Hour
 	}
-	expr, exprArgs := bucketIndexExpr("bucket", s.db.IsPostgres(), since, int64(sparkInterval.Seconds()))
+	expr, exprArgs := bucketIndexExpr("bucket", s.db.IsPostgres(), sparkSince, int64(sparkInterval.Seconds()))
 	sparkRows, err := s.db.Query(`SELECT name, metric_type, unit, `+expr+`, SUM(samples)
 		FROM trace_metric_rollups WHERE project_id = ? AND bucket >= ? AND bucket < ?`+envClause+`
 		GROUP BY name, metric_type, unit, `+expr,
-		bucketArgs(exprArgs, append(append([]any{projectID, formatBucket(since), formatBucket(until)}, envArgs...), nil...))...)
+		bucketArgs(exprArgs, append(append([]any{projectID, formatBucket(since), bucketUpperBound(until)}, envArgs...), nil...))...)
 	if err != nil {
 		return nil, err
 	}
@@ -903,7 +916,7 @@ func overviewInterval(window time.Duration) time.Duration {
 func (s *Store) windowStats(projectID int64, since, until time.Time, envs []string) (WindowStats, error) {
 	var st WindowStats
 	envClause, envArgs := envFilter(envs)
-	args := append([]any{projectID, formatBucket(since), formatBucket(until)}, envArgs...)
+	args := append([]any{projectID, formatBucket(since), bucketUpperBound(until)}, envArgs...)
 	var last sql.NullString
 	row := s.db.QueryRow(`SELECT COALESCE(SUM(samples),0), MAX(last_at) FROM trace_metric_rollups
 		WHERE project_id = ? AND bucket >= ? AND bucket < ?`+envClause, args...)
@@ -931,6 +944,9 @@ func (s *Store) windowStats(projectID int64, since, until time.Time, envs []stri
 // hourly rollups only.
 func (s *Store) Overview(projectID int64, since, until time.Time, envs []string) (Overview, error) {
 	var ov Overview
+	// Align to the rollup hour grid so bucket labels are the hours
+	// their counts came from.
+	since = since.Truncate(time.Hour)
 	window := until.Sub(since)
 	interval := overviewInterval(window)
 	nBuckets := int((window + interval - 1) / interval)
@@ -958,7 +974,7 @@ func (s *Store) Overview(projectID int64, since, until time.Time, envs []string)
 	}
 	rows, err := s.db.Query(`SELECT `+expr+`, metric_type, SUM(samples) FROM trace_metric_rollups
 		WHERE project_id = ? AND bucket >= ? AND bucket < ?`+envClause+` GROUP BY `+expr+`, metric_type`,
-		bucketArgs(exprArgs, append(append([]any{projectID, formatBucket(since), formatBucket(until)}, envArgs...), nil...))...)
+		bucketArgs(exprArgs, append(append([]any{projectID, formatBucket(since), bucketUpperBound(until)}, envArgs...), nil...))...)
 	if err != nil {
 		return ov, err
 	}
@@ -990,7 +1006,7 @@ func (s *Store) Overview(projectID int64, since, until time.Time, envs []string)
 	// Per-metric trends, busiest first, capped at 50.
 	trows, err := s.db.Query(`SELECT name, metric_type, unit, `+expr+`, SUM(samples) FROM trace_metric_rollups
 		WHERE project_id = ? AND bucket >= ? AND bucket < ?`+envClause+` GROUP BY name, metric_type, unit, `+expr,
-		bucketArgs(exprArgs, append(append([]any{projectID, formatBucket(since), formatBucket(until)}, envArgs...), nil...))...)
+		bucketArgs(exprArgs, append(append([]any{projectID, formatBucket(since), bucketUpperBound(until)}, envArgs...), nil...))...)
 	if err != nil {
 		return ov, err
 	}

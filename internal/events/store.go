@@ -185,8 +185,9 @@ func (s *Store) ListByTrace(projectID int64, traceID string, limit int) ([]Trace
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM (SELECT 1 FROM events WHERE project_id = ? AND trace_id = ? LIMIT 1001)`, projectID, traceID).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.db.Query(`SELECT event_id, issue_id, message, timestamp FROM events
-		WHERE project_id = ? AND trace_id = ? ORDER BY timestamp DESC, event_id DESC LIMIT ?`, projectID, traceID, limit)
+	rows, err := s.db.Query(`SELECT e.event_id, e.issue_id, e.message, e.timestamp, i.level, e.environment FROM events e
+		JOIN issues i ON i.id = e.issue_id
+		WHERE e.project_id = ? AND e.trace_id = ? ORDER BY e.timestamp DESC, e.event_id DESC LIMIT ?`, projectID, traceID, limit)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -195,7 +196,7 @@ func (s *Store) ListByTrace(projectID int64, traceID string, limit int) ([]Trace
 	for rows.Next() {
 		var e TraceEvent
 		var ts string
-		if err := rows.Scan(&e.EventID, &e.IssueID, &e.Title, &ts); err != nil {
+		if err := rows.Scan(&e.EventID, &e.IssueID, &e.Title, &ts, &e.Level, &e.Environment); err != nil {
 			return nil, 0, err
 		}
 		e.Timestamp, _ = time.Parse(time.RFC3339Nano, ts)
