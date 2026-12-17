@@ -3637,6 +3637,57 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Case-insensitive substring matched against the transaction name and the trace id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "description": "Only transactions in these environments (repeatable or comma-separated).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "ok keeps successful transactions; failed keeps those with a status other than ok/unknown.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "failed"
+              ]
+            }
+          },
+          {
+            "name": "min_duration_ms",
+            "in": "query",
+            "description": "Only transactions at least this many milliseconds long.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Result order. Defaults to newest first.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "newest",
+                "oldest",
+                "longest",
+                "shortest",
+                "spans"
+              ]
+            }
           }
         ],
         "responses": {

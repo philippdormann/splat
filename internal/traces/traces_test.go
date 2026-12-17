@@ -475,18 +475,20 @@ func TestListTransactionsFilters(t *testing.T) {
 	s := NewStore(db)
 	base := time.Unix(1719398400, 0)
 	rows := []struct {
-		eventID, name, release string
+		eventID, name, release, status, environment string
+		durationMS                                  float64
+		spanCount                                   int64
 	}{
-		{"e-checkout", "GET /checkout", "app@1.0.0"},
-		{"e-login", "POST /login", "app@2.0.0"},
-		{"e-search", "GET /search", "app@1.0.0"},
+		{"e-checkout", "GET /checkout", "app@1.0.0", "ok", "production", 100, 3},
+		{"e-login", "POST /login", "app@2.0.0", "internal_error", "production", 5000, 10},
+		{"e-search", "GET /search", "app@1.0.0", "", "staging", 50, 1},
 	}
 	for i, row := range rows {
 		stamp := base.Add(time.Duration(i) * time.Second).UTC().Format(time.RFC3339Nano)
 		if _, err := db.Exec(`INSERT INTO transactions
-			(event_id, project_id, name, trace_id, release, start_timestamp, timestamp)
-			VALUES (?, 1, ?, ?, ?, ?, ?)`,
-			row.eventID, row.name, "trace-"+row.eventID, row.release, stamp, stamp); err != nil {
+			(event_id, project_id, name, trace_id, status, release, environment, duration_ms, span_count, start_timestamp, timestamp)
+			VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			row.eventID, row.name, "trace-"+row.eventID, row.status, row.release, row.environment, row.durationMS, row.spanCount, stamp, stamp); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -519,6 +521,27 @@ func TestListTransactionsFilters(t *testing.T) {
 		{TransactionFilter{Release: "1.0"}, nil},
 		{TransactionFilter{Name: "GET", Release: "app@2.0.0"}, nil},
 		{TransactionFilter{Name: "login", Release: "app@2.0.0"}, []string{"POST /login"}},
+		// Query matches name or trace id, case-insensitively, with
+		// LIKE wildcards in the input treated literally.
+		{TransactionFilter{Query: "LOGIN"}, []string{"POST /login"}},
+		{TransactionFilter{Query: "trace-e-search"}, []string{"GET /search"}},
+		{TransactionFilter{Query: "%"}, nil},
+		{TransactionFilter{Query: "get", Environments: []string{"production"}}, []string{"GET /checkout"}},
+		// Environment list and status buckets.
+		{TransactionFilter{Environments: []string{"production", "staging"}}, []string{"GET /search", "POST /login", "GET /checkout"}},
+		{TransactionFilter{Environments: []string{"staging"}}, []string{"GET /search"}},
+		{TransactionFilter{Status: "ok"}, []string{"GET /checkout"}},
+		{TransactionFilter{Status: "failed"}, []string{"POST /login"}},
+		{TransactionFilter{Status: "bogus"}, []string{"GET /search", "POST /login", "GET /checkout"}},
+		// Duration floor is inclusive.
+		{TransactionFilter{MinDurationMS: 100}, []string{"POST /login", "GET /checkout"}},
+		{TransactionFilter{MinDurationMS: 1000}, []string{"POST /login"}},
+		// Sort orders.
+		{TransactionFilter{Sort: "oldest"}, []string{"GET /checkout", "POST /login", "GET /search"}},
+		{TransactionFilter{Sort: "longest"}, []string{"POST /login", "GET /checkout", "GET /search"}},
+		{TransactionFilter{Sort: "shortest"}, []string{"GET /search", "GET /checkout", "POST /login"}},
+		{TransactionFilter{Sort: "spans"}, []string{"POST /login", "GET /checkout", "GET /search"}},
+		{TransactionFilter{Sort: "bogus"}, []string{"GET /search", "POST /login", "GET /checkout"}},
 	}
 	for _, tc := range cases {
 		got := names(tc.filter)

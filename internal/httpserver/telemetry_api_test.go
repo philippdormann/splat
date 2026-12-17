@@ -418,6 +418,72 @@ func TestProjectLogsFilterParams(t *testing.T) {
 	check(url.Values{"attributes": {"service>"}}, http.StatusBadRequest, 0)
 }
 
+func TestProjectTracesFilterParams(t *testing.T) {
+	s, a, _, ps := fullTestServer(t)
+	s.Traces = traces.NewStore(s.DB)
+	admin, err := a.CreateUser("admin", "password123", auth.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := sessionCookie(t, a, admin.ID)
+	p, err := ps.Create("Traces", "trace-filters", "production", "go", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := []struct {
+		eventID, name, traceID, status, env string
+		durationMS                          float64
+	}{
+		{"f-checkout", "GET /checkout", "trace-checkout", "ok", "production", 100},
+		{"f-login", "POST /login", "trace-login", "internal_error", "production", 5000},
+		{"f-search", "GET /search", "trace-search", "", "staging", 50},
+	}
+	now := time.Now()
+	for i, row := range rows {
+		stamp := now.Add(-time.Duration(3-i) * time.Minute).UTC().Format(time.RFC3339Nano)
+		if _, err := s.DB.Exec(`INSERT INTO transactions
+			(event_id, project_id, name, trace_id, status, environment, duration_ms, start_timestamp, timestamp)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			row.eventID, p.ID, row.name, row.traceID, row.status, row.env, row.durationMS, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	check := func(q url.Values, want []string) {
+		t.Helper()
+		rec := get(t, s, fmt.Sprintf("/api/v1/projects/%d/traces?%s", p.ID, q.Encode()), cookie)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s = %d %s", q.Encode(), rec.Code, rec.Body.String())
+		}
+		var body struct {
+			Items []struct {
+				Name string `json:"name"`
+			} `json:"items"`
+		}
+		jsonUnmarshal(t, rec.Body.Bytes(), &body)
+		got := []string{}
+		for _, it := range body.Items {
+			got = append(got, it.Name)
+		}
+		if fmt.Sprint(got) != fmt.Sprint(want) && !(len(got) == 0 && len(want) == 0) {
+			t.Errorf("%s: got %v, want %v", q.Encode(), got, want)
+		}
+	}
+
+	check(url.Values{}, []string{"GET /search", "POST /login", "GET /checkout"})
+	check(url.Values{"q": {"login"}}, []string{"POST /login"})
+	check(url.Values{"q": {"trace-checkout"}}, []string{"GET /checkout"})
+	check(url.Values{"environment": {"production,staging"}}, []string{"GET /search", "POST /login", "GET /checkout"})
+	check(url.Values{"environment": {"staging"}}, []string{"GET /search"})
+	check(url.Values{"status": {"failed"}}, []string{"POST /login"})
+	check(url.Values{"status": {"ok"}}, []string{"GET /checkout"})
+	check(url.Values{"min_duration_ms": {"1000"}}, []string{"POST /login"})
+	// A malformed duration is ignored, not an error.
+	check(url.Values{"min_duration_ms": {"soon"}}, []string{"GET /search", "POST /login", "GET /checkout"})
+	check(url.Values{"sort": {"longest"}}, []string{"POST /login", "GET /checkout", "GET /search"})
+	check(url.Values{"sort": {"oldest"}}, []string{"GET /checkout", "POST /login", "GET /search"})
+}
+
 func TestProjectTraceDetailSummary(t *testing.T) {
 	s, a, _, ps := fullTestServer(t)
 	s.Traces = traces.NewStore(s.DB)

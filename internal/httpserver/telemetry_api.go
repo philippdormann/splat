@@ -215,9 +215,24 @@ func (s *Server) apiProjectTraces(w http.ResponseWriter, r *http.Request) {
 	_, since := performancePeriod(r)
 	limit, offset := listPage(r)
 	q := r.URL.Query()
+	// Invalid or negative durations are ignored rather than failing the
+	// whole list: the store treats 0 as "no floor".
+	minDuration, _ := strconv.ParseFloat(strings.TrimSpace(q.Get("min_duration_ms")), 64)
+	if minDuration < 0 {
+		minDuration = 0
+	}
+	search := strings.TrimSpace(q.Get("q"))
+	if search == "" {
+		search = strings.TrimSpace(q.Get("query"))
+	}
 	txns, count, err := s.Traces.ListTransactions(id, limit, offset, since, traces.TransactionFilter{
-		Name:    strings.TrimSpace(q.Get("name")),
-		Release: strings.TrimSpace(q.Get("release")),
+		Name:          strings.TrimSpace(q.Get("name")),
+		Query:         search,
+		Release:       strings.TrimSpace(q.Get("release")),
+		Environments:  queryValues(q, true, "environment", "env"),
+		Status:        strings.ToLower(strings.TrimSpace(q.Get("status"))),
+		MinDurationMS: minDuration,
+		Sort:          strings.ToLower(strings.TrimSpace(q.Get("sort"))),
 	})
 	if err != nil {
 		s.Logger.Error("project traces", "error", err)

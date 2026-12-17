@@ -412,12 +412,47 @@ func (s *Store) Append(projectID int64, eventID string, end time.Time, spans []s
 	return s.insertSpans(txnID, projectID, traceID, name, spans)
 }
 
-// TransactionFilter narrows a transaction listing. Name matches by
-// substring (mirroring the issues list free-text search); Release matches
-// exactly. Empty fields do not filter.
+// TransactionFilter narrows a transaction listing. Name and Query match
+// by case-insensitive substring; Query also matches the trace id, so a
+// pasted trace id from an issue or log finds its transaction. Release
+// and Environments match exactly. Status is "", "ok" or "failed" (the
+// same failure definition as the performance rollups: a non-empty
+// status other than ok/unknown). MinDurationMS of 0 does not filter.
+// Sort is "", "newest", "oldest", "longest", "shortest" or "spans";
+// anything else is newest. Empty fields do not filter.
 type TransactionFilter struct {
-	Name    string
-	Release string
+	Name          string
+	Query         string
+	Release       string
+	Environments  []string
+	Status        string
+	MinDurationMS float64
+	Sort          string
+}
+
+// transactionOrder maps a filter sort keyword to an ORDER BY clause
+// (without the leading ORDER BY). Unknown values keep the historical
+// newest-first order.
+func transactionOrder(sort string) string {
+	switch strings.ToLower(strings.TrimSpace(sort)) {
+	case "oldest":
+		return "timestamp ASC, id ASC"
+	case "longest":
+		return "duration_ms DESC, timestamp DESC, id DESC"
+	case "shortest":
+		return "duration_ms ASC, timestamp DESC, id DESC"
+	case "spans":
+		return "span_count DESC, timestamp DESC, id DESC"
+	default:
+		return "timestamp DESC, id DESC"
+	}
+}
+
+// likeContains builds a case-insensitive "contains" LIKE pattern with
+// the user's wildcards escaped, for use with ESCAPE '\'.
+func likeContains(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return "%" + r.Replace(strings.ToLower(s)) + "%"
 }
 
 // Recent lists the newest transactions of a project, reading no further
@@ -437,19 +472,42 @@ func (s *Store) ListTransactions(projectID int64, limit, offset int, since time.
 	where := "WHERE project_id = ? AND timestamp >= ?"
 	args := []any{projectID, since.UTC().Format(time.RFC3339Nano)}
 	if filter.Name != "" {
-		where += " AND name LIKE ?"
-		args = append(args, "%"+filter.Name+"%")
+		where += ` AND LOWER(name) LIKE ? ESCAPE '\'`
+		args = append(args, likeContains(filter.Name))
+	}
+	if filter.Query != "" {
+		pattern := likeContains(filter.Query)
+		where += ` AND (LOWER(name) LIKE ? ESCAPE '\' OR LOWER(trace_id) LIKE ? ESCAPE '\')`
+		args = append(args, pattern, pattern)
 	}
 	if filter.Release != "" {
 		where += " AND release = ?"
 		args = append(args, filter.Release)
+	}
+	if len(filter.Environments) > 0 {
+		placeholders := make([]string, len(filter.Environments))
+		for i, env := range filter.Environments {
+			placeholders[i] = "?"
+			args = append(args, env)
+		}
+		where += " AND environment IN (" + strings.Join(placeholders, ",") + ")"
+	}
+	switch strings.ToLower(strings.TrimSpace(filter.Status)) {
+	case "ok":
+		where += " AND LOWER(COALESCE(status, '')) = 'ok'"
+	case "failed":
+		where += " AND COALESCE(status, '') <> '' AND LOWER(status) NOT IN ('ok', 'unknown')"
+	}
+	if filter.MinDurationMS > 0 {
+		where += " AND duration_ms >= ?"
+		args = append(args, filter.MinDurationMS)
 	}
 	count, err := s.cappedCount(`SELECT 1 FROM transactions `+where, args...)
 	if err != nil {
 		return nil, Count{}, err
 	}
 	rows, err := s.db.Query(`SELECT `+transactionColumns+` FROM transactions `+where+`
-		ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?`,
+		ORDER BY `+transactionOrder(filter.Sort)+` LIMIT ? OFFSET ?`,
 		append(args, listLimit(limit), offset)...)
 	if err != nil {
 		return nil, Count{}, err
