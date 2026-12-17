@@ -6,6 +6,8 @@ package ingestion
 import (
 	"compress/gzip"
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +32,7 @@ import (
 	"github.com/philippdormann/splat/internal/sentryprotocol"
 	"github.com/philippdormann/splat/internal/sessions"
 	"github.com/philippdormann/splat/internal/strutil"
+	"github.com/philippdormann/splat/internal/tracemetrics"
 	"github.com/philippdormann/splat/internal/traces"
 )
 
@@ -41,16 +44,21 @@ type Handler struct {
 	Issues        *issues.Store
 	Events        *events.Store
 	Notifications *notifications.Store
-	Sessions      *sessions.Store   // optional: nil disables session tracking
-	Logs          *logs.Store       // optional: nil drops log items
-	Traces        *traces.Store     // optional: nil drops transaction items
-	Crons         *crons.Store      // optional: nil drops check-in items
-	Feedback      *feedback.Store   // optional: nil drops feedback items
-	Quotas        *quotas.Store     // optional: nil disables spike protection
-	Forwarder     *forwarding.Relay // optional: nil disables per-project relay
-	Metrics       *metrics.Registry
-	Logger        *slog.Logger
-	PublicURL     string
+	Sessions      *sessions.Store    // optional: nil disables session tracking
+	Logs          *logs.Store        // optional: nil drops log items
+	Traces        *traces.Store      // optional: nil drops transaction items
+	Crons         *crons.Store       // optional: nil drops check-in items
+	Feedback      *feedback.Store    // optional: nil drops feedback items
+	TraceMetrics  *tracmetrics.Store // optional: nil drops trace_metric items
+	// DisableTraceMetrics stops storing trace_metric samples even when
+	// a store is wired (SPLAT_TRACE_METRICS_ENABLED=false). Zero value
+	// keeps storing.
+	DisableTraceMetrics bool
+	Quotas              *quotas.Store     // optional: nil disables spike protection
+	Forwarder           *forwarding.Relay // optional: nil disables per-project relay
+	Metrics             *metrics.Registry
+	Logger              *slog.Logger
+	PublicURL           string
 }
 
 func (h *Handler) reject(w http.ResponseWriter, reason string, code int, msg string) {
@@ -321,6 +329,31 @@ func (h *Handler) Envelope(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			continue
+		case "trace_metric":
+			if h.TraceMetrics == nil || h.DisableTraceMetrics {
+				h.skipped("trace_metric")
+				continue
+			}
+			batch, err := sentryprotocol.ParseTraceMetricBatch(item.Payload)
+			if err != nil {
+				h.Logger.Warn("trace metric batch parse failed", "project", project.Slug, "error", err)
+				continue
+			}
+			h.skippedEntries("trace_metric", batch.Skipped)
+			// Dedupe retried envelopes: identical payloads under the
+			// same envelope event id store their samples once.
+			sum := sha1.Sum(item.Payload)
+			dedupe := hex.EncodeToString(sum[:]) + ":" + eventID
+			stored, dropped, err := h.TraceMetrics.InsertBatch(project.ID, project.DefaultEnvironment, batch, dedupe)
+			if err != nil {
+				h.Logger.Error("trace metric insert failed", "error", err, "project", project.Slug)
+			} else {
+				h.skippedEntries("trace_metric", dropped)
+				for range stored {
+					h.counted("splat_trace_metrics_ingested_total")
+				}
+			}
+			continue
 		case "check_in":
 			if h.Crons == nil {
 				h.skipped("check_in")
@@ -340,7 +373,7 @@ func (h *Handler) Envelope(w http.ResponseWriter, r *http.Request) {
 		case "event", "":
 		default:
 			// Accepted but not stored: attachments, profiles, replays,
-			// client reports, metrics, minidumps.
+			// client reports, minidumps.
 			// Counted so operators can see what their SDKs are sending.
 			h.skipped(item.Header.Type)
 			continue

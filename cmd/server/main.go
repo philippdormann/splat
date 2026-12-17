@@ -51,6 +51,7 @@ import (
 	"github.com/philippdormann/splat/internal/sso"
 	"github.com/philippdormann/splat/internal/storage"
 	"github.com/philippdormann/splat/internal/teams"
+	"github.com/philippdormann/splat/internal/tracemetrics"
 	"github.com/philippdormann/splat/internal/traces"
 	"github.com/philippdormann/splat/internal/tracing"
 )
@@ -316,48 +317,57 @@ func main() {
 		}).Observe)
 	}
 
+	// Application metrics and their monitors: breaching monitors open
+	// ordinary issues through the same alert stores as crons/N+1.
+	metricStore := tracmetrics.NewStoreWithAlerts(db, tracmetrics.Alerts{
+		Issues: issueStore, Notifications: notif, Projects: projectStore,
+		Logger: logger, PublicURL: cfg.PublicURL,
+	})
+
 	storageStore := storage.NewStore(db, dbPath)
 	cleanupJob := storage.NewCleanupJob()
 
 	srv, err := httpserver.New(&httpserver.Server{
-		Auth:           authStore,
-		Passkeys:       passkeyStore,
-		Projects:       projectStore,
-		Issues:         issueStore,
-		Events:         events.NewStore(db),
-		Notifications:  notif,
-		Dashboard:      dashboard.NewStore(db),
-		Tracing:        tracing.NewStore(db),
-		Retention:      sweeper,
-		Storage:        storageStore,
-		Cleanup:        cleanupJob,
-		SourceMaps:     sourcemaps.NewStore(db),
-		Releases:       releases.NewStore(db),
-		Sessions:       sessions.NewStore(db),
-		APIKeys:        apiKeyStore,
-		Teams:          teams.NewStore(db),
-		Audit:          audit.NewStore(db),
-		Quotas:         quotaStore,
-		Invites:        invites.NewStore(db),
-		SSO:            ssoProvider,
-		SavedViews:     savedviews.NewStore(db),
-		Logs:           logs.NewStore(db),
-		Feedback:       feedback.NewStore(db),
-		Traces:         traceStore,
-		Crons:          cronStore,
-		RepoLinks:      repoLinks,
-		Forwarding:     forwardingStore,
-		Relay:          relay,
-		Closer:         closer,
-		Metrics:        reg,
-		MCP:            mcp.NewStore(db),
-		DB:             db,
-		Logger:         logger,
-		PublicURL:      cfg.PublicURL,
-		SelfDSN:        cfg.SelfDSN,
-		CookieSecure:   cfg.CookieSecure,
-		TrustedProxies: cfg.TrustedProxies,
-		Version:        version,
+		Auth:                authStore,
+		Passkeys:            passkeyStore,
+		Projects:            projectStore,
+		Issues:              issueStore,
+		Events:              events.NewStore(db),
+		Notifications:       notif,
+		Dashboard:           dashboard.NewStore(db),
+		Tracing:             tracing.NewStore(db),
+		Retention:           sweeper,
+		Storage:             storageStore,
+		Cleanup:             cleanupJob,
+		SourceMaps:          sourcemaps.NewStore(db),
+		Releases:            releases.NewStore(db),
+		Sessions:            sessions.NewStore(db),
+		APIKeys:             apiKeyStore,
+		Teams:               teams.NewStore(db),
+		Audit:               audit.NewStore(db),
+		Quotas:              quotaStore,
+		Invites:             invites.NewStore(db),
+		SSO:                 ssoProvider,
+		SavedViews:          savedviews.NewStore(db),
+		Logs:                logs.NewStore(db),
+		Feedback:            feedback.NewStore(db),
+		Traces:              traceStore,
+		TraceMetrics:        metricStore,
+		DisableTraceMetrics: cfg.DisableTraceMetrics,
+		Crons:               cronStore,
+		RepoLinks:           repoLinks,
+		Forwarding:          forwardingStore,
+		Relay:               relay,
+		Closer:              closer,
+		Metrics:             reg,
+		MCP:                 mcp.NewStore(db),
+		DB:                  db,
+		Logger:              logger,
+		PublicURL:           cfg.PublicURL,
+		SelfDSN:             cfg.SelfDSN,
+		CookieSecure:        cfg.CookieSecure,
+		TrustedProxies:      cfg.TrustedProxies,
+		Version:             version,
 
 		// Provider MFA trust is opt-in; unset keeps the previous SSO behavior.
 		OIDCTrustProviderMFA:     cfg.OIDCTrustProviderMFA,
@@ -387,6 +397,7 @@ func main() {
 	projectCleaner := projects.NewCleaner(db, logger)
 	go runWorker(ctx, "project cleaner", logger, func() { projectCleaner.Run(ctx) })
 	go runWorker(ctx, "cron store", logger, func() { cronStore.Run(ctx, 30*time.Second) })
+	go runWorker(ctx, "metric monitors", logger, func() { metricStore.Run(ctx, cfg.MetricMonitorSweep) })
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Addr,

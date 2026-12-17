@@ -25,6 +25,7 @@ import (
 	"github.com/philippdormann/splat/internal/projects"
 	"github.com/philippdormann/splat/internal/sentryprotocol"
 	"github.com/philippdormann/splat/internal/sessions"
+	"github.com/philippdormann/splat/internal/tracemetrics"
 	"github.com/philippdormann/splat/internal/traces"
 )
 
@@ -52,6 +53,7 @@ func newTestHandler(t testing.TB) (*Handler, *projects.Project) {
 		Notifications: notifications.NewStore(db, logger, "test-session-secret-32-bytes-minimum!!"),
 		Sessions:      sessions.NewStore(db),
 		Logs:          logs.NewStore(db),
+		TraceMetrics:  tracmetrics.NewStore(db),
 		Traces:        traces.NewStore(db),
 		Feedback:      feedback.NewStore(db),
 		Logger:        logger,
@@ -877,6 +879,80 @@ func TestEnvelopeSkipsMalformedLogAndSpanEntries(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Fatalf("missing %q in:\n%s", want, rec.Body.String())
 		}
+	}
+}
+
+func TestEnvelopeIngestsTraceMetrics(t *testing.T) {
+	h, p := newTestHandler(t)
+	reg := metrics.NewRegistry()
+	reg.CounterVec("splat_envelope_items_skipped_total", "Envelope items accepted but not stored, by item type.", []string{"type"})
+	h.Metrics = reg
+	srv := httptest.NewServer(mux(h))
+	defer srv.Close()
+
+	now := time.Now().UTC()
+	ts := float64(now.Unix())
+	payload := fmt.Sprintf(`{"version":2,"items":[
+		{"timestamp":%v,"trace_id":"5b8efff798038103d269b633813fc60c","span_id":"b0e6f15b45c36b12","name":"orders.created","value":1,"type":"counter","attributes":{"channel":{"value":"web","type":"string"},"sentry.environment":{"value":"staging","type":"string"},"sentry.release":{"value":"1.2.3","type":"string"}}},
+		{"timestamp":%v,"trace_id":"5b8efff798038103d269b633813fc60c","name":"bad.value","value":"one","type":"counter"},
+		null,
+		{"timestamp":%v,"trace_id":"5b8efff798038103d269b633813fc60c","name":"queue.depth","value":42,"unit":"ms","type":"gauge"}
+	]}`, ts, ts, ts)
+	item, _ := json.Marshal(map[string]any{
+		"type": "trace_metric", "content_type": "application/vnd.sentry.items.trace-metric+json",
+		"item_count": 4, "length": len(payload),
+	})
+	header, _ := json.Marshal(map[string]any{"event_id": "0123456789abcdef0123456789abcdef"})
+	body := []byte(strings.Join([]string{string(header), string(item), payload, ""}, "\n"))
+
+	post := func() {
+		t.Helper()
+		resp := postEnvelopeBody(t, srv.URL, p, []byte(body))
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d", resp.StatusCode)
+		}
+	}
+	post()
+	// A retried delivery stores nothing new (dedupe).
+	post()
+
+	q := tracmetrics.Query{
+		Identity: tracmetrics.Identity{Name: "orders.created", Type: "counter"},
+		Since:    now.Add(-time.Hour), Until: now.Add(time.Minute),
+	}
+	agg, err := h.TraceMetrics.Aggregates(p.ID, q, []string{"sum"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *agg.Rows[0].Values["sum"] != 1 {
+		t.Fatalf("counter sum = %v, want 1 despite retry", *agg.Rows[0].Values["sum"])
+	}
+	items, count, err := h.TraceMetrics.Samples(p.ID, q, "", 10, 0)
+	if err != nil || len(items) != 1 || count.Total != 1 {
+		t.Fatalf("samples = %v count=%+v err=%v", items, count, err)
+	}
+	if items[0].Environment != "staging" || items[0].Release != "1.2.3" || items[0].SpanID != "b0e6f15b45c36b12" {
+		t.Errorf("sample = %+v", items[0])
+	}
+	if !strings.Contains(items[0].Attributes, `"channel":"web"`) {
+		t.Errorf("attributes not flattened: %s", items[0].Attributes)
+	}
+
+	rec := httptest.NewRecorder()
+	reg.Handler()(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	// 2 malformed entries counted once (the retry's dedupe is not a skip,
+	// and its malformed entries are the same payload re-parsed).
+	if !strings.Contains(rec.Body.String(), `splat_envelope_items_skipped_total{type="trace_metric"} 4`) {
+		t.Fatalf("skipped counter missing/wrong in:\n%s", rec.Body.String())
+	}
+
+	// Disabled ingestion drops the item but still answers 200.
+	h.DisableTraceMetrics = true
+	post()
+	items, _, err = h.TraceMetrics.Samples(p.ID, q, "", 10, 0)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("after disabled post samples = %d err=%v, want still 1", len(items), err)
 	}
 }
 

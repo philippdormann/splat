@@ -41,6 +41,7 @@ import (
 	"github.com/philippdormann/splat/internal/sso"
 	"github.com/philippdormann/splat/internal/storage"
 	"github.com/philippdormann/splat/internal/teams"
+	"github.com/philippdormann/splat/internal/tracemetrics"
 	"github.com/philippdormann/splat/internal/traces"
 	"github.com/philippdormann/splat/internal/tracing"
 	"github.com/philippdormann/splat/web"
@@ -55,45 +56,49 @@ type IssueCloser interface {
 }
 
 type Server struct {
-	Auth           *auth.Store
-	Passkeys       *auth.PasskeyStore // nil disables WebAuthn endpoints
-	Projects       *projects.Store
-	Issues         *issues.Store
-	Events         *events.Store
-	Notifications  *notifications.Store
-	Dashboard      *dashboard.Store
-	Tracing        *tracing.Store
-	Retention      *retention.Sweeper
-	Storage        *storage.Store
-	SourceMaps     *sourcemaps.Store
-	Releases       *releases.Store // org-level release lifecycle; falls back to DB in New
-	APIKeys        *apikeys.Store
-	Sessions       *sessions.Store
-	Teams          *teams.Store
-	Audit          *audit.Store
-	Quotas         *quotas.Store
-	Invites        *invites.Store
-	Cleanup        *storage.CleanupJob
-	SSO            *sso.Provider // nil disables single sign-on
-	SavedViews     *savedviews.Store
-	Logs           *logs.Store
-	Feedback       *feedback.Store
-	Traces         *traces.Store
-	Crons          *crons.Store
-	RepoLinks      *repolink.Store
-	Forwarding     *forwarding.Store // per-project relay configuration
-	Relay          *forwarding.Relay // nil disables event forwarding
-	Closer         IssueCloser       // nil disables automatic external issue closure
-	Metrics        *metrics.Registry // nil disables /metrics
-	MCP            *mcp.Store        // nil disables assistant connections
-	DB             *database.DB
-	Logger         *slog.Logger
-	PublicURL      string
-	SelfDSN        string // DSN Splat reports its own errors to; empty disables self-reporting
-	CookieSecure   bool
-	TrustedProxies []netip.Prefix // sources allowed to assert X-Forwarded-For
-	Version        string
-	StartedAt      time.Time
+	Auth          *auth.Store
+	Passkeys      *auth.PasskeyStore // nil disables WebAuthn endpoints
+	Projects      *projects.Store
+	Issues        *issues.Store
+	Events        *events.Store
+	Notifications *notifications.Store
+	Dashboard     *dashboard.Store
+	Tracing       *tracing.Store
+	Retention     *retention.Sweeper
+	Storage       *storage.Store
+	SourceMaps    *sourcemaps.Store
+	Releases      *releases.Store // org-level release lifecycle; falls back to DB in New
+	APIKeys       *apikeys.Store
+	Sessions      *sessions.Store
+	Teams         *teams.Store
+	Audit         *audit.Store
+	Quotas        *quotas.Store
+	Invites       *invites.Store
+	Cleanup       *storage.CleanupJob
+	SSO           *sso.Provider // nil disables single sign-on
+	SavedViews    *savedviews.Store
+	Logs          *logs.Store
+	Feedback      *feedback.Store
+	Traces        *traces.Store
+	TraceMetrics  *tracmetrics.Store // application metrics + metric monitors
+	// DisableTraceMetrics stops ingestion of trace_metric samples
+	// (SPLAT_TRACE_METRICS_ENABLED=false); reads are unaffected.
+	DisableTraceMetrics bool
+	Crons               *crons.Store
+	RepoLinks           *repolink.Store
+	Forwarding          *forwarding.Store // per-project relay configuration
+	Relay               *forwarding.Relay // nil disables event forwarding
+	Closer              IssueCloser       // nil disables automatic external issue closure
+	Metrics             *metrics.Registry // nil disables /metrics
+	MCP                 *mcp.Store        // nil disables assistant connections
+	DB                  *database.DB
+	Logger              *slog.Logger
+	PublicURL           string
+	SelfDSN             string // DSN Splat reports its own errors to; empty disables self-reporting
+	CookieSecure        bool
+	TrustedProxies      []netip.Prefix // sources allowed to assert X-Forwarded-For
+	Version             string
+	StartedAt           time.Time
 
 	// OIDCTrustProviderMFA requires a local second factor after SSO unless
 	// the ID token asserts MFA. Off preserves the existing SSO bypass.
@@ -136,21 +141,23 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) routes() {
 	ingest := &ingestion.Handler{
-		Projects:      s.Projects,
-		Sessions:      s.Sessions,
-		APIKeys:       s.APIKeys,
-		Issues:        s.Issues,
-		Events:        s.Events,
-		Notifications: s.Notifications,
-		Logs:          s.Logs,
-		Traces:        s.Traces,
-		Crons:         s.Crons,
-		Feedback:      s.Feedback,
-		Quotas:        s.Quotas,
-		Forwarder:     s.Relay,
-		Metrics:       s.Metrics,
-		Logger:        s.Logger,
-		PublicURL:     s.PublicURL,
+		Projects:            s.Projects,
+		Sessions:            s.Sessions,
+		APIKeys:             s.APIKeys,
+		Issues:              s.Issues,
+		Events:              s.Events,
+		Notifications:       s.Notifications,
+		Logs:                s.Logs,
+		Traces:              s.Traces,
+		TraceMetrics:        s.TraceMetrics,
+		DisableTraceMetrics: s.DisableTraceMetrics,
+		Crons:               s.Crons,
+		Feedback:            s.Feedback,
+		Quotas:              s.Quotas,
+		Forwarder:           s.Relay,
+		Metrics:             s.Metrics,
+		Logger:              s.Logger,
+		PublicURL:           s.PublicURL,
 	}
 	s.ingest = ingest
 	limiter := newIPRateLimiter(50, 100)        // 50 req/s sustained, burst 100 - generous for a handful of app processes
@@ -188,6 +195,7 @@ func (s *Server) routes() {
 		m.Counter("splat_transactions_ingested_total", "Transactions stored via ingestion.")
 		m.Counter("splat_spans_ingested_total", "Streamed v2 spans stored via ingestion.")
 		m.Counter("splat_cron_checkins_ingested_total", "Monitor check-ins stored via ingestion.")
+		m.Counter("splat_trace_metrics_ingested_total", "Trace metric samples stored via ingestion.")
 		m.CounterVec("splat_envelope_items_skipped_total", "Envelope items accepted but not stored, by item type.", []string{"type"})
 		m.GaugeFunc("splat_db_events_total", "Rows in events.", func() float64 {
 			return countOr(s.DB, `SELECT COUNT(*) FROM events`)

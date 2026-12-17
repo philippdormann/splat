@@ -88,6 +88,16 @@ type Config struct {
 	// NPlusOneMaxSpans bounds how many spans of one transaction are inspected.
 	// Default 500, matching the traces store's own per-transaction cap.
 	NPlusOneMaxSpans int
+	// DisableTraceMetrics stops storing trace_metric (application
+	// metric) samples. Off by default so existing SDK traffic starts
+	// landing in the metrics views; reads of already-stored samples
+	// are unaffected. (Not SPLAT_METRICS: that name is the Prometheus
+	// endpoint switch.)
+	DisableTraceMetrics bool
+	// MetricMonitorSweep is how often metric monitors are evaluated.
+	// Default 1m; each monitor still only reads at its window's
+	// resolution (1m/5m/15m by window length).
+	MetricMonitorSweep time.Duration
 }
 
 func Load() (Config, error) {
@@ -119,6 +129,8 @@ func Load() (Config, error) {
 		OIDCAutoProvision:              getenvBoolEither(true, "SPLAT_OIDC_AUTO_PROVISION", "OIDC_AUTO_PROVISION"),
 		OIDCGroupProjects:              parseGroupProjects(getenvEither("", "SPLAT_OIDC_GROUP_PROJECTS", "OIDC_GROUP_PROJECTS")),
 		OIDCGroupsClaim:                getenvEither("groups", "SPLAT_OIDC_GROUPS_CLAIM", "OIDC_GROUPS_CLAIM"),
+		DisableTraceMetrics:            !getenvBool("SPLAT_TRACE_METRICS_ENABLED", true),
+		MetricMonitorSweep:             getenvDuration("SPLAT_METRIC_MONITOR_SWEEP", time.Minute),
 		NPlusOneEnabled:                getenvBool("SPLAT_N_PLUS_ONE_ENABLED", true),
 		NPlusOneMinQueries:             getenvPositiveInt("SPLAT_N_PLUS_ONE_MIN_QUERIES", 3),
 		NPlusOneMaxSpans:               getenvPositiveInt("SPLAT_N_PLUS_ONE_MAX_SPANS", 500),
