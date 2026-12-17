@@ -137,6 +137,14 @@ command.
   `trace_id` on an issue opens the real local trace (plus logs in that
   trace) instead of only linking out. Releases roll up events, sessions,
   and transactions alike.
+- **Application metrics** - counters, gauges and distributions from the
+  SDK metrics APIs (`trace_metric` items) are stored per project with
+  hourly rollups: a Metrics tab per project (overview against the
+  previous window, sparklines, last values), per-metric charts with
+  multi-aggregate overlays, attribute grouping/filtering, sortable
+  samples that open their trace context (errors, logs, spans, other
+  metrics), metric monitors that open/resolve ordinary issues, and
+  matching REST + MCP reads. See [Application metrics](#application-metrics).
 - **Performance view with query grouping** - project → Performance compares
   throughput and reliability with the preceding window of the same length,
   shows an additive endpoint time breakdown (DB / outgoing HTTP / app code,
@@ -321,6 +329,8 @@ All configuration is environment variables (see `internal/config/config.go`):
 | `SPLAT_COOKIE_SECURE` | `true` | set `false` for plaintext local HTTP dev only (an `https://` public URL does not change this) |
 | `SPLAT_TRUSTED_PROXIES` | - | comma-separated IPs/CIDRs of your reverse proxy; only these may assert the client IP via `X-Forwarded-For` (rate limiting + audit IPs). Unset, forwarding headers are ignored and the TCP peer is used - behind a proxy that is the proxy itself for every client |
 | `SPLAT_METRICS` | off | `1`/`true` exposes Prometheus metrics at `GET /metrics` |
+| `SPLAT_TRACE_METRICS_ENABLED` | `true` | set `false` to stop storing new `trace_metric` samples (reads still work); unrelated to `SPLAT_METRICS` above |
+| `SPLAT_METRIC_MONITOR_SWEEP` | `1m` | how often the metric-monitor evaluator ticks (each monitor still reads at its window's resolution: 1m/5m/15m) |
 | `SPLAT_SELF_DSN` | - | DSN Splat reports its own errors to (dogfooding): backend panics and 5xx responses plus uncaught dashboard errors; point it at a project on this instance, empty disables it |
 | `SPLAT_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 | `SPLAT_ALLOW_PRIVATE_FORWARDING` | `false` | allow project forwarding DSNs that resolve to loopback/private/link-local hosts (same SSRF guard as alert URLs) |
@@ -455,18 +465,24 @@ installs (Python, Node, Java), not just hand-crafted payloads - see
   page URL are stored per project and shown in the project overview's User
   feedback section.
 
-`log` and v2 `span` items are containers: if one entry in the batch is
-malformed, only that entry is dropped and the remaining entries are still
-ingested. Dropped entries are counted in
+- Application metrics (`trace_metric` items): counters, gauges and
+  distributions with typed attributes, unit, trace/span context and
+  environment/release from the SDK's default attributes. See
+  [Application metrics](#application-metrics).
+
+`log`, v2 `span` and `trace_metric` items are containers: if one entry
+in the batch is malformed, only that entry is dropped and the remaining
+entries are still ingested. Dropped entries are counted in
 `splat_envelope_items_skipped_total{type="log"}` /
-`splat_envelope_items_skipped_total{type="span"}` (when `SPLAT_METRICS=1`),
-so one bad SDK record cannot silently discard an entire flush. A
-structurally invalid whole item is still rejected.
+`splat_envelope_items_skipped_total{type="span"}` /
+`splat_envelope_items_skipped_total{type="trace_metric"}` (when
+`SPLAT_METRICS=1`), so one bad SDK record cannot silently discard an
+entire flush. A structurally invalid whole item is still rejected.
 
 **Explicitly not implemented** (accepted and silently dropped where the
 protocol allows it, so a real SDK never errors, but nothing is stored or
 shown for these):
-- Profiling, session replay, client reports, metrics, minidumps.
+- Profiling, session replay, client reports, minidumps.
   Transaction items *are* stored for the local
   per-trace view and log items *are* stored per project (see Logs and
   traces above) - the project overview aggregates stored transactions
@@ -641,6 +657,110 @@ trace store's cap) are inspected, and non-SQL spans such as cache or HTTP
 calls are ignored. Set `SPLAT_N_PLUS_ONE_ENABLED=false` to turn detection off
 without affecting trace ingestion or the project's N+1 list.
 
+## Application metrics
+
+SDKs send application metrics as `trace_metric` envelope items (batched,
+one sample per `Sentry.metrics.*` call). Splat stores every sample per
+project - value, timestamp, trace/span context, environment and release
+(from the `sentry.environment`/`sentry.release` default attributes),
+and the typed attributes flattened to plain JSON - plus hourly rollups
+updated at ingestion, so the overview and ungrouped charts never scan
+every sample of a 90-day window. Grouped, attribute-filtered and
+percentile reads scan the one metric's samples inside its window
+(index-bounded, capped at the newest 200,000 samples and flagged
+`sampled` past that).
+
+```js
+import * as Sentry from "@sentry/node";
+
+Sentry.metrics.count("orders.created", 1, { attributes: { channel: "web" } });
+Sentry.metrics.gauge("queue.depth", 42, { attributes: { queue: "renewals" } });
+Sentry.metrics.distribution("checkout.duration", 245.7, { unit: "millisecond" });
+```
+
+There is nothing to turn on (JS SDK 10.25+, Python 2.44+, Ruby 6.3+ send
+them; `Sentry.flush()` in scripts). Acceptance follows Relay: a name
+keeps letters, digits, `_` and `.` (other runs become one `_`), only
+known units survive (`millisecond`, `byte`, `percent`, ... - canonicalized,
+so `ms` reads as `millisecond`), and a metric without a usable
+name/type/numeric value or trace id is dropped on its own while the
+rest of the batch is kept (counted in
+`splat_envelope_items_skipped_total{type="trace_metric"}`). The wire
+format defines only `counter`, `gauge` and `distribution` - the older
+`set` type was removed from the spec, so such entries drop like other
+malformed ones. Name + type + unit together identify one metric.
+`sentry.client_sample_rate` weights samples the way Relay extrapolates
+them: sums, counts, averages and rates are weighted (`1/rate`), while
+min/max/last and percentiles read the samples as sent. Stored samples
+are capped at 1,000 per envelope item, retried envelopes dedupe by
+payload hash, and ingestion never fails because of metrics.
+`SPLAT_TRACE_METRICS_ENABLED=false` stops storing new samples (the
+items are counted as skipped instead); reads keep working.
+
+| Type | Aggregates (`aggregate=`; default first) |
+|---|---|
+| `counter` | `sum`, `per_second`, `per_minute` (of the sum) |
+| `gauge` | `avg`, `last`, `min`, `max`, `sum`, `count`, `per_second`, `per_minute` (rates of the sample count) |
+| `distribution` | `p95`, `p50`, `p75`, `p90`, `p99`, `avg`, `sum`, `min`, `max`, `count`, `per_second`, `per_minute` |
+
+Percentiles interpolate linearly between the two surrounding samples.
+Up to five aggregates can share one chart (`aggregate=p50,p95,p99`).
+Project → Metrics opens on an overview (metrics/samples/sample-rate
+against the previous window, samples by type, most active metrics)
+and a searchable list with sparklines and last values; a metric page
+adds the chart, attribute grouping (`group_by=`), the Logs attribute
+filter syntax (`attributes=carrier:dhl status>=400`), environment
+narrowing, whole-window figures, a per-group table, and sortable
+samples. Opening a sample shows what else its trace holds: errors,
+logs, spans and other metrics recorded in the same trace (trace detail
+pages likewise list their metrics). Filters persist in the browser and
+can be saved as a project-bound saved view (the `metrics` scope).
+Periods are `1h`, `6h`, `12h`, `24h`/`1d`, `7d`, `14d`, `30d`, `90d`
+(default `24h`; empty sum/count/rate buckets read `0`, other empty
+buckets are chart gaps).
+
+**Metric monitors** watch one metric aggregate over a window (5m-1d):
+`p95 of checkout.duration above 1500 over the last 15 minutes`, say.
+Create them from a metric page (filters prefilled), the Metrics tab,
+or the REST API - creation needs an instance admin, like alert rules;
+anyone who can read the project's logs can read its metrics and
+monitors. Crossing the threshold opens an ordinary issue titled
+`Metric monitor: <name>` through the normal notification rules (mute/
+ignore suppression and per-issue cooldowns included); coming back
+resolves it, and the next breach reopens it as a regression. A manual
+resolve while the metric is still breaching does not stick. Monitors
+read at their window's resolution (every minute under 30m, then every
+5m, then every 15m; tick `SPLAT_METRIC_MONITOR_SWEEP`). A window with
+no samples reads `0` for sum/count/rates and leaves the monitor
+unchanged for other aggregates. Editing a monitor's rule resets it
+and resolves its issue; deleting it resolves the issue too. Monitor
+writes are REST/UI-only for now: the admin bar does not fit the MCP
+write-scope model, so MCP reads metrics but does not manage monitors.
+
+**API** (session or API-key auth, project-grant scoping identical to
+logs/traces - ungranted projects are `404`, viewers read-only):
+
+| Endpoint | Returns |
+|---|---|
+| `GET /api/v1/projects/{id}/metrics` | Each metric with type, unit, sample count, last value/seen and a 24-bucket sparkline |
+| `GET /api/v1/projects/{id}/metrics/overview` | Window figures vs the previous window, samples per bucket by type, per-metric trends |
+| `GET /api/v1/projects/{id}/metrics/timeseries` | One metric's aggregates per bucket, one series per aggregate/group |
+| `GET /api/v1/projects/{id}/metrics/aggregates` | One metric's aggregates over the whole window, one row per group |
+| `GET /api/v1/projects/{id}/metrics/samples` | One metric's samples (`sort=-timestamp\|timestamp\|-value\|value`, capped `total_count` like traces) |
+| `GET /api/v1/projects/{id}/metrics/samples/{sampleId}` | One sample plus its trace's errors, logs, spans and other metrics |
+| `GET /api/v1/projects/{id}/metrics/attributes` | Attribute keys (with counts) and environments of a metric |
+| `GET/POST /api/v1/projects/{id}/metric-monitors`, `GET/PUT/DELETE .../{monitorId}` | Metric monitors (writes are instance-admin) |
+
+Metric reads take `name`, `type` and `unit` (exact; omit `unit` or pass
+`any_unit=true` for any unit), `aggregate`, `group_by`, `attributes`,
+`environment`, `period`, plus `sort`/`limit`/`offset` on samples. MCP
+mirrors the reads as `list_project_metrics`, `get_metrics_overview`,
+`get_metric_timeseries`, `get_metric_aggregates`, `list_metric_samples`
+and `get_metric_sample`, respecting the caller's project grants.
+Samples age out under the Storage metrics window (90 days by default,
+per-project overridable) together with their rollups; monitor rows
+never age out.
+
 ## Retention
 
 Each project has a `retention_days` setting (default `0` = keep events
@@ -652,9 +772,9 @@ separate table and are never deleted by retention** - only the individual
 event rows backing them age out.
 
 On top of that, Settings → Storage carries instance-wide cleanup windows
-per data kind (events, transactions, logs, source maps by last use,
+per data kind (events, transactions, logs, metrics, source maps by last use,
 cron check-ins - in days, with per-project overrides; source maps default
-to kept forever, check-ins to 90 days): the Storage page shows row counts per age bucket and per
+to kept forever, check-ins and metrics to 90 days): the Storage page shows row counts per age bucket and per
 project, previews exactly what a window would delete
 (`POST /api/v1/storage/retention/preview`), and can run a cleanup
 immediately in the background (`POST /api/v1/storage/retention/run`, status

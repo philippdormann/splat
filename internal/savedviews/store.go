@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	ScopeIssues = "issues"
-	ScopeLogs   = "logs"
+	ScopeIssues  = "issues"
+	ScopeLogs    = "logs"
 	ScopeMetrics = "metrics"
 
 	maxNameLen       = 80
@@ -48,7 +48,9 @@ type View struct {
 	UpdatedAt time.Time
 }
 
-func ValidScope(scope string) bool { return scope == ScopeIssues || scope == ScopeLogs || scope == ScopeMetrics }
+func ValidScope(scope string) bool {
+	return scope == ScopeIssues || scope == ScopeLogs || scope == ScopeMetrics
+}
 
 type Store struct{ db *database.DB }
 
