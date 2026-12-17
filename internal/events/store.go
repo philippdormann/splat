@@ -33,6 +33,9 @@ type Event struct {
 	SDKJSON         string
 	RequestJSON     string
 	ContextsJSON    string
+	// TraceID is contexts.trace.trace_id at ingestion ('' when the SDK
+	// sent none, and for rows stored before the column existed).
+	TraceID string
 }
 
 var ErrNotFound = errors.New("event not found")
@@ -49,11 +52,11 @@ func (s *Store) Insert(e *Event) error {
 	_, err := s.db.Exec(`
 		INSERT INTO events (event_id, issue_id, project_id, environment, release, timestamp, message,
 			exception_type, exception_value, culprit, transaction_name, stacktrace_json, tags_json, extra_json,
-			breadcrumbs_json, user_json, sdk_json, request_json, contexts_json)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			breadcrumbs_json, user_json, sdk_json, request_json, contexts_json, trace_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.EventID, e.IssueID, e.ProjectID, e.Environment, e.Release, e.Timestamp.UTC().Format(time.RFC3339Nano), e.Message,
 		e.ExceptionType, e.ExceptionValue, e.Culprit, e.TransactionName, stacktraceJSON, e.TagsJSON, e.ExtraJSON,
-		e.BreadcrumbsJSON, e.UserJSON, e.SDKJSON, e.RequestJSON, e.ContextsJSON)
+		e.BreadcrumbsJSON, e.UserJSON, e.SDKJSON, e.RequestJSON, e.ContextsJSON, e.TraceID)
 	if err != nil {
 		return fmt.Errorf("insert event: %w", err)
 	}
@@ -62,14 +65,14 @@ func (s *Store) Insert(e *Event) error {
 
 const selectCols = `event_id, issue_id, project_id, environment, release, timestamp, received_at, message,
 	exception_type, exception_value, culprit, transaction_name, stacktrace_json, tags_json, extra_json,
-	breadcrumbs_json, user_json, sdk_json, request_json, contexts_json`
+	breadcrumbs_json, user_json, sdk_json, request_json, contexts_json, trace_id`
 
 func scan(row interface{ Scan(...any) error }) (*Event, error) {
 	var e Event
 	var ts, recv string
 	if err := row.Scan(&e.EventID, &e.IssueID, &e.ProjectID, &e.Environment, &e.Release, &ts, &recv, &e.Message,
 		&e.ExceptionType, &e.ExceptionValue, &e.Culprit, &e.TransactionName, &e.StacktraceJSON, &e.TagsJSON, &e.ExtraJSON,
-		&e.BreadcrumbsJSON, &e.UserJSON, &e.SDKJSON, &e.RequestJSON, &e.ContextsJSON); err != nil {
+		&e.BreadcrumbsJSON, &e.UserJSON, &e.SDKJSON, &e.RequestJSON, &e.ContextsJSON, &e.TraceID); err != nil {
 		return nil, err
 	}
 	e.Timestamp, _ = time.Parse(time.RFC3339Nano, ts)
@@ -158,6 +161,47 @@ func (s *Store) ListByIssueMeta(issueID int64, limit, offset int) ([]*Event, err
 		out = append(out, &e)
 	}
 	return out, rows.Err()
+}
+
+// TraceEvent is one error event of a trace, for sample drill-downs.
+type TraceEvent struct {
+	EventID     string
+	IssueID     int64
+	Title       string
+	Level       string
+	Environment string
+	Timestamp   time.Time
+}
+
+// ListByTrace returns the newest errors sent inside one trace of a
+// project, plus the exact match count up to cap+1 probing done by the
+// caller-visible Total (capped like the trace lists). Only events
+// stored since the trace_id column existed are found.
+func (s *Store) ListByTrace(projectID int64, traceID string, limit int) ([]TraceEvent, int64, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	var total int64
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM (SELECT 1 FROM events WHERE project_id = ? AND trace_id = ? LIMIT 1001)`, projectID, traceID).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.db.Query(`SELECT event_id, issue_id, message, timestamp FROM events
+		WHERE project_id = ? AND trace_id = ? ORDER BY timestamp DESC, event_id DESC LIMIT ?`, projectID, traceID, limit)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []TraceEvent{}
+	for rows.Next() {
+		var e TraceEvent
+		var ts string
+		if err := rows.Scan(&e.EventID, &e.IssueID, &e.Title, &ts); err != nil {
+			return nil, 0, err
+		}
+		e.Timestamp, _ = time.Parse(time.RFC3339Nano, ts)
+		out = append(out, e)
+	}
+	return out, total, rows.Err()
 }
 
 // LatestID returns only the most recent event's id for an issue.

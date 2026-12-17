@@ -169,6 +169,10 @@ func normalizeTraceMetric(m *TraceMetric) bool {
 	return true
 }
 
+// NormalizeMetricName applies Relay's metric-name sanitization: every
+// run of characters outside [a-zA-Z0-9_.] becomes one '_'.
+func NormalizeMetricName(name string) string { return normalizeMetricName(name) }
+
 func normalizeMetricName(name string) string {
 	var b strings.Builder
 	b.Grow(len(name))

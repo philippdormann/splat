@@ -419,6 +419,14 @@ func attrConditions(expr string, isPg bool) ([]string, []any, error) {
 	return where, args, nil
 }
 
+// AttrConditions parses an attribute filter expression into SQL
+// fragments and args against a table whose JSON column is named
+// attributes_json (logs and trace metrics share the column name and the
+// filter syntax). Exported for the metrics store.
+func AttrConditions(expr string, isPg bool) ([]string, []any, error) {
+	return attrConditions(expr, isPg)
+}
+
 func (s *Store) List(projectID int64, f Filter) ([]Entry, error) {
 	where := "WHERE project_id = ?"
 	args := []any{projectID}

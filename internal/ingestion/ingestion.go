@@ -555,7 +555,8 @@ func (h *Handler) ingestEvent(ctx context.Context, project *projects.Project, ev
 		h.Logger.Error("issue upsert failed", "error", err, "project", project.Slug)
 		return nil
 	}
-	if traceID := traceIDFromEventContexts(ev.Contexts); traceID != "" {
+	traceID := traceIDFromEventContexts(ev.Contexts)
+	if traceID != "" {
 		if err := h.Issues.SetLatestTraceID(result.Issue.ID, traceID); err != nil {
 			h.Logger.Error("issue trace id update failed", "error", err, "project", project.Slug)
 		}
@@ -583,6 +584,7 @@ func (h *Handler) ingestEvent(ctx context.Context, project *projects.Project, ev
 		SDKJSON:         orEmptyObject(ev.SDK),
 		RequestJSON:     orEmptyObject(ev.Request),
 		ContextsJSON:    orEmptyObject(ev.Contexts),
+		TraceID:         sentryprotocol.Clamp(traceID, sentryprotocol.MaxTraceID),
 	}
 	if err := h.Events.Insert(record); err != nil {
 		h.Logger.Error("event insert failed", "error", err, "project", project.Slug)
