@@ -162,7 +162,13 @@ func (s *Store) UpsertSession(projectID int64, raw []byte) error {
 	return err
 }
 
-// AddAggregates folds one "sessions" envelope item into per-day buckets.
+// AddAggregates folds one "sessions" envelope item into per-minute
+// buckets. SDKs group aggregate sessions by their started timestamp
+// rounded down to the minute, so keeping that resolution (instead of
+// truncating to the day) lets the health chart bucket aggregates by
+// hour for short windows. Rows written before this change hold a bare
+// YYYY-MM-DD day in the same column; those still feed whole-window
+// totals and daily timeseries points.
 func (s *Store) AddAggregates(projectID int64, raw []byte) error {
 	var p aggregatesPayload
 	if err := json.Unmarshal(raw, &p); err != nil {
@@ -179,7 +185,7 @@ func (s *Store) AddAggregates(projectID int64, raw []byte) error {
 		if env == "" {
 			env = defEnv
 		}
-		day := bucketDay(b.Started)
+		day := bucketMinute(b.Started)
 		// Unhandled sessions survived, so they belong in errored, not crashed.
 		errored := b.Errored + b.Unhandled
 		_, err := s.db.Exec(`
@@ -198,16 +204,17 @@ func (s *Store) AddAggregates(projectID int64, raw []byte) error {
 	return nil
 }
 
-// bucketDay reduces an aggregate start timestamp to its UTC calendar day.
-// Unparseable input lands in today's bucket rather than being dropped.
-func bucketDay(ts string) string {
-	if t, err := time.Parse(time.RFC3339, ts); err == nil {
-		return t.UTC().Format("2006-01-02")
+// bucketMinute reduces an aggregate start timestamp to its UTC minute
+// bucket ("YYYY-MM-DDTHH:MM"), the grouping SDKs send. Unparseable
+// input lands in the current minute's bucket rather than being dropped.
+func bucketMinute(ts string) string {
+	if t, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+		return t.UTC().Format("2006-01-02T15:04")
 	}
 	if t, err := time.Parse("2006-01-02T15:04:05", strings.TrimSuffix(ts, "Z")); err == nil {
-		return t.Format("2006-01-02")
+		return t.Format("2006-01-02T15:04")
 	}
-	return time.Now().UTC().Format("2006-01-02")
+	return time.Now().UTC().Format("2006-01-02T15:04")
 }
 
 // CrashFree aggregates release health over the window. Release "" means
@@ -280,43 +287,75 @@ type HealthPoint struct {
 	Crashed int64  `json:"crashed"`
 }
 
-// HealthTimeseries buckets individual sessions by start day plus aggregate
-// buckets by their day. Buckets use the same day granularity as the
-// aggregates table, which keeps both sources comparable.
+// HealthTimeseries buckets individual sessions by start time plus
+// aggregate buckets by their bucket time. Windows up to two days use
+// hourly buckets ("YYYY-MM-DD HH:00", like the dashboard volume
+// charts); longer windows use daily buckets ("YYYY-MM-DD"). Daily
+// buckets for a 24h window produced just two points - a full day and
+// the current partial day - which charted as a straight cliff.
+//
+// Aggregate rows stored before per-minute buckets landed hold a bare
+// day ("YYYY-MM-DD") with no intra-day placement; hourly mode skips
+// them (whole-window totals in CrashFree still count them).
 func (s *Store) HealthTimeseries(projectID int64, since time.Time) ([]HealthPoint, error) {
+	hourly := time.Since(since) <= 2*24*time.Hour
+
+	// label maps a raw "YYYY-MM-DDTHH:MM:SS..." prefix to the chart
+	// bucket for the window grain. The second result is false for
+	// day-only buckets in hourly mode.
+	label := func(raw string) (string, bool) {
+		switch {
+		case len(raw) >= 13:
+			if hourly {
+				return raw[:10] + " " + raw[11:13] + ":00", true
+			}
+			return raw[:10], true
+		case len(raw) == 10 && !hourly:
+			return raw, true
+		case len(raw) == 10:
+			return "", false
+		default:
+			// Missing started timestamp: attribute to the window's
+			// first bucket, as before.
+			if hourly {
+				return since.UTC().Format("2006-01-02 15:00"), true
+			}
+			return since.UTC().Format("2006-01-02"), true
+		}
+	}
+
 	byBucket := map[string]*HealthPoint{}
-	var order []string
-	add := func(bucket string, healthy, crashed int64) {
-		p, ok := byBucket[bucket]
+	add := func(raw string, healthy, crashed int64) {
+		bucket, ok := label(raw)
 		if !ok {
+			return
+		}
+		p := byBucket[bucket]
+		if p == nil {
 			p = &HealthPoint{Bucket: bucket}
 			byBucket[bucket] = p
-			order = append(order, bucket)
 		}
 		p.Healthy += healthy
 		p.Crashed += crashed
 	}
 
 	rows, err := s.db.Query(`
-		SELECT substr(started, 1, 10) AS day, COUNT(*),
+		SELECT substr(started, 1, 13) AS bucket, COUNT(*),
 			SUM(CASE WHEN `+erroredExpr+` THEN 1 ELSE 0 END),
 			SUM(CASE WHEN `+fatalExpr+` THEN 1 ELSE 0 END)
 		FROM sdk_sessions WHERE project_id = ? AND updated_at >= ?
-		GROUP BY day ORDER BY day`, projectID, strutil.FormatTime(since))
+		GROUP BY bucket ORDER BY bucket`, projectID, strutil.FormatTime(since))
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
-		var day string
+		var bucket string
 		var total, errored, fatal sql.NullInt64
-		if err := rows.Scan(&day, &total, &errored, &fatal); err != nil {
+		if err := rows.Scan(&bucket, &total, &errored, &fatal); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		if day == "" {
-			day = since.UTC().Format("2006-01-02")
-		}
-		add(day, healthyCount(total.Int64, errored.Int64), fatal.Int64)
+		add(bucket, healthyCount(total.Int64, errored.Int64), fatal.Int64)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -327,30 +366,37 @@ func (s *Store) HealthTimeseries(projectID int64, since time.Time) ([]HealthPoin
 	// fatal ones to get the full errored tally, but never count them as
 	// healthy.
 	brows, err := s.db.Query(`
-		SELECT day,
+		SELECT substr(day, 1, 13) AS bucket,
 			SUM(exited + errored + crashed + abnormal),
 			SUM(errored + crashed + abnormal),
 			SUM(crashed + abnormal)
 		FROM sdk_session_buckets WHERE project_id = ? AND day >= ?
-		GROUP BY day ORDER BY day`, projectID, since.UTC().Format("2006-01-02"))
+		GROUP BY bucket ORDER BY bucket`, projectID, since.UTC().Format("2006-01-02"))
 	if err != nil {
 		return nil, err
 	}
 	defer brows.Close()
 	for brows.Next() {
-		var day string
+		var bucket string
 		var total, errored, fatal sql.NullInt64
-		if err := brows.Scan(&day, &total, &errored, &fatal); err != nil {
+		if err := brows.Scan(&bucket, &total, &errored, &fatal); err != nil {
 			return nil, err
 		}
-		add(day, healthyCount(total.Int64, errored.Int64), fatal.Int64)
+		add(bucket, healthyCount(total.Int64, errored.Int64), fatal.Int64)
 	}
 	if err := brows.Err(); err != nil {
 		return nil, err
 	}
 
-	out := make([]HealthPoint, 0, len(order))
-	for _, b := range order {
+	// Both sources merge into one map; sort so the chart runs in
+	// chronological order regardless of which source reported first.
+	labels := make([]string, 0, len(byBucket))
+	for b := range byBucket {
+		labels = append(labels, b)
+	}
+	sort.Strings(labels)
+	out := make([]HealthPoint, 0, len(labels))
+	for _, b := range labels {
 		out = append(out, *byBucket[b])
 	}
 	return out, nil

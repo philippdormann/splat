@@ -229,6 +229,68 @@ func TestHealthTimeseriesAndReleases(t *testing.T) {
 	}
 }
 
+func TestHealthTimeseriesHourlyBuckets(t *testing.T) {
+	s, pid := setup(t)
+	now := time.Now().UTC().Truncate(time.Hour)
+	h1 := now.Add(-2 * time.Hour)
+	h2 := now.Add(-1 * time.Hour)
+	at := func(h time.Time, min int) string {
+		return h.Add(time.Duration(min) * time.Minute).Format(time.RFC3339)
+	}
+	updates := []string{
+		`{"sid":"a","did":"u1","started":"` + at(h1, 10) + `","status":"ok"}`,
+		`{"sid":"b","did":"u2","started":"` + at(h1, 40) + `","status":"crashed"}`,
+		`{"sid":"c","did":"u1","started":"` + at(h2, 5) + `","status":"ok"}`,
+	}
+	for _, u := range updates {
+		if err := s.UpsertSession(pid, []byte(u)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Two minute buckets inside h1 merge into one hourly point.
+	body := `{"aggregates":[
+		{"started":"` + at(h1, 5) + `","exited":3},
+		{"started":"` + at(h1, 50) + `","exited":2,"crashed":1}
+	]}`
+	if err := s.AddAggregates(pid, []byte(body)); err != nil {
+		t.Fatal(err)
+	}
+	// A pre-change day-only aggregate row has no intra-day placement:
+	// hourly mode skips it, whole-window totals still count it.
+	legacyDay := h2.Format("2006-01-02")
+	if _, err := s.db.Exec(`INSERT INTO sdk_session_buckets (day, project_id, exited) VALUES (?, ?, 7)`, legacyDay, pid); err != nil {
+		t.Fatal(err)
+	}
+
+	since := now.Add(-24 * time.Hour)
+	pts, err := s.HealthTimeseries(pid, since)
+	if err != nil {
+		t.Fatalf("timeseries: %v", err)
+	}
+	// h1: 1 healthy + 1 crashed individual, +5 exited / 1 crashed aggregate.
+	want := []HealthPoint{
+		{Bucket: h1.Format("2006-01-02 15:00"), Healthy: 6, Crashed: 2},
+		{Bucket: h2.Format("2006-01-02 15:00"), Healthy: 1, Crashed: 0},
+	}
+	if len(pts) != len(want) {
+		t.Fatalf("points = %+v, want %+v", pts, want)
+	}
+	for i := range want {
+		if pts[i] != want[i] {
+			t.Fatalf("points = %+v, want %+v", pts, want)
+		}
+	}
+
+	sum, err := s.CrashFree(pid, "", since)
+	if err != nil {
+		t.Fatalf("crashfree: %v", err)
+	}
+	// 3 individual + 6 aggregate + 7 legacy = 16 sessions, 2 crashed.
+	if sum.TotalSessions != 16 {
+		t.Fatalf("total sessions = %d, want 16", sum.TotalSessions)
+	}
+}
+
 func TestReleaseEnvironmentsGroupsEventsAndSessions(t *testing.T) {
 	db, err := database.Open(filepath.Join(t.TempDir(), "env.db"))
 	if err != nil {
