@@ -265,6 +265,7 @@
                   ]}
                   seriesLayout="stack"
                   legend
+                  props={{ xAxis: { format: (d: string) => d.slice(5) } }}
                 >
                   {#snippet tooltip()}
                     <Chart.Tooltip labelKey="bucket" />
@@ -311,9 +312,11 @@
               {#if latency.byName.length}
                 <div class="mt-3 divide-y divide-border border-t border-border">
                   {#each latency.byName as row}
-                    <div class="flex items-center justify-between gap-3 py-1.5 text-xs">
-                      <span class="min-w-0 truncate font-medium">{row.name || "(unlabeled transaction)"}</span>
-                      <span class="shrink-0 tabular-nums text-muted-foreground">{row.count.toLocaleString()} · p50 {fmtDuration(row.p50)} · p95 {fmtDuration(row.p95)}</span>
+                    <!-- Stacked: this card is a quarter of the row wide, so a
+                         name + stats flex row overflowed and hid the name. -->
+                    <div class="py-1.5 text-xs">
+                      <span class="block truncate font-medium" title={row.name || "(unlabeled transaction)"}>{row.name || "(unlabeled transaction)"}</span>
+                      <span class="block tabular-nums text-muted-foreground">{row.count.toLocaleString()} · p50 {fmtDuration(row.p50)} · p95 {fmtDuration(row.p95)}</span>
                     </div>
                   {/each}
                 </div>
