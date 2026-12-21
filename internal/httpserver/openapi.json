@@ -447,6 +447,18 @@
                   }
                 }
               },
+              "resolvedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "When the issue entered its current resolved state, or null when not resolved (or resolved before this was tracked)."
+              },
+              "resolvedBy": {
+                "type": "string",
+                "description": "Who resolved it (username, api-key:<name>, or system), or empty when unknown."
+              },
               "eventCount": {
                 "type": "integer"
               },

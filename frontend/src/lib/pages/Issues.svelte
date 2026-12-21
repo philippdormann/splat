@@ -643,6 +643,7 @@
               />
             </Table.Head>
             <Table.Head scope="col">Issue</Table.Head>
+            <Table.Head scope="col" class="hidden w-28 md:table-cell">Status</Table.Head>
             <Table.Head scope="col" class="hidden w-24 text-right lg:table-cell">Trend</Table.Head>
             <Table.Head scope="col" class="w-20 text-right">Events</Table.Head>
             <Table.Head scope="col" class="w-28 text-right">Last seen</Table.Head>
@@ -674,7 +675,7 @@
                     <span class="min-w-0">
                       <span class="block truncate font-medium hover:underline" title={i.title}>{i.title}</span>
                       <span class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                        <StatusBadge status={i.status} />
+                        <span class="md:hidden"><StatusBadge status={i.status} /></span>
                         <span>{i.projectName}</span>
                         {#if i.environment}<span>{i.environment}</span>{/if}
                         <span>open <DateTime iso={i.firstSeen} relative /></span>
@@ -704,6 +705,9 @@
                     {/if}
                   </span>
                 </span>
+              </Table.Cell>
+              <Table.Cell class="hidden md:table-cell">
+                <StatusBadge status={i.status} />
               </Table.Cell>
               <Table.Cell class="hidden lg:table-cell">
                 {#if i.sparkline?.length}

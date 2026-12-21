@@ -301,7 +301,7 @@ func (s *Store) resolveMonitorIssue(issueID int64) {
 	if s.alerts.Issues == nil || issueID == 0 {
 		return
 	}
-	if err := s.alerts.Issues.SetStatus(issueID, issues.StatusResolved); err != nil && s.alerts.Logger != nil {
+	if err := s.alerts.Issues.SetStatusBy(issueID, issues.StatusResolved, "system"); err != nil && s.alerts.Logger != nil {
 		s.alerts.Logger.Error("metric monitor issue resolve failed", "error", err, "issue", issueID)
 	}
 }

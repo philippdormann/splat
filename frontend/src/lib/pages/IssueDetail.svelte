@@ -510,6 +510,10 @@
           <StatusBadge status={data.issue.status} />
           {#if data.issue.reopenedCount > 0}<span class="text-xs text-muted-foreground" title="Times a new occurrence flipped this issue back to unresolved">reopened {data.issue.reopenedCount}×</span>{/if}
           {#if data.issue.status === "muted"}<span class="text-xs text-muted-foreground">{data.issue.mutedUntilCount > 0 ? `${data.issue.mutedUntilCount} appearance${data.issue.mutedUntilCount === 1 ? "" : "s"} left` : formatMutedUntil(data.issue.mutedUntil, $clock24h)}</span>{/if}
+          {#if data.issue.status === "resolved" && data.issue.resolvedAt}
+            {@const resolvedAt = data.issue.resolvedAt}
+            <span class="text-xs text-muted-foreground">resolved <DateTime iso={resolvedAt} relative />{#if data.issue.resolvedBy} by {data.issue.resolvedBy}{/if}</span>
+          {/if}
           {#if data.issue.status === "resolved" && data.issue.statusDetails.inRelease}<span class="text-xs text-muted-foreground" title="Reopens only if the bug appears in this release or a later one">pinned to {data.issue.statusDetails.inRelease}</span>{/if}          <span class="text-xs text-muted-foreground"><button class="text-link hover:underline" on:click={() => projectPath && navigate(projectPath)}>{data.project.name}</button> · {data.issue.environment} · {data.issue.eventCount} events</span>
         </div>
         <h1 class="mt-2 text-2xl font-semibold tracking-tight">{data.issue.title}</h1>

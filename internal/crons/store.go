@@ -692,7 +692,7 @@ func (s *Store) resolveIssue(id int64) {
 	if s.alerts.Issues == nil || id == 0 {
 		return
 	}
-	if err := s.alerts.Issues.SetStatus(id, issues.StatusResolved); err != nil && s.alerts.Logger != nil {
+	if err := s.alerts.Issues.SetStatusBy(id, issues.StatusResolved, "system"); err != nil && s.alerts.Logger != nil {
 		s.alerts.Logger.Error("cron issue resolve failed", "error", err, "issue", id)
 	}
 }

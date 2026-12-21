@@ -892,6 +892,8 @@ export interface IssueDetail {
     mutedUntil: string | null;
     mutedUntilCount: number;
     statusDetails: StatusDetails;
+    resolvedAt: string | null;
+    resolvedBy: string;
     reopenedCount: number;
     eventCount: number;
     userCount: number;

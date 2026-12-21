@@ -14,11 +14,13 @@ import (
 // internal/audit). Recording never blocks the action: failures are
 // logged server-side and the request continues.
 
-// audit records an action by the session owner, falling back to the
-// Bearer credential when no session resolves (API keys and assistant
-// tokens have no session cookie). Anonymous only when neither resolves,
-// e.g. a rejected request.
-func (s *Server) audit(r *http.Request, action, entityType, entityID, detail string) {
+// actorIdentity resolves the caller of a request to a user id (0 for API
+// keys, which have no user row) and a denormalized display name: the
+// session owner's username, falling back to the Bearer credential when no
+// session resolves (API keys and assistant tokens have no session
+// cookie). Anonymous only when neither resolves, e.g. a rejected
+// request.
+func (s *Server) actorIdentity(r *http.Request) (int64, string) {
 	var userID int64
 	var username string
 	if token := auth.SessionTokenFromRequest(r); token != "" {
@@ -31,8 +33,6 @@ func (s *Server) audit(r *http.Request, action, entityType, entityID, detail str
 		a := s.authenticateBearer(r)
 		switch {
 		case a.key != nil:
-			// Automation keys have no user row, so they are named in
-			// the denormalized username column instead.
 			username = "api-key:" + a.key.Name
 		case a.mcp && a.userID != 0:
 			userID = a.userID
@@ -44,6 +44,22 @@ func (s *Server) audit(r *http.Request, action, entityType, entityID, detail str
 			}
 		}
 	}
+	return userID, username
+}
+
+// actorName is the display-name half of actorIdentity, for recording who
+// performed an action on the entity itself (e.g. an issue's resolvedBy).
+func (s *Server) actorName(r *http.Request) string {
+	_, name := s.actorIdentity(r)
+	return name
+}
+
+// audit records an action by the session owner, falling back to the
+// Bearer credential when no session resolves (API keys and assistant
+// tokens have no session cookie). Anonymous only when neither resolves,
+// e.g. a rejected request.
+func (s *Server) audit(r *http.Request, action, entityType, entityID, detail string) {
+	userID, username := s.actorIdentity(r)
 	s.auditAs(userID, username, s.clientIP(r), action, entityType, entityID, detail)
 }
 

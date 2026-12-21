@@ -769,7 +769,7 @@ func (s *Server) apiIssueSetStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if status == issues.StatusResolved && (input.StatusDetails.InNextRelease || input.StatusDetails.InRelease != "") {
-		if err := s.Issues.ResolveInRelease(id, input.StatusDetails.InRelease); err != nil {
+		if err := s.Issues.ResolveInReleaseBy(id, input.StatusDetails.InRelease, s.actorName(r)); err != nil {
 			s.Logger.Error("resolve issue in release", "error", err)
 		} else {
 			s.enqueueClose(id)
@@ -797,7 +797,7 @@ func (s *Server) apiIssueSetStatus(w http.ResponseWriter, r *http.Request) {
 		s.writeIssueStatusOK(w, id)
 		return
 	}
-	if err := s.Issues.SetStatus(id, status); err != nil {
+	if err := s.Issues.SetStatusBy(id, status, s.actorName(r)); err != nil {
 		s.Logger.Error("set issue status", "error", err)
 	} else if status == issues.StatusResolved {
 		s.enqueueClose(id)
@@ -814,7 +814,18 @@ func issueSummaryJSON(iss *issues.Issue) map[string]any {
 		"id":            iss.ID,
 		"status":        string(iss.Status),
 		"statusDetails": statusDetailsJSON(iss),
+		"resolvedAt":    resolvedAtJSON(iss),
+		"resolvedBy":    iss.ResolvedBy,
 	}
+}
+
+// resolvedAtJSON renders the resolve timestamp, or null when the issue
+// is not (or not yet known to be) resolved.
+func resolvedAtJSON(iss *issues.Issue) any {
+	if iss.ResolvedAt.IsZero() {
+		return nil
+	}
+	return iss.ResolvedAt
 }
 
 // statusDetailsJSON renders an issue's Sentry-style resolution details.
@@ -974,7 +985,7 @@ func (s *Server) apiIssuesBulk(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if status == issues.StatusResolved && (input.StatusDetails.InNextRelease || input.StatusDetails.InRelease != "") {
-		if err := s.Issues.BulkResolveInRelease(input.IDs, input.StatusDetails.InRelease); err != nil {
+		if err := s.Issues.BulkResolveInReleaseBy(input.IDs, input.StatusDetails.InRelease, s.actorName(r)); err != nil {
 			s.Logger.Error("bulk resolve in release", "error", err)
 			writeAPIError(w, http.StatusInternalServerError, "internal error")
 			return
@@ -987,7 +998,7 @@ func (s *Server) apiIssuesBulk(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
-	} else if err := s.Issues.BulkSetStatus(input.IDs, status); err != nil {
+	} else if err := s.Issues.BulkSetStatusBy(input.IDs, status, s.actorName(r)); err != nil {
 		s.Logger.Error("bulk set status", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal error")
 		return
@@ -1066,6 +1077,8 @@ func issueJSON(iss *issues.Issue) map[string]any {
 		"mutedUntil":      mutedUntil,
 		"mutedUntilCount": iss.MutedCount,
 		"statusDetails":   statusDetailsJSON(iss),
+		"resolvedAt":      resolvedAtJSON(iss),
+		"resolvedBy":      iss.ResolvedBy,
 	}
 }
 

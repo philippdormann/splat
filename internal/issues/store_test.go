@@ -716,6 +716,75 @@ func TestResolveInReleaseAndBulkResolveInRelease(t *testing.T) {
 	}
 }
 
+func TestResolvedAtAndByLifecycle(t *testing.T) {
+	db, projectID := newTestDB(t)
+	store := NewStore(db)
+	ctx := context.Background()
+
+	r1, _ := store.Upsert(ctx, projectID, "fp-resolved-by", "t", "T", "v", "c", "error", "production", "", time.Now())
+	other, _ := store.Upsert(ctx, projectID, "fp-resolved-by-2", "t2", "T", "v", "c", "error", "production", "", time.Now())
+	if got, _ := store.Get(r1.Issue.ID); !got.ResolvedAt.IsZero() || got.ResolvedBy != "" {
+		t.Fatalf("new issue resolved_at/by = %v/%q, want zero/empty", got.ResolvedAt, got.ResolvedBy)
+	}
+
+	before := time.Now().Add(-time.Minute)
+	if err := store.SetStatusBy(r1.Issue.ID, StatusResolved, "alice"); err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if err := store.BulkSetStatusBy([]int64{other.Issue.ID}, StatusResolved, "bob"); err != nil {
+		t.Fatalf("bulk resolve: %v", err)
+	}
+	if got, _ := store.Get(r1.Issue.ID); got.ResolvedBy != "alice" || got.ResolvedAt.IsZero() || got.ResolvedAt.Before(before) {
+		t.Fatalf("resolved_at/by = %v/%q, want recent/alice", got.ResolvedAt, got.ResolvedBy)
+	}
+	if got, _ := store.Get(other.Issue.ID); got.ResolvedBy != "bob" || got.ResolvedAt.IsZero() {
+		t.Fatalf("bulk resolved_at/by = %v/%q, want set/bob", got.ResolvedAt, got.ResolvedBy)
+	}
+
+	// Leaving resolved clears both, however the issue leaves.
+	if err := store.SetStatus(r1.Issue.ID, StatusUnresolved); err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	if got, _ := store.Get(r1.Issue.ID); !got.ResolvedAt.IsZero() || got.ResolvedBy != "" {
+		t.Fatalf("after reopen resolved_at/by = %v/%q, want cleared", got.ResolvedAt, got.ResolvedBy)
+	}
+
+	if err := store.ResolveInReleaseBy(r1.Issue.ID, "app@2.0.0", "api-key:ci"); err != nil {
+		t.Fatalf("resolve in release: %v", err)
+	}
+	if got, _ := store.Get(r1.Issue.ID); got.ResolvedBy != "api-key:ci" || got.ResolvedAt.IsZero() {
+		t.Fatalf("pinned resolve resolved_at/by = %v/%q, want set/api-key:ci", got.ResolvedAt, got.ResolvedBy)
+	}
+
+	// A regressing occurrence of a plainly resolved issue reopens it and
+	// clears the resolve trail. (The pinned resolve above would not
+	// regress on a release-less occurrence, so re-resolve plainly first.)
+	if err := store.SetStatus(r1.Issue.ID, StatusUnresolved); err != nil {
+		t.Fatalf("reopen before plain resolve: %v", err)
+	}
+	if err := store.SetStatusBy(r1.Issue.ID, StatusResolved, "api-key:ci"); err != nil {
+		t.Fatalf("plain resolve: %v", err)
+	}
+	r2, err := store.Upsert(ctx, projectID, "fp-resolved-by", "t", "T", "v", "c", "error", "production", "", time.Now())
+	if err != nil {
+		t.Fatalf("regressing upsert: %v", err)
+	}
+	if !r2.Reopened || !r2.Issue.ResolvedAt.IsZero() || r2.Issue.ResolvedBy != "" {
+		t.Fatalf("after regression resolved_at/by = %v/%q (reopened=%v), want cleared", r2.Issue.ResolvedAt, r2.Issue.ResolvedBy, r2.Reopened)
+	}
+
+	// Muting a resolved issue clears it too.
+	if err := store.SetStatusBy(other.Issue.ID, StatusResolved, "carol"); err != nil {
+		t.Fatalf("re-resolve: %v", err)
+	}
+	if err := store.SetMuted(other.Issue.ID, time.Time{}, 0); err != nil {
+		t.Fatalf("mute: %v", err)
+	}
+	if got, _ := store.Get(other.Issue.ID); !got.ResolvedAt.IsZero() || got.ResolvedBy != "" {
+		t.Fatalf("after mute resolved_at/by = %v/%q, want cleared", got.ResolvedAt, got.ResolvedBy)
+	}
+}
+
 // The "Trace: <id>" suffix detector issues carry in their exception value
 // is parsed into the structured LatestTraceID at upsert time; a later
 // trace-less occurrence must not erase it, and an explicit update wins.
