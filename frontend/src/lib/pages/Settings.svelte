@@ -12,7 +12,7 @@
   import { now, formatRelative } from "$lib/time";
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import Dialog from "$lib/components/Dialog.svelte";
-  import { Bell, KeyRound, Database, SlidersHorizontal, ScrollText, Users, TriangleAlert, ShieldCheck, History, UserPlus, Copy, X, Mail, Trash2, Settings2, Pencil, Search, Loader2, Bot, Fingerprint } from "lucide-svelte";
+  import { Bell, KeyRound, Database, SlidersHorizontal, ScrollText, Users, TriangleAlert, ShieldCheck, History, UserPlus, Copy, X, Mail, Trash2, Settings2, Pencil, Search, Loader2, Bot, Fingerprint, Lock } from "lucide-svelte";
 
   export let navigate: (to: string) => void;
 
@@ -703,6 +703,16 @@
   }
   function isLocked(u: User): boolean {
     return u.username === meUsername || u.isPrimary === true;
+  }
+  function lockedRoleLabel(u: User): string {
+    if (u.isPrimary && u.username === meUsername) return "Primary (you)";
+    if (u.isPrimary) return "Primary account";
+    return "Your account";
+  }
+  function lockedRoleTitle(u: User): string {
+    if (u.isPrimary && u.username === meUsername) return "The primary account cannot be demoted or removed, and you cannot change your own role.";
+    if (u.isPrimary) return "The primary account cannot be demoted or removed.";
+    return "You cannot change your own role.";
   }
 
   async function reloadInvites() {
@@ -1543,11 +1553,15 @@
                   <td class="px-2 py-2 text-xs whitespace-nowrap text-muted-foreground">active</td>
                   <td class="px-2 py-2 text-xs whitespace-nowrap text-muted-foreground">{u.lastLogin ? formatRelative(u.lastLogin, $now) : "never"}</td>
                   <td class="px-2 py-2">
-                    <select class="h-8 rounded-md border border-input bg-background px-2 text-xs" value={u.role} disabled={isLocked(u)} on:change={(e) => setRole(u, (e.target as HTMLSelectElement).value)} aria-label={`Change role for ${u.username}`}>
-                      <option value="member">member</option>
-                      <option value="viewer">viewer</option>
-                      <option value="admin">admin</option>
-                    </select>
+                    {#if isLocked(u)}
+                      <span class="inline-flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground" title={lockedRoleTitle(u)}><Lock class="size-3.5 shrink-0" />{lockedRoleLabel(u)}</span>
+                    {:else}
+                      <select class="h-8 rounded-md border border-input bg-background px-2 text-xs" value={u.role} on:change={(e) => setRole(u, (e.target as HTMLSelectElement).value)} aria-label={`Change role for ${u.username}`}>
+                        <option value="member">member</option>
+                        <option value="viewer">viewer</option>
+                        <option value="admin">admin</option>
+                      </select>
+                    {/if}
                   </td>
                   <td class="px-2 py-2 text-right">
                     <span class="inline-flex gap-1 whitespace-nowrap">
@@ -1573,11 +1587,15 @@
                 <span class={`shrink-0 rounded-md px-2 py-0.5 text-xs font-medium ${roleBadge(u.role)}`}>{u.role}</span>
               </div>
               <div class="flex flex-wrap items-center gap-2">
-                <select aria-label={`Role for ${u.username}`} class="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-xs" value={u.role} disabled={isLocked(u)} on:change={(e) => setRole(u, (e.target as HTMLSelectElement).value)}>
-                  <option value="member">member</option>
-                  <option value="viewer">viewer</option>
-                  <option value="admin">admin</option>
-                </select>
+                {#if isLocked(u)}
+                  <span class="inline-flex h-8 min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground" title={lockedRoleTitle(u)}><Lock class="size-3.5 shrink-0" />{lockedRoleLabel(u)}</span>
+                {:else}
+                  <select aria-label={`Role for ${u.username}`} class="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-xs" value={u.role} on:change={(e) => setRole(u, (e.target as HTMLSelectElement).value)}>
+                    <option value="member">member</option>
+                    <option value="viewer">viewer</option>
+                    <option value="admin">admin</option>
+                  </select>
+                {/if}
                 <Button size="sm" variant="outline" on:click={() => (resetPw = { id: u.id, username: u.username, password: "" })}>Reset password</Button>
                 {#if u.totpEnabled}<Button size="sm" variant="outline" on:click={() => resetUser2fa(u.id, u.username)}>Reset 2FA</Button>{/if}
                 {#if !isLocked(u)}<Button size="sm" variant="outline" aria-label={`Delete user ${u.username}`} on:click={() => confirmDeleteMember(u)}><Trash2 class="size-4" /></Button>{/if}
